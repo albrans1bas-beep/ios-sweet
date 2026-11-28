@@ -226,9 +226,10 @@ static void probe_helper_xpc(void)
 {
 	__block int done = 0;
 	__block const char *what = "none";
-	xpc_connection_t c = xpc_connection_create_mach_service(
-	    "com.apple.mobilegestalt.xpc", NULL,
-	    XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+	/* xpc_connection_create_mach_service is marked unavailable on iOS;
+	 * xpc_connection_create resolves the same bootstrap name and is. */
+	xpc_connection_t c = xpc_connection_create(
+	    "com.apple.mobilegestalt.xpc", NULL);
 	xpc_object_t msg;
 	int i;
 
