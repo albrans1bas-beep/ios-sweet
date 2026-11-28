@@ -25,6 +25,8 @@
 #include <sys/wait.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
+#include <xpc/xpc.h>
+#include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 /* The hijacked job runs in the user/501 domain as mobile, not root: /private/var/log is root-owned. */
@@ -237,6 +239,8 @@ int main(int argc, char **argv)
 	line("mgprobe start (compiled helper)");
 	line("$ dyld images:");
 	dump_images();
+	line("$ direct xpc to MobileGestaltHelper:");
+	probe_helper_xpc();
 	sleep(240);
 	for (i = 0; i < 12; i++) {
 		now = time(NULL);
