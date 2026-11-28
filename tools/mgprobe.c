@@ -218,6 +218,51 @@ static void list_procs(void)
 	free(p);
 }
 
+/* Talk to the helper directly, bypassing libMobileGestalt: connect to its
+ * advertised Mach service, send a dictionary and wait 15 s for ANY event.  A
+ * reply, an XPC error or an invalidation all prove delivery; silence while the
+ * helper idles in its run loop means the port/check-in path is broken. */
+static void probe_helper_xpc(void)
+{
+	__block int done = 0;
+	__block const char *what = "none";
+	xpc_connection_t c = xpc_connection_create_mach_service(
+	    "com.apple.mobilegestalt.xpc", NULL,
+	    XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+	xpc_object_t msg;
+	int i;
+
+	if (c == NULL) {
+		line("  ! xpc_connection_create_mach_service -> NULL");
+		return;
+	}
+	xpc_connection_set_event_handler(c, ^(xpc_object_t event) {
+		if (event != NULL && xpc_get_type(event) == XPC_TYPE_ERROR) {
+			const char *d = xpc_dictionary_get_string(event,
+			    XPC_ERROR_KEY_DESCRIPTION);
+			what = d != NULL ? d : "XPC_TYPE_ERROR";
+		} else if (event != NULL && xpc_get_type(event) == XPC_TYPE_DICTIONARY) {
+			what = "dictionary reply";
+		} else {
+			what = "other event";
+		}
+		done = 1;
+	});
+	xpc_connection_resume(c);
+	line("  xpc connection to com.apple.mobilegestalt.xpc created, sending...");
+	msg = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_dictionary_set_int64(msg, "SWEETProbe", 1);
+	xpc_connection_send_message(c, msg);
+	xpc_release(msg);
+	for (i = 0; i < 15 && !done; i++)
+		sleep(1);
+	if (done)
+		line("  xpc: got event (%s)", what);
+	else
+		line("  xpc: NO EVENT after 15 s - the helper never saw the message");
+	xpc_connection_cancel(c);
+}
+
 int main(int argc, char **argv)
 {
 	char stamp[64];
