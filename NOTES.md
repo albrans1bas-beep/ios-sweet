@@ -2,6 +2,45 @@
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### >>> UPDATE 2026-11-30 - system-domain probe result; SMP works <<<
+
+**Track A (MG check-in):** the second probe ran in the SYSTEM domain (root,
+no UserName, hijacked mobilestoredemodhelper job) and saw exactly what the
+mobile-domain probe sees:
+
+```
+control look_up(cfprefsd.xpc.daemon) -> 0x44e (BOOTSTRAP_UNKNOWN_SERVICE)
+control xpc(cfprefsd.xpc.daemon)     -> Connection invalid
+bootstrap_look_up(gestalt)           -> 0x0 port=0x1b0b (resolves)
+xpc send to gestalt                  -> Connection invalid
+bootstrap_check_in(gestalt)          -> 0x44c (NOT_PRIVILEGED)
+```
+
+cfprefsd - which demonstrably works (SpringBoard uses it constantly) - is
+INVISIBLE to the probe even from the system domain, so the probe's
+bootstrap namespace does not reflect what working clients see, and the
+namespace-mismatch theory is dead in its simple form.  The hard fact
+stands: the gestalt service name resolves everywhere but delivers to
+nobody; the helper idles holding nothing.  The next real step is launchd-
+internal (how this launchd registers/keeps MachServices ports for system
+jobs under launchd_ios_sessions=1) - a launchd reverse-engineering project,
+not a config tweak.  PAUSING Track A here.
+
+**Track B (SMP): SUCCESS.**  `qemu-sweet.py --smp 2` + payload cmdline
+`cpus=2` (payload-smp2.bin): the kernel boots stable on 2 vCPUs, the usual
+~5 min container crash still happens, the panel wakes at ~23.5 min (vs
+~28-30 min at 1 vCPU) and the swipe-up unlock works - interactive at
+~38 min vs ~45-50 min baseline.  ~20% faster wall clock, no instability
+observed.  Boot command for interactive sessions is now:
+
+  python tools/qemu-sweet.py <payload> <out> --secs 14400 --snap-every 600 \
+    --smp 2 --input both --display egl-headless --gpu --overlay \
+    --disk D:/ios/rootfs/rootfs.img --kernel <kernel> \
+    --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8
+
+with the payload built via `mkpayload.py <kernel> <adt> <out> --cmdline
+"... cpus=2 ..."`.  A 3-4 vCPU test is the natural next step.
+
 ### >>> UPDATE 2026-11-29 (night) - two tracks in parallel: MG control test + SMP <<<
 
 Parallel plan (no sub-agents available; CI runners + local background
