@@ -270,6 +270,8 @@ def main():
     ap.add_argument('--secs', type=float, default=20)
     ap.add_argument('--gdb', action='store_true', help='start halted, gdb stub on :1234, no timeout')
     ap.add_argument('--hmp', action='append', default=[], help='extra monitor command run after stop (repeatable), e.g. "x /8gx 0xfffffe..."')
+    ap.add_argument('--smp', type=int, default=1,
+                    help='vCPUs (the guest kernel must also be told cpus=N)')
     ap.add_argument('--cpu', default='cortex-a76')	# ARMv8.2 like Kryo 470, same ID_AA64MMFR0
     ap.add_argument('--kernel', help='matching unstripped kernel, for exact framebuffer text decoding (uses llvm-nm)')
     ap.add_argument('--display', choices=('sdl', 'gtk', 'egl-headless', 'none'), default=None,
@@ -351,7 +353,7 @@ def main():
     ram_gib = max(4, -(-(phys_base + mem_size - 0x40000000) // (1 << 30)))
     qemu = find_qemu()
     display_args = ['-display', a.display] if a.display else ['-nographic']
-    cmd = [qemu, '-M', 'virt,gic-version=3', '-cpu', a.cpu, '-smp', '1', '-m', f'{ram_gib}G',
+    cmd = [qemu, '-M', 'virt,gic-version=3', '-cpu', a.cpu, '-smp', str(a.smp), '-m', f'{ram_gib}G',
            # iOS generates ~5 GB of translated code per boot; the 1 GiB
            # default code cache fills and flushes fully every few minutes
            # (vphone-linux measured 14 flushes in 49 min), retranslating
