@@ -263,6 +263,47 @@ static void probe_helper_xpc(void)
 	else
 		line("  xpc: NO EVENT after 15 s - the helper never saw the message");
 	xpc_connection_cancel(c);
+
+	/* Control: is the probe method itself sound?  cfprefsd is a demand-
+	 * started LaunchDaemon XPC service that SpringBoard talks to all the
+	 * time, so a live reply here proves the test works and isolates what
+	 * is special about the gestalt service. */
+	{
+		mach_port_t bp2 = 0, p2 = MACH_PORT_NULL;
+		kern_return_t kr2;
+		task_get_bootstrap_port(mach_task_self(), &bp2);
+		kr2 = bootstrap_look_up(bp2, "com.apple.cfprefsd.xpc.daemon", &p2);
+		line("  control look_up(cfprefsd.xpc.daemon) -> 0x%x port=0x%x",
+		    kr2, p2);
+	}
+	done = 0;
+	what = "none";
+	{
+		xpc_connection_t c2 = xpc_connection_create(
+		    "com.apple.cfprefsd.xpc.daemon", NULL);
+		xpc_connection_set_event_handler(c2, ^(xpc_object_t event) {
+			if (event != NULL && xpc_get_type(event) == XPC_TYPE_ERROR) {
+				const char *d = xpc_dictionary_get_string(event,
+				    XPC_ERROR_KEY_DESCRIPTION);
+				what = d != NULL ? d : "XPC_TYPE_ERROR";
+			} else {
+				what = "live reply/event";
+			}
+			done = 1;
+		});
+		xpc_connection_resume(c2);
+		{
+			xpc_object_t m2 = xpc_dictionary_create(NULL, NULL, 0);
+			xpc_dictionary_set_int64(m2, "SWEETProbe", 1);
+			xpc_connection_send_message(c2, m2);
+			xpc_release(m2);
+		}
+		for (i = 0; i < 15 && !done; i++)
+			sleep(1);
+		line("  control xpc(cfprefsd.xpc.daemon): %s",
+		    done ? what : "NO EVENT after 15 s");
+		xpc_connection_cancel(c2);
+	}
 }
 
 /* Is the service port claimed?  bootstrap_check_in succeeds only if launchd
