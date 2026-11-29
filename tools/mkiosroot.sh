@@ -313,6 +313,7 @@ with open(p, 'wb') as f:
 	plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
 print('compiled cache written')
 PY
+if [ "${SWEET_SKIP_PROBE:-0}" != "1" ]; then
 # Guest-side MobileGestalt probe: a compiled Mach-O (see tools/mgprobe.c) run
 # by a hijacked boot task. The image has no shell, launchctl or plutil, so the
 # old mgprobe.sh could never execute. CI builds the helper on the macOS runner
@@ -376,7 +377,7 @@ PYMG
 # any evidence it started containermanagerd earlier, so those edits are gone.
 # The compiled cache is what launchd reads; match the exact plist-path key.
 sudo python3 - "$launchd_cache" <<'PYEOF2'
-import plistlib, sys
+fiimport plistlib, sys
 
 p = sys.argv[1]
 key = '/System/Library/LaunchDaemons/com.apple.mobilestoredemod.plist'
@@ -472,6 +473,7 @@ with open(p, 'wb') as f:
 print('compiled cache with mgprobe job written')
 
 PYEOF2
+fi
 else
 	echo "no compiled launchd cache at $launchd_cache"
 fi
