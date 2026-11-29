@@ -2,6 +2,36 @@
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### >>> UPDATE 2026-11-29 (late) - MG workarounds tried and what they showed <<<
+
+| Attempt | Result |
+|---|---|
+| Seed `CacheExtra` in `private/var/preferences/com.apple.MobileGestalt.plist` (25 d22ap keys) | Probe: `ArtworkDevice1/2ProductDescription` -> NULL fast, `DeviceColor` -> `"unknown"` (the cache read path works), but the helper-backed keys still block. SpringBoard still stalls. |
+| `UserName: root` on `com.apple.mobilegestalt.xpc` | No change - SpringBoard's stack still resolves to `_semaphore_wait_trap <- _dispatch_sema4_wait <- libMobileGestalt func_19c57c430/func_19c57c644/func_19c556440+648`. |
+| Drop the job's `MachServices` (name cannot resolve) | No change and worse: run 46290821893 still hung on `DeviceColor` and the panel never woke within 1800 s. Reverted. |
+| Stub `libMobileGestalt func_19c57c430` to `mov w0,#0; ret` in the dyld cache (rootfs.yml DSC step now patches two vaddrs) | Run 46295336549: `ArtworkDevice1/2` still NULL fast, `DeviceColor` still hangs - the wait is not this function alone (func_19c57c644/`func_19c57c084` in the same chain also wait). |
+
+**What the guest says about the helper (all runs):** the process exists
+(`MobileGestaltHel`, pid 96/95) and is frozen in `CFRunLoopRun -> mach_msg`;
+`bootstrap_look_up("com.apple.mobilegestalt.xpc")` resolves (port 0xf07) but
+every send dies with xpc `Connection invalid`; `bootstrap_check_in` from a
+non-privileged caller returns 1100 (NOT_PRIVILEGED, i.e. the name is not
+free).  The permissioname is therefore registered but **no live receiver
+holds it** - the helper's check-in never lands.
+
+**Why the remaining options are expensive:** the check-in is pure userspace
+(launchd sees names only in its own protocol), so a kernel trace cannot name
+the service; the helper's launch context is unreadable from a mobile-user
+probe (`KERN_PROCARGS2` -> EINVAL).  The next real step is a launchd-side
+investigation (how this launchd's `launchd_ios_sessions` path handles a
+system-domain MachServices job) or accepting the stall and buying speed
+elsewhere (TCG work from vphone-linux: `tb-size=2048` is already in).
+
+**Diagnostic leftovers to remove before shipping an image:** the hijacked
+`com.apple.mobilestoredemod` boot job runs `/usr/local/bin/mgprobe`; the
+CacheExtra seed is still in place.  Both are harmless but are probes, not
+features.
+
 ### >>> UPDATE 2026-11-29 - the helper's service port is dead; fail-fast workaround <<<
 
 **Probe results (run 46286492783, `mgprobe` inside the guest):**
