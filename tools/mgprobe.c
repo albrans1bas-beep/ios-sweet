@@ -23,6 +23,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <mach/mach.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <xpc/xpc.h>
@@ -264,6 +265,63 @@ static void probe_helper_xpc(void)
 	xpc_connection_cancel(c);
 }
 
+/* Is the service port claimed?  bootstrap_check_in succeeds only if launchd
+ * still holds an unclaimed receive right for the name (i.e. the helper never
+ * took it).  BOOTSTRAP_SERVICE_ACTIVE means someone (launchd or the helper)
+ * already holds it.  Together with the xpc 'Connection invalid' result this
+ * tells us whether the check-in ever happened. */
+extern kern_return_t bootstrap_check_in(mach_port_t, const char *,
+    mach_port_t *);
+extern kern_return_t bootstrap_look_up(mach_port_t, const char *,
+    mach_port_t *);
+#define BOOTSTRAP_SERVICE_ACTIVE 1103
+#define BOOTSTRAP_SUCCESS 0
+
+static void probe_checkin(void)
+{
+	mach_port_t bp = 0, port = MACH_PORT_NULL;
+	kern_return_t kr;
+	char *argvbuf;
+	size_t sz = 4096;
+
+	kr = task_get_bootstrap_port(mach_task_self(), &bp);
+	line("  own bootstrap port: kr=0x%x port=0x%x", kr, bp);
+	kr = bootstrap_look_up(bp, "com.apple.mobilegestalt.xpc", &port);
+	line("  bootstrap_look_up(gestalt) -> 0x%x port=0x%x", kr, port);
+	port = MACH_PORT_NULL;
+	kr = bootstrap_check_in(bp, "com.apple.mobilegestalt.xpc", &port);
+	line("  bootstrap_check_in(gestalt) -> 0x%x%s port=0x%x", kr,
+	    kr == BOOTSTRAP_SERVICE_ACTIVE ? " (SERVICE_ACTIVE)" : "", port);
+
+	/* The helper's argv/env, if our credentials allow it. */
+	argvbuf = malloc(sz);
+	if (argvbuf != NULL) {
+		int mib[4] = { CTL_KERN, KERN_PROCARGS2, 96, 0 };
+		char *str;
+		if (sysctl(mib, 3, argvbuf, &sz, NULL, 0) == 0) {
+			line("  procargs(96):");
+			str = argvbuf;
+			line("    argc=%d", *(int *)str);
+			str += sizeof(int);
+			while (str < argvbuf + sz && *str) {
+				line("    argv: %s", str);
+				str += strlen(str) + 1;
+			}
+			while (str < argvbuf + sz && *str == 0)
+				str++;
+			while (str < argvbuf + sz) {
+				if (*str == 0)
+					break;
+				line("    env: %s", str);
+				str += strlen(str) + 1;
+			}
+		} else {
+			line("  procargs(96): %s", strerror(errno));
+		}
+		free(argvbuf);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	char stamp[64];
@@ -287,6 +345,8 @@ int main(int argc, char **argv)
 	dump_images();
 	line("$ direct xpc to MobileGestaltHelper:");
 	probe_helper_xpc();
+	line("$ bootstrap check-in test:");
+	probe_checkin();
 	sleep(240);
 	for (i = 0; i < 12; i++) {
 		now = time(NULL);
