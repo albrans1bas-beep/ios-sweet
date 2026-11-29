@@ -376,6 +376,28 @@ int main(int argc, char **argv)
 		fprintf(stderr, "mgprobe: cannot open %s: %s\n", OUT, strerror(errno));
 		return 1;
 	}
+	if (argc > 1 && strcmp(argv[1], "--system") == 0) {
+		/* Root/system-domain variant: launched from a hijacked job with
+		 * no UserName, so its bootstrap namespace is the system one.
+		 * Compare what THIS namespace can see against the mobile-domain
+		 * probe (which cannot even see cfprefsd). */
+		out = fopen("/private/var/log/mgprobe-root.txt", "w");
+		if (out == NULL) {
+			fprintf(stderr, "mgprobe: cannot open root log
+");
+			return 1;
+		}
+		line("mgprobe --system start");
+		line("$ dyld images:");
+		dump_images();
+		line("$ direct xpc to MobileGestaltHelper:");
+		probe_helper_xpc();
+		line("$ bootstrap check-in test:");
+		probe_checkin();
+		line("mgprobe --system done");
+		fclose(out);
+		return 0;
+	}
 	if (argc > 1) {
 		/* Spawned child: one MGCopyAnswer call in a pristine process,
 		 * exactly like SpringBoard's first contact. */

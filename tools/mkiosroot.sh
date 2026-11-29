@@ -440,6 +440,33 @@ def mgjob(o):
 
 mgjob(d)
 print('mobilegestalt jobs unregistered:', mgfound)
+# Second probe in the SYSTEM domain (root, no UserName): compares what the
+# system bootstrap namespace can see (cfprefsd vs the gestalt service).
+# The mobile-domain probe cannot even see cfprefsd, which points at the
+# gestalt job's MachServices port being registered in the wrong namespace.
+syskey = '/System/Library/LaunchDaemons/com.apple.mobilestoredemodhelper.plist'
+sysfound = 0
+
+def sysprobe(o):
+	global sysfound
+	if isinstance(o, dict):
+		for k, v in list(o.items()):
+			if k == syskey and isinstance(v, dict):
+				v['ProgramArguments'] = ['/usr/local/bin/mgprobe', '--system']
+				v.pop('MachServices', None)
+				v['RunAtLoad'] = True
+				v.pop('UserName', None)
+				sysfound += 1
+				print('system probe job set:', k)
+			else:
+				sysprobe(v)
+	elif isinstance(o, list):
+		for v in o:
+			sysprobe(v)
+
+sysprobe(d)
+if sysfound != 1:
+	sys.exit('expected exactly one system probe job (%s), found %d' % (syskey, sysfound))
 with open(p, 'wb') as f:
 	plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
 print('compiled cache with mgprobe job written')

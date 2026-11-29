@@ -460,6 +460,8 @@ jobs:
           echo "--- mgprobe (guest-side gestalt probe) ---"
           sudo ls -la /mnt/post/usr/local/bin/mgprobe 2>&1 || true
           sudo cat /mnt/post/private/var/mobile/Library/Caches/mgprobe.txt 2>/dev/null | head -200 || true
+          echo "--- mgprobe --system (system-domain probe) ---"
+          sudo cat /mnt/post/private/var/log/mgprobe-root.txt 2>/dev/null | head -120 || true
           echo "--- compiled cache: the mobilegestalt.xpc job ---"
           sudo python3 - <<'PYMGJOB' 2>&1 || true
           import plistlib
