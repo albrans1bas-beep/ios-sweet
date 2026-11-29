@@ -223,6 +223,9 @@ static void list_procs(void)
  * advertised Mach service, send a dictionary and wait 15 s for ANY event.  A
  * reply, an XPC error or an invalidation all prove delivery; silence while the
  * helper idles in its run loop means the port/check-in path is broken. */
+extern kern_return_t bootstrap_look_up(mach_port_t, const char *, mach_port_t *);
+extern kern_return_t task_get_bootstrap_port(mach_port_t, mach_port_t *);
+
 static void probe_helper_xpc(void)
 {
 	__block int done = 0;
