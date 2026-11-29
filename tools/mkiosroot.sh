@@ -426,16 +426,11 @@ def mgjob(o):
 			if k == mgkey and isinstance(v, dict):
 				print('mobilegestalt job: UserName', v.get('UserName'),
 				      'MachServices', v.get('MachServices'))
-				# Unregister the service name: launchd then hands clients
-				# a name that cannot resolve, so libMobileGestalt's helper
-				# XPC fails IMMEDIATELY instead of waiting ~19 minutes for
-				# a reply that never comes (probe: xpc 'Connection
-				# invalid', bootstrap_look_up ok, check_in
-				# NOT_PRIVILEGED, helper idle in CFURunLoopRun).  MG then
-				# falls back to local answers, which is what it already
-				# returns today (NULL/unknown).
-				v.pop('MachServices', None)
-				v['UserName'] = 'root'
+				# Leave the job alone: unregistering MachServices did NOT
+				# stop MG from blocking (run 46290821893 still hung on
+				# DeviceColor and the panel never woke), so the fix is the
+				# libMobileGestalt waiter stub patched into the dyld cache
+				# by rootfs.yml instead.  Printed for the record only.
 				mgfound += 1
 			else:
 				mgjob(v)

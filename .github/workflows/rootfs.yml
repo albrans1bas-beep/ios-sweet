@@ -177,10 +177,17 @@ jobs:
           # overwrite it with `mov w0,#0; ret`.
           sudo python3 -c "
           import glob, struct
-          vaddr = 0x189089614
-          patch = struct.pack('<II', 0x52800000, 0xd65f03c0)
           CDIR = '$CDIR'
-          hit = None
+          patch = struct.pack('<II', 0x52800000, 0xd65f03c0)   # mov w0,#0 ; ret
+          # 0x189089614  -[UIScreen _boundingPathUtilities] (pre-notch path)
+          # 0x19c57c430  libMobileGestalt's helper-answer waiter: the frame that
+          #              sits directly on _dispatch_sema4_wait while SpringBoard,
+          #              lsd and friends block ~19 minutes for a reply the
+          #              MobileGestaltHelper never sends.  Stubbing it makes the
+          #              wait return "no answer" immediately, so MG falls back to
+          #              the local answers it already returns today (NULL).
+          vaddrs = (0x189089614, 0x19c57c430)
+          files = []
           for path in sorted(glob.glob(CDIR + '/dyld_shared_cache_arm64*')):
               try:
                   f = open(path, 'r+b')
@@ -189,42 +196,43 @@ jobs:
               hdr = f.read(0x4000)
               if len(hdr) < 0x1a0 or hdr[:7] != b'dyld_v1':
                   print('skip', path, hdr[:16])
-                  continue
-              mappingOffset, mappingCount = struct.unpack_from('<II', hdr, 16)
-              f.seek(0, 2)
-              fsize = f.tell()
-              print(path, 'size', fsize, 'mappingOffset', mappingOffset, 'mappingCount', mappingCount)
-              for i in range(mappingCount):
-                  vm, sz = struct.unpack_from('<QQ', hdr, mappingOffset + i*32)
-                  fo = struct.unpack_from('<I', hdr, mappingOffset + i*32 + 16)[0]
-                  ok = sz > 0 and fo + sz <= fsize
-                  print('  mapping', i, hex(vm), hex(sz), hex(fo), '' if ok else 'INVALID')
-                  if ok and vm <= vaddr < vm + sz and hit is None:
-                      hit = (path, f, fsize, fo + (vaddr - vm))
-              if hit is None or hit[0] != path:
                   f.close()
-          assert hit is not None, 'no cache mapping covers the vaddr'
-          path, f, fsize, foff = hit
-          print('patching', path, 'at', hex(foff))
-          assert foff + 8 <= fsize, 'patch outside cache file'
-          f.seek(foff)
-          old = f.read(8)
-          print('old bytes:', old.hex())
-          w = struct.unpack('<I', old[:4])[0]
-          if w in (0x52800000, 0xd65f03c0):
-              print('already patched')
-          elif (w & 0xffc00000) == 0xa9800000 or w == 0xd503237f:
+                  continue
+              files.append((path, f, hdr))
+          for vaddr in vaddrs:
+              hit = None
+              for path, f, hdr in files:
+                  mappingOffset, mappingCount = struct.unpack_from('<II', hdr, 16)
+                  f.seek(0, 2)
+                  fsize = f.tell()
+                  for i in range(mappingCount):
+                      vm, sz = struct.unpack_from('<QQ', hdr, mappingOffset + i*32)
+                      fo = struct.unpack_from('<I', hdr, mappingOffset + i*32 + 16)[0]
+                      if sz > 0 and fo + sz <= fsize and vm <= vaddr < vm + sz:
+                          hit = (path, f, fsize, fo + (vaddr - vm))
+                          break
+                  if hit is not None:
+                      break
+              assert hit is not None, 'no cache mapping covers %#x' % vaddr
+              path, f, fsize, foff = hit
+              assert foff + 8 <= fsize, 'patch outside cache file'
               f.seek(foff)
-              f.write(patch)
-              f.seek(foff)
-              nb = f.read(8)
-              print('new bytes:', nb.hex())
-              assert nb == patch
-              print('PATCHED UIScreen _boundingPathUtilities -> mov w0,#0; ret in', path)
-          else:
-              print('first word', hex(w), 'is not a known prologue; refusing')
-              raise SystemExit(1)
-          f.close()
+              old = f.read(8)
+              w = struct.unpack('<I', old[:4])[0]
+              print('%#x -> %s @ %#x old %s' % (vaddr, path, foff, old.hex()))
+              if w in (0x52800000, 0xd65f03c0):
+                  print('  already patched')
+              elif (w & 0xffc00000) == 0xa9800000 or w == 0xd503237f:
+                  f.seek(foff)
+                  f.write(patch)
+                  f.seek(foff)
+                  assert f.read(8) == patch
+                  print('  PATCHED -> mov w0,#0; ret')
+              else:
+                  print('  first word', hex(w), 'is not a known prologue; refusing')
+                  raise SystemExit(1)
+          for path, f, hdr in files:
+              f.close()
           "
 
       - name: Fetch the latest kernel from the rolling release
