@@ -19,6 +19,10 @@ on:
         description: 'Skip the 20-30 min QEMU smoke (fast image-only build/diagnostics)'
         type: boolean
         default: false
+      skip_probe:
+        description: 'Build a clean image: no mgprobe boot job, no CacheExtra seed'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -144,9 +148,9 @@ jobs:
 
       - name: Build the HFS+ root
         run: |
-          sudo ./tools/mkiosroot.sh "$BIG"/dmgs/OS.dmg "$BIG"/dmgs/SystemOS.dmg \
+          sudo env SWEET_SKIP_PROBE='${{ inputs.skip_probe }}' ./tools/mkiosroot.sh "$BIG"/dmgs/OS.dmg "$BIG"/dmgs/SystemOS.dmg \
             "$BIG"/dmgs/AppOS.dmg "$BIG"/rootfs.img 15G 2>&1 | tee mkiosroot.log
-          grep -F 'probe job set:' mkiosroot.log
+          grep -F 'probe job set:' mkiosroot.log || [ '${{ inputs.skip_probe }}' = 'true' ]
 
       - name: Apply SWEET root tweaks
         run: |
