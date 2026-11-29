@@ -2,6 +2,48 @@
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### >>> UPDATE 2026-11-29 - the helper's service port is dead; fail-fast workaround <<<
+
+**Probe results (run 46286492783, `mgprobe` inside the guest):**
+
+```
+own bootstrap port:        kr=0x0 port=0x807
+bootstrap_look_up(com.apple.mobilegestalt.xpc) -> 0x0 port=0xf07   (resolves)
+bootstrap_check_in(same)                       -> 0x44c (=1100 NOT_PRIVILEGED)
+xpc_connection_create(...) + send              -> event "Connection invalid"
+MGCopyAnswer(ArtworkDevice1/2ProductDescription) -> NULL (fast)
+```
+
+So launchd knows the name, but the port it hands out has **no live
+receiver**: every send dies immediately. MobileGestaltHelper is alive
+(pid 96) and idle in `CFRunLoopRun -> mach_msg`, so it never claimed the
+service port (its check-in does not reach launchd's slot). Consequences:
+
+- Every helper-backed `MGCopyAnswer` waits for a reply that cannot arrive;
+  with a reply timeout of ~19 minutes that delay *is* the boot stall
+  (SpringBoard -> lsd -> MGCopyAnswer -> helper).
+- `UserName: root` on the job did NOT change anything (SpringBoard's stack
+  after that change still resolves to `_semaphore_wait_trap <-
+  _dispatch_sema4_wait <- func_19c57c430/func_19c57c644/
+  func_19c556440+648`), so the cross-user check-in theory is dead.
+- `KERN_PROCARGS2` on the helper fails with EINVAL from a non-root probe,
+  so its launch context is still unknown.
+
+**Workaround under test (run 46290821893):** mkiosroot drops the job's
+`MachServices` from the compiled cache, so the service name cannot
+resolve and libMobileGestalt's helper XPC fails **immediately** instead of
+blocking ~19 minutes. MG then takes the same fallback it already takes
+today (NULL / "unknown"), which today is all it ever returns anyway - the
+icons are `Waiting...` placeholders either way. If the boot becomes
+interactive in minutes, the stall is proven to be purely the reply wait
+and we can hunt the check-in with a fast-iteration setup.
+
+**Guest-side facts worth keeping:** the gestalt SystemGroup container is
+never created (the helper would create it); `libMobileGestalt` answers
+`ProductType` from the device tree instantly; with a seeded CacheExtra
+plist `MGCopyAnswer(MainScreenScale)` hangs, and with the plist present
+`DeviceColor` answers `"unknown"` - the cache read path itself works.
+
 ### >>> UPDATE 2026-11-28 - the stall chain decoded: SpringBoard -> lsd -> MobileGestaltHelper <<<
 
 **Root cause pinned by symbolicated samples (run 46021587214's auto-sample
