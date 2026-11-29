@@ -2,6 +2,25 @@
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### >>> UPDATE 2026-11-29 (night) - two tracks in parallel: MG control test + SMP <<<
+
+Parallel plan (no sub-agents available; CI runners + local background
+boots are the parallelism):
+
+- **Track A (CI)**: mgprobe now runs its direct-XPC test against a CONTROL
+  service too - com.apple.cfprefsd.xpc.daemon, a demand-started
+  LaunchDaemon XPC service SpringBoard talks to constantly.  A live reply
+  there proves the probe method is sound and isolates what is special
+  about the gestalt service (which resolves but never delivers).  Rootfs
+  run with the new helper in flight.
+- **Track B (local)**: `qemu-sweet.py --smp 2` + payload cmdline `cpus=2`
+  (payload-smp2.bin).  The kernel boots with 2 vCPUs (no early panic;
+  SpringBoard exec'd; the ~5 min container crash still happened as
+  usual).  The question is whether the constant-rate daemon-spawn/IOKit
+  busy loop of the stall parallelizes and shrinks in wall time.  Monitor
+  log: /d/ios/tmp/smp2-milestones.log; baseline (1 vCPU): interactive
+  ~45-50 min after boot start.
+
 ### >>> UPDATE 2026-11-29 (late) - MG workarounds tried and what they showed <<<
 
 | Attempt | Result |
