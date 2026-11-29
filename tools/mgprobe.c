@@ -383,8 +383,7 @@ int main(int argc, char **argv)
 		 * probe (which cannot even see cfprefsd). */
 		out = fopen("/private/var/log/mgprobe-root.txt", "w");
 		if (out == NULL) {
-			fprintf(stderr, "mgprobe: cannot open root log
-");
+			fprintf(stderr, "mgprobe: cannot open root log\n");
 			return 1;
 		}
 		line("mgprobe --system start");
