@@ -2,6 +2,37 @@
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
+
+Run 46319834890 (skip_probe=true + the gestalt SystemGroup container
+pre-created with the standard layout: metadata plist + Library/Caches,
+owner mobile):
+
+- `gestalt container metadata written` in the build; the container exists
+  in the image now.
+- SpringBoard's symbolicated stall is UNCHANGED: `_mach_msg2_trap <-
+  _dispatch_mach_send_and_wait_for_reply <- _xpc_connection_send_message_with_reply_sync
+  <- NSXPCConnection <- ___LAUNCH_SERVICES_WAS_ASKED_TO_PERFORM_BLOCKING_IO_ON_THE_MAIN_QUEUE__
+  <- __LSCopyServerStore <- LaunchServices::Database::Context::_get
+  <- -[FBApplicationDataStoreRepositoryManager
+  clearExpiredUninstalledApplicationsFromStoreIfNecessary]` - and this run
+  shows NO libMobileGestalt frames in the sampled stack, so the visible
+  blocker is the lsd sync XPC.
+- MobileGestaltHel still sampled 61x, still frozen at the same
+  CFRunLoopRun/mach_msg spot (unslid pc 0x1c2611030 with the run's slide
+  0x190a4000).
+
+Five black-box variants have now failed (CacheExtra seed, UserName=root,
+MachServices unregister, waiter stub, container pre-creation).  The
+remaining lever is launchd-internal (how this launchd registers and keeps
+MachServices ports for system jobs under launchd_ios_sessions=1) or a
+kernel-side mach port trace that can at least timestamp when the service
+port's receive right changes hands.  PAUSING Track A - the cost per
+experiment (~50 min CI + analysis) is not converging.
+
+**Track B result stands: 2 vCPUs is the sweet spot** (wake ~23.5 min,
+interactive ~38 min; 4 vCPUs adds nothing - the stall is serial-bound).
+
 ### >>> UPDATE 2026-11-30 - system-domain probe result; SMP works <<<
 
 **Track A (MG check-in):** the second probe ran in the SYSTEM domain (root,
