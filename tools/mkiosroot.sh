@@ -425,7 +425,16 @@ def mgjob(o):
 		for k, v in list(o.items()):
 			if k == mgkey and isinstance(v, dict):
 				print('mobilegestalt job: UserName', v.get('UserName'),
-				      '-> root; MachServices', v.get('MachServices'))
+				      'MachServices', v.get('MachServices'))
+				# Unregister the service name: launchd then hands clients
+				# a name that cannot resolve, so libMobileGestalt's helper
+				# XPC fails IMMEDIATELY instead of waiting ~19 minutes for
+				# a reply that never comes (probe: xpc 'Connection
+				# invalid', bootstrap_look_up ok, check_in
+				# NOT_PRIVILEGED, helper idle in CFURunLoopRun).  MG then
+				# falls back to local answers, which is what it already
+				# returns today (NULL/unknown).
+				v.pop('MachServices', None)
 				v['UserName'] = 'root'
 				mgfound += 1
 			else:
@@ -435,7 +444,7 @@ def mgjob(o):
 			mgjob(v)
 
 mgjob(d)
-print('mobilegestalt jobs edited:', mgfound)
+print('mobilegestalt jobs unregistered:', mgfound)
 with open(p, 'wb') as f:
 	plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
 print('compiled cache with mgprobe job written')
