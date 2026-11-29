@@ -323,6 +323,28 @@ mgprobe_bin="$(dirname "$0")/mgprobe"
 sudo mkdir -p "$work/root/usr/local/bin" "$work/root/private/var/log"
 # The probe job runs as mobile (user/501); make sure it can write its log.
 sudo install -d -o 501 -g 501 -m 0755 "$work/root/private/var/mobile/Library/Caches"
+
+# Pre-create the gestalt SystemGroup container.  It is NEVER created at
+# runtime (every probe run: lstat -> No such file), and when it is missing
+# every MobileGestalt cache write blocks - the whole SpringBoard -> lsd ->
+# MGCopyAnswer chain sits in a ~19 minute wait even in a clean image with
+# no helper reachable.  The other identifier-named SystemGroup containers
+# (systemgroup.com.apple.lsd.iconscache, ...) exist with exactly this
+# layout, so mirror it: metadata plist + Library/Caches owned by mobile.
+GESTROOT="$work/root/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache"
+sudo install -d -o 501 -g 501 -m 0755 "$GESTROOT/Library/Caches"
+sudo install -d -o 0 -g 0 -m 0755 "$GESTROOT"
+sudo python3 - "$GESTROOT/.com.apple.mobile_container_manager.metadata.plist" <<'PYMCM'
+import plistlib, sys, uuid
+plist = {
+    'MCMMetadataIdentifier': 'systemgroup.com.apple.mobilegestaltcache',
+    'MCMMetadataContentClass': 'SystemGroup',
+    'MCMMetadataUUID': str(uuid.uuid4()).upper(),
+}
+with open(sys.argv[1], 'wb') as f:
+    plistlib.dump(plist, f, fmt=plistlib.FMT_BINARY)
+print('gestalt container metadata written')
+PYMCM
 sudo install -m 755 "$mgprobe_bin" "$work/root/usr/local/bin/mgprobe"
 
 # Pre-seed the client-side gestalt cache.  On a real device
