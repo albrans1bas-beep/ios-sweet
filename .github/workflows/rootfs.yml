@@ -246,7 +246,13 @@ jobs:
       - name: Build qemu-vphone (TCG work for iOS guests)
         if: ${{ inputs.qemu_vphone }}
         run: |
-          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev libtasn1-dev libgnutls28-dev libseccomp-dev libcap-ng-dev libslirp-dev libpng-dev nettle-dev libgcrypt20-dev 2>&1 | tail -2 || true
+          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev libtasn1-dev libgnutls28-dev libseccomp-dev libcap-ng-dev libslirp-dev libpng-dev nettle-dev libgcrypt20-dev libgmp-dev 2>&1 | tail -2 || true
+          # Ubuntu nettle is too old for sep.h (needs drbg-ctr.h); build 3.10.
+          curl -fsSLO https://ftp.gnu.org/gnu/nettle/nettle-3.10.tar.gz
+          tar xf nettle-3.10.tar.gz
+          (cd nettle-3.10 && ./configure --prefix=/usr/local --disable-documentation >/dev/null && make -j"$(nproc)" >/dev/null && sudo make install >/dev/null)
+          sudo ldconfig
+          echo "PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib/x86_64-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
           # apple-silicon/boot.c includes lzfse.h unconditionally, but
           # lzfse is an optional find_library() dep; build it from source.
           git clone --depth 1 https://github.com/lzfse/lzfse.git /tmp/lzfse
