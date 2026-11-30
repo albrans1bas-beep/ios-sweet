@@ -246,7 +246,7 @@ jobs:
       - name: Build qemu-vphone (TCG work for iOS guests)
         if: ${{ inputs.qemu_vphone }}
         run: |
-          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev libtasn1-dev libgnutls28-dev libseccomp-dev libcap-ng-dev libslirp-dev libpng-dev 2>&1 | tail -2 || true
+          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev libtasn1-dev libgnutls28-dev libseccomp-dev libcap-ng-dev libslirp-dev libpng-dev nettle-dev libgcrypt20-dev 2>&1 | tail -2 || true
           # apple-silicon/boot.c includes lzfse.h unconditionally, but
           # lzfse is an optional find_library() dep; build it from source.
           git clone --depth 1 https://github.com/lzfse/lzfse.git /tmp/lzfse
