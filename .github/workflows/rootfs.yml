@@ -239,6 +239,18 @@ jobs:
               f.close()
           "
 
+      - name: Build qemu-vphone (TCG work for iOS guests)
+        if: ${{ inputs.qemu_vphone }}
+        run: |
+          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev 2>&1 | tail -2 || true
+          git clone --depth 1 --branch vphone https://github.com/YahiaAngelo/qemu-vphone.git "$BIG"/qemu-vphone
+          cd "$BIG"/qemu-vphone
+          ./configure --target-list=aarch64-softmmu --disable-docs --disable-gtk             --disable-sdl --disable-opengl --disable-vnc --prefix="$BIG/qvp" 2>&1 | tail -4
+          ninja -C build -j"$(nproc)" 2>&1 | tail -4
+          ninja -C build install 2>&1 | tail -2
+          ls -la "$BIG/qvp/bin"
+          echo "QEMU_SYSTEM_AARCH64=$BIG/qvp/bin/qemu-system-aarch64" >> "$GITHUB_ENV"
+
       - name: Fetch the latest kernel from the rolling release
         run: |
           mkdir -p kernel
@@ -255,7 +267,7 @@ jobs:
         run: |
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
             "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=1 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1"
-          sudo env PATH="$PATH" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
+          sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
             --fail-on-panic
