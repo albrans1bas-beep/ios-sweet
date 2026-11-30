@@ -1,0 +1,33 @@
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -2939,6 +2939,20 @@
+ 	 */
+ 	if (!ip_active(port)) {
+ 		ip_mq_unlock(port);
++		{
++			static uint32_t sweet_eat_count, sweet_eat_logged;
++			uint32_t n = atomic_fetch_add_explicit(
++			    &sweet_eat_count, 1, memory_order_relaxed) + 1;
++
++			if (sweet_eat_logged < 80) {
++				sweet_eat_logged++;
++				printf("SWEET IPC: eat inactive port %p "
++				    "msgh_id %d bits %#x from pid %d "
++				    "(eat #%u)\n", (void *)port,
++				    hdr->msgh_id, hdr->msgh_bits,
++				    task_pid(current_task()), n);
++			}
++		}
+ #if MACH_FLIPC
+ 		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
+ 			flipc_msg_ack(kmsg->ikm_node, &port->ip_messages, FALSE);
+@@ -3065,6 +3079,9 @@
+ 	 * as a successful delivery (like we do for an inactive port).
+ 	 */
+ 	if (error == MACH_SEND_INVALID_DEST) {
++		printf("SWEET IPC: send INVALID_DEST to port %p "
++		    "msgh_id %d from pid %d\n", (void *)port,
++		    hdr->msgh_id, task_pid(current_task()));
+ #if MACH_FLIPC
+ 		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
+ 			flipc_msg_ack(kmsg->ikm_node, &port->ip_messages, FALSE);
