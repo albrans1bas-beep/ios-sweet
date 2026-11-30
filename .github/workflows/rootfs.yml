@@ -246,7 +246,7 @@ jobs:
       - name: Build qemu-vphone (TCG work for iOS guests)
         if: ${{ inputs.qemu_vphone }}
         run: |
-          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev 2>&1 | tail -2 || true
+          sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev libtasn1-dev libgnutls28-dev libseccomp-dev libcap-ng-dev libslirp-dev 2>&1 | tail -2 || true
           git clone --depth 1 --branch vphone https://github.com/YahiaAngelo/qemu-vphone.git "$BIG"/qemu-vphone
           cd "$BIG"/qemu-vphone
           # QEMU 10.x needs meson >= 1.x; pin it for the configure step.
