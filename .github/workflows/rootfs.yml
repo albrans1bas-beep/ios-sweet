@@ -250,8 +250,9 @@ jobs:
           git clone --depth 1 --branch vphone https://github.com/YahiaAngelo/qemu-vphone.git "$BIG"/qemu-vphone
           cd "$BIG"/qemu-vphone
           # QEMU 10.x needs meson >= 1.x; pin it for the configure step.
-          python3 -m pip install --quiet meson==1.5.0 2>&1 | tail -1 || true
-          ./configure --target-list=aarch64-softmmu --disable-docs --disable-gtk             --disable-sdl --disable-opengl --disable-vnc --prefix="$BIG/qvp" 2>&1 | tail -4
+          python3 -m pip install --quiet meson==1.5.0 ninja 2>&1 | tail -1
+          export PATH="$HOME/.local/bin:$PATH"
+          ./configure --target-list=aarch64-softmmu --disable-docs --disable-gtk --disable-sdl --disable-opengl --disable-vnc --prefix="$BIG/qvp" 2>&1 | tail -25
           ninja -C build -j"$(nproc)" 2>&1 | tail -4
           ninja -C build install 2>&1 | tail -2
           ls -la "$BIG/qvp/bin"
