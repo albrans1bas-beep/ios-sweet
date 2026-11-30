@@ -247,6 +247,12 @@ jobs:
         if: ${{ inputs.qemu_vphone }}
         run: |
           sudo apt-get install -y ninja-build libglib2.0-dev libpixman-1-dev libfdt-dev libtasn1-dev libgnutls28-dev libseccomp-dev libcap-ng-dev libslirp-dev libpng-dev 2>&1 | tail -2 || true
+          # apple-silicon/boot.c includes lzfse.h unconditionally, but
+          # lzfse is an optional find_library() dep; build it from source.
+          git clone --depth 1 https://github.com/lzfse/lzfse.git /tmp/lzfse
+          cmake -S /tmp/lzfse -B /tmp/lzfse/build -DCMAKE_INSTALL_PREFIX=/usr/local
+          sudo cmake --build /tmp/lzfse/build -j"$(nproc)" --target install
+          sudo ldconfig
           git clone --depth 1 --branch vphone https://github.com/YahiaAngelo/qemu-vphone.git "$BIG"/qemu-vphone
           git -C "$BIG"/qemu-vphone submodule update --init --recursive --depth 1
           cd "$BIG"/qemu-vphone
