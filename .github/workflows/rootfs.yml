@@ -254,7 +254,7 @@ jobs:
           python3 -m pip install --quiet meson==1.5.0 ninja 2>&1 | tail -1
           export PATH="$HOME/.local/bin:$PATH"
           ./configure --target-list=aarch64-softmmu --prefix="$BIG/qvp" --extra-cflags="-Wno-error=suggest-attribute=format -Wno-error=multichar -Wno-error=unused-variable -Wno-error=unused-but-set-variable -Wno-error=unused-function -Wno-error=unused-result -Wno-error=implicit-function-declaration -Wno-error=nested-externs" 2>&1 | tail -25
-          ninja -C build -j"$(nproc)" 2>&1 | tail -40
+          ninja -C build -j"$(nproc)" 2>&1 | tail -400
           ninja -C build install 2>&1 | tail -2
           ls -la "$BIG/qvp/bin"
           echo "QEMU_SYSTEM_AARCH64=$BIG/qvp/bin/qemu-system-aarch64" >> "$GITHUB_ENV"
