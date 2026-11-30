@@ -52,12 +52,11 @@
  #if MACH_FLIPC
  		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
  			flipc_msg_ack(kmsg->ikm_node, &port->ip_messages, FALSE);
-@@ -3065,6 +3110,9 @@
+@@ -3065,6 +3110,8 @@
  	 * as a successful delivery (like we do for an inactive port).
  	 */
  	if (error == MACH_SEND_INVALID_DEST) {
-+		printf("SWEET IPC: send INVALID_DEST port %p msgh_id %d 
-+pid %d\n", (void *)port,
++		printf("SWEET IPC: send INVALID_DEST port %p msgh_id %d pid %d\n", (void *)port,
 +		    hdr->msgh_id, task_pid(current_task()));
  #if MACH_FLIPC
  		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
