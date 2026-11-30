@@ -23,6 +23,10 @@ on:
         description: 'Build a clean image: no mgprobe boot job, no CacheExtra seed'
         type: boolean
         default: false
+      qemu_vphone:
+        description: 'Build YahiaAngelo/qemu-vphone (QEMU 10.2.2 + iOS TCG work) and smoke with it'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
