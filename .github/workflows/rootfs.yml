@@ -253,7 +253,7 @@ jobs:
           # QEMU 10.x needs meson >= 1.x; pin it for the configure step.
           python3 -m pip install --quiet meson==1.5.0 ninja 2>&1 | tail -1
           export PATH="$HOME/.local/bin:$PATH"
-          ./configure --target-list=aarch64-softmmu --prefix="$BIG/qvp" --extra-cflags="-Wno-error=suggest-attribute=format" 2>&1 | tail -25
+          ./configure --target-list=aarch64-softmmu --prefix="$BIG/qvp" --extra-cflags="-Wno-error=suggest-attribute=format -Wno-error=multichar" 2>&1 | tail -25
           ninja -C build -j"$(nproc)" 2>&1 | tail -40
           ninja -C build install 2>&1 | tail -2
           ls -la "$BIG/qvp/bin"
