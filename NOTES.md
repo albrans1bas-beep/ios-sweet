@@ -2060,3 +2060,17 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
      cpu_init, before arm_vm_init.
   5. panic hook at top of panic_trap_to_debugger: va_copy + _doprnt(fmt, &copy, sweet_early_putc, 16).
   Verify with tools/xnu-cc.py (compile+symbols) and patch-order simulation before the single CI run.
+
+## Live7 session (1125x2436, p0097b) - UI is drawn but frozen
+
+Observation, ~45 min guest time: `SWEET FB: display on`, framebuffer 32 % lit, and the
+content is a static light panel (~y 700 title row, ~y 1220 button) that does not change
+after a slow swipe-up (562,2200 -> 562,480) or a Home key. Taps do reach the guest
+(`SWEET HID: touch 0 down at 562,1240`), so input is fine - the *client* is not
+consuming it. Reading: SpringBoard/backboardd are blocked on a reply that never comes,
+which is the gestalt stall seen in the ring; the visible page is one partially drawn
+frame, not a live lock screen.
+
+Consequence: unlocking and launching apps cannot be demonstrated until the stall is
+removed (sweetgestalthelp stand-in, or LaunchServices pre-seed). The M0 gate stays red.
+
