@@ -24,10 +24,15 @@ def load_qemu_sweet():
 
 
 def parse_endpoint(text):
-    m = re.match(r'tcp:([^:,]+):(\d+)', text.strip())
+    text = text.strip()
+    m = re.match(r'tcp:([^:,]+):(\d+)', text)
     if m:
         return f'{m.group(1)};{m.group(2)}'
-    return text.strip()
+    # mon.txt used to hold QEMU's chardev argument
+    # ('unix:/path/mon.sock,server,nowait'): drop the option list.
+    if text.startswith('unix:'):
+        return text[5:].split(',')[0]
+    return text.split(',')[0]
 
 
 class Touch:
