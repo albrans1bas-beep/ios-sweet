@@ -1,6 +1,6 @@
 --- a/osfmk/ipc/ipc_kmsg.c
 +++ b/osfmk/ipc/ipc_kmsg.c
-@@ -2939,6 +2939,65 @@
+@@ -2939,6 +2939,58 @@
  	 */
  	if (!ip_active(port)) {
  		ip_mq_unlock(port);
@@ -14,26 +14,19 @@
 +			n = atomic_fetch_add_explicit(&sweet_eat_total, 1,
 +			    memory_order_relaxed) + 1;
 +			(void)n;
-+			if (sweet_eat_logged >= 250) {
++			if (sweet_eat_logged >= 150) {
 +				goto sweet_eat_done;
 +			}
 +			sweet_eat_logged++;
 +
-+			base = (char *)ikm_inline_data(kmsg);
-+			if (MACH_MSGH_BITS_IS_COMPLEX(hdr->msgh_bits)) {
-+				mach_msg_body_t *body =
-+				    (mach_msg_body_t *)(base + sizeof(mach_msg_header_t));
-+				base += sizeof(mach_msg_header_t) +
-+				    sizeof(mach_msg_body_t) +
-+				    body->msgh_descriptor_count *
-+				    sizeof(mach_msg_port_descriptor_t);
-+			} else {
-+				base += sizeof(mach_msg_header_t);
-+			}
-+			scan = (hdr->msgh_size >=
-+			    (uint32_t)(base - (char *)ikm_inline_data(kmsg))) ?
-+			    hdr->msgh_size -
-+			    (uint32_t)(base - (char *)ikm_inline_data(kmsg)) : 0;
++			/*
++			 * The body follows the header; descriptor sizes vary, so
++			 * scan from the header end and let the printable filter
++			 * skip the binary descriptor bytes.
++			 */
++			base = (char *)ikm_inline_data(kmsg) + sizeof(mach_msg_header_t);
++			scan = hdr->msgh_size > sizeof(mach_msg_header_t) ?
++			    hdr->msgh_size - sizeof(mach_msg_header_t) : 0;
 +			if (scan > 768) {
 +				scan = 768;
 +			}
@@ -42,7 +35,7 @@
 +			printf("SWEET IPC: eat port %p msgh_id %d bits %#x pid %d\n",
 +			    (void *)port, hdr->msgh_id, hdr->msgh_bits,
 +			    task_pid(current_task()));
-+			for (run = 0; run < scan && found < 3; ) {
++			for (run = 0; run < scan && found < 5; ) {
 +				char tmp[64];
 +				uint32_t len = 0;
 +
@@ -50,7 +43,7 @@
 +				    p[run + len] >= 0x20 && p[run + len] < 0x7f) {
 +					len++;
 +				}
-+				if (len >= 8) {
++				if (len >= 6) {
 +					bcopy(p + run, tmp, len);
 +					tmp[len] = 0;
 +					printf("SWEET IPC:   str %s\n", tmp);
@@ -66,7 +59,7 @@
  #if MACH_FLIPC
  		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
  			flipc_msg_ack(kmsg->ikm_node, &port->ip_messages, FALSE);
-@@ -3065,6 +3124,8 @@
+@@ -3065,6 +3117,8 @@
  	 * as a successful delivery (like we do for an inactive port).
  	 */
  	if (error == MACH_SEND_INVALID_DEST) {
