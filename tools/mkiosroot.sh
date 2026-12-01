@@ -345,6 +345,81 @@ with open(sys.argv[1], 'wb') as f:
     plistlib.dump(plist, f, fmt=plistlib.FMT_BINARY)
 print('gestalt container metadata written')
 PYMCM
+# Pre-create the app DATA containers for the apps kept above.  A launch on
+# this userland goes SpringBoard -> xpcproxy -> the app, and xpcproxy dies
+# before the exec when the bundle's data container is absent, so every tap
+# produced "exec xpcproxy" and nothing else.  containermanagerd would create
+# them on demand through the same blocked XPC path as the gestalt helper, so
+# mirror the containers Apple already ships in this image (for example the
+# mobileactivationd one): same metadata schema, identifier swapped.
+if [ "${SWEET_APP_CONTAINERS:-1}" = 1 ]; then
+sudo python3 - "$work/root" <<'PYAPP'
+import glob, os, plistlib, sys, uuid
+
+root = sys.argv[1]
+META = '.com.apple.mobile_container_manager.metadata.plist'
+base = os.path.join(root, 'private/var/containers')
+os.makedirs(os.path.join(base, 'Bundle', 'Application'), exist_ok=True)
+os.chmod(os.path.join(base, 'Bundle', 'Application'), 0o755)
+
+# The schema: take whatever the image's own Apple containers use.
+template = None
+for kind in ('Data', 'Data/System', 'Shared/SystemGroup'):
+    for meta in glob.glob(os.path.join(base, kind, '*', META)):
+        try:
+            d = plistlib.load(open(meta, 'rb'))
+        except Exception:
+            continue
+        if d.get('MCMMetadataIdentifier'):
+            template = d
+            print('container metadata template:', meta)
+            print('  keys:', sorted(template))
+            break
+    if template:
+        break
+
+apps = {
+    'com.apple.Preferences': 'Preferences.app',
+    'com.apple.mobilesafari': 'MobileSafari.app',
+    'com.apple.purplebuddy': 'Setup.app',
+    'com.apple.PosterBoard': 'PosterBoard.app',
+}
+made = 0
+for ident, bundle in apps.items():
+    if not os.path.isdir(os.path.join(root, 'Applications', bundle)):
+        print('skip (not in image):', bundle)
+        continue
+    uid = str(uuid.uuid4()).upper()
+    d = os.path.join(base, 'Data', 'Application', uid)
+    os.makedirs(os.path.join(d, 'Documents'), exist_ok=True)
+    os.makedirs(os.path.join(d, 'Library', 'Caches'), exist_ok=True)
+    os.makedirs(os.path.join(d, 'tmp'), exist_ok=True)
+    meta = dict(template) if template else {
+        'MCMMetadataContentClass': 'Data',
+        'MCMMetadataVersion': 1,
+    }
+    meta['MCMMetadataIdentifier'] = ident
+    meta['MCMMetadataUUID'] = uid
+    if 'MCMMetadataContentClass' not in meta:
+        meta['MCMMetadataContentClass'] = 'Data'
+    info = meta.get('MCMMetadataInfo')
+    if isinstance(info, dict):
+        info = dict(info)
+        info.pop('MCMMetadataInfoIdentifier', None)
+        meta['MCMMetadataInfo'] = info
+    with open(os.path.join(d, META), 'wb') as f:
+        plistlib.dump(meta, f, fmt=plistlib.FMT_BINARY)
+    for dirpath, dirnames, filenames in os.walk(d):
+        os.chown(dirpath, 501, 501)
+        os.chmod(dirpath, 0o755)
+        for fn in filenames:
+            os.chown(os.path.join(dirpath, fn), 501, 501)
+    print('app data container:', ident, uid, 'from', bundle)
+    made += 1
+print('app data containers created:', made)
+PYAPP
+fi
+
 sudo install -m 755 "$mgprobe_bin" "$work/root/usr/local/bin/mgprobe"
 
 # Pre-seed the client-side gestalt cache.  On a real device

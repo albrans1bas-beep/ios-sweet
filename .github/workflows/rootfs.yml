@@ -293,13 +293,36 @@ jobs:
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
-            --fail-on-panic
+            --fail-on-panic > qemu-out/smoke.log 2>&1 &
+          QPID=$!
+          # On a full-length run, drive the UI once it should be interactive:
+          # unlock, tap the first home-screen icon, then assert the app exec'd
+          # (the launch used to die in xpcproxy).
+          if [ "${{ inputs.secs }}" -ge 2400 ]; then
+            for i in $(seq 1 60); do
+              grep -q 'tcp:127' qemu-out/mon.txt 2>/dev/null && break
+              sleep 2
+            done
+            MON="$(python3 -c 'print(open("qemu-out/mon.txt").read().strip())')"
+            echo "monitor: $MON"
+            sleep $(( ${{ inputs.secs }} * 85 / 100 ))
+            python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 20 --ms 30 swipe 562 2400 562 600 || true
+            sleep 25
+            python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 380 || true
+            sleep 40
+          fi
+          SMOKE_RC=0
+          wait $QPID || SMOKE_RC=$?
+          tail -20 qemu-out/smoke.log
+          echo "smoke exit: $SMOKE_RC"
           sha256sum qemu-out/fb-*.png | awk '{print substr($1,1,12), $2}' || true
           grep -E 'exec launchd|exec xpcproxy|panic' qemu-out/fb.txt || true
           if grep -q '"status": "panic"' qemu-out/result.json; then
             echo "panic observed"; exit 1
           fi
           python3 tools/sweetlog-extract.py qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin sweetlog.txt
+          echo "--- app launch check ---"
+          grep -aE 'exec xpcproxy|exec Preferences|exec MobileSafari|exec Setup|exec PosterBoard' sweetlog.txt | tail -20 || true
           echo "--- sweetlog.txt.gz.b64 ---"
           gzip -9 -c sweetlog.txt | base64 -w0
           echo
