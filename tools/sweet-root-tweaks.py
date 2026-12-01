@@ -26,6 +26,13 @@ screen (image versions v8-v14 in NOTES.md):
   activation      mobileactivationd data ark seeded; the actual Activated state
                   comes from its Hactivation branch, selected by the /chosen
                   security-status properties in tools/mkadt.py
+  reduce-motion   S1 (PLAN-V2 / docs/PERFORMANCE.md section 5): Reduce Motion
+                  + Reduce Transparency on by default in the image, so the
+                  CPU rasteriser does not pay for app-open zoom, wallpaper
+                  parallax/motion, or blur. Reversible in the guest at
+                  Settings > Accessibility. Not yet measured in QEMU —
+                  measure tap_latency_ms / app_launch_s before and after
+                  with tools/sweet-metrics.py + tools/sweet-metric-gate.py.
 """
 import glob, os, plistlib, shutil, sys
 
@@ -145,6 +152,24 @@ def motion_usage(root):
         print('motion usage', rel)
 
 
+def reduce_motion(root):
+    """S1: trim animations / wallpaper motion / blur in the image.
+
+    Uses the iOS accessibility settings, the same keys as
+    `defaults write com.apple.Accessibility ReduceMotionEnabled 1`
+    and `defaults write com.apple.universalaccess reduceMotion 1`
+    / `reduceTransparency 1`:
+      * Reduce Motion: no app-open zoom, no wallpaper parallax/motion.
+      * Reduce Transparency: no blur / translucency in Control Center,
+        Notification Center and app chrome.
+    Both are plain preference merges (see merge_pref), idempotent,
+    and reversible in the guest under Settings > Accessibility.
+    """
+    merge_pref(root, 'com.apple.Accessibility', {'ReduceMotionEnabled': True})
+    merge_pref(root, 'com.apple.universalaccess',
+               {'reduceMotion': True, 'reduceTransparency': True})
+
+
 def saved_state(root):
     """Drop SpringBoard's UIKit saved-application state.
 
@@ -174,6 +199,7 @@ def main():
     audio(root)
     motion_usage(root)
     saved_state(root)
+    reduce_motion(root)
     merge_pref(root, 'com.apple.migration', {
         'LastSystemVersion': BUILD,
         'DMUserDataDisposition': {'SyntheticDidUpgrade': False, 'buildVersion': BUILD}})
