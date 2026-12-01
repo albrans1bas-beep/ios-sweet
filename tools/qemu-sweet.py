@@ -291,6 +291,10 @@ def main():
     ap.add_argument('--hmp', action='append', default=[], help='extra monitor command run after stop (repeatable), e.g. "x /8gx 0xfffffe..."')
     ap.add_argument('--smp', type=int, default=1,
                     help='vCPUs (the guest kernel must also be told cpus=N)')
+    ap.add_argument('--tb-size', type=int, default=4096,
+                    help='TCG translation-cache size in MiB (default 4096; '
+                         'docs/PERFORMANCE.md section 2: the laptop has the '
+                         'RAM for 4 GiB, 2048 was the old value)')
     ap.add_argument('--panel', metavar='WxH',
                     help='panel geometry; must match the ADT (mkadt.py --panel) and the sweetpanel boot-arg')
     ap.add_argument('--cpu', default='cortex-a76')	# ARMv8.2 like Kryo 470, same ID_AA64MMFR0
@@ -399,7 +403,8 @@ def main():
            # default code cache fills and flushes fully every few minutes
            # (vphone-linux measured 14 flushes in 49 min), retranslating
            # everything the guest runs next.  2 GiB is x86-64's maximum.
-           '-accel', 'tcg,tb-size=2048']
+           # S1 (docs/PERFORMANCE.md section 2): 4096 MiB, up from 2048.
+           '-accel', f'tcg,tb-size={a.tb_size}']
     if a.gpu:
         # QMP input-send-event targets a *graphics device* (console owner) and
         # the console then routes the event to the guest's input device, so
