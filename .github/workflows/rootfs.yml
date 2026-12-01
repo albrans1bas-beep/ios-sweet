@@ -325,12 +325,14 @@ jobs:
               elapsed=$target
               if [ -n "$MON" ]; then
                 echo "tap pass at ${target}s"
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 20 --ms 30 swipe 562 2400 562 600 || true
-                sleep 20
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 380 || true
-                sleep 12
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 300 || true
-                sleep 10
+                # Verified locally on 2026-12-01: only a long slow drag counts as
+                # the Home gesture (16-step swipes are ignored), and Settings then
+                # launches with `exec Preferences`.  Two passes because the UI can
+                # still be mid-draw at 60% of the run.
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 60 --ms 45 swipe 562 2380 562 400 || true
+                sleep 25
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
+                sleep 25
               fi
             done
           fi
@@ -346,6 +348,11 @@ jobs:
           python3 tools/sweetlog-extract.py qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin sweetlog.txt
           echo "--- app launch check ---"
           echo "input events that reached the guest: $(grep -ac 'SWEET INPUT: touch down' sweetlog.txt || true)"
+          if grep -aq 'exec Preferences' sweetlog.txt; then
+            echo "M0 gate: tap -> exec Preferences = YES"
+          else
+            echo "M0 gate: tap -> exec Preferences = no (see the input count above)"
+          fi
           grep -aE 'exec xpcproxy|exec Preferences|exec MobileSafari|exec Setup|exec PosterBoard' sweetlog.txt | tail -20 || true
           echo "--- sweetlog.txt.gz.b64 ---"
           gzip -9 -c sweetlog.txt | base64 -w0
