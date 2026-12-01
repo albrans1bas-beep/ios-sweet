@@ -36,14 +36,20 @@ def parse_endpoint(text):
 
 
 class Touch:
-    def __init__(self, qs, ep, device=None):
+    def __init__(self, qs, ep, device=None, panel=(1125, 2436)):
         self.qs, self.sess = qs, qs.qmp_session(ep)
+        self.panel_w, self.panel_h = panel
         self.device = device
 
     def abs(self, x, y):
+        # x/y are panel pixels; map them onto QEMU tablet's 0..32767 range.
+        # The basis must be the real panel (sweetpanel=WxH), not 1080x2400:
+        # otherwise the guest receives a scaled, wrong position.
+        w = max(1, self.panel_w - 1)
+        h = max(1, self.panel_h - 1)
         return [
-            {'type': 'abs', 'data': {'axis': 'x', 'value': int(x * AXIS_MAX / 1079)}},
-            {'type': 'abs', 'data': {'axis': 'y', 'value': int(y * AXIS_MAX / 2399)}},
+            {'type': 'abs', 'data': {'axis': 'x', 'value': int(x * AXIS_MAX / w)}},
+            {'type': 'abs', 'data': {'axis': 'y', 'value': int(y * AXIS_MAX / h)}},
         ]
 
     def send(self, events):
@@ -83,6 +89,8 @@ def main():
                          'QemuConsole (qemu-sweet.py --gpu, default sweetgpu). Naming the '
                          'virtio-tablet fails with "not bound to a QemuConsole".')
     ap.add_argument('--outdir', default=r'D:\ios\run\out')
+    ap.add_argument('--panel', metavar='WxH', default='1125x2436',
+                    help='panel geometry, must match the sweetpanel boot-arg')
     ap.add_argument('--steps', type=int, default=12)
     ap.add_argument('--ms', type=int, default=16, help='delay between swipe points')
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -99,7 +107,8 @@ def main():
     ep = parse_endpoint(a.mon) if a.mon else parse_endpoint(
         open(os.path.join(a.outdir, 'mon.txt')).read())
     qs = load_qemu_sweet()
-    touch = Touch(qs, ep, a.device or None)
+    _w, _h = a.panel.lower().split('x')
+    touch = Touch(qs, ep, a.device or None, (int(_w), int(_h)))
     if a.cmd == 'tap':
         print(f'tap {a.x},{a.y}')
         touch.tap(a.x, a.y)
