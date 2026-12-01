@@ -75,8 +75,8 @@ ins1 = [
     ";",
 ]
 ins2 = [
-    '\t\tprintf("SWEET IPC: send INVALID_DEST port %p msgh_id %d',
-    ' pid %d' + NL + '", (void *)port,',
+    '\t\tprintf("SWEET IPC: send INVALID_DEST port %p msgh_id %d pid %d' + NL
+    + '", (void *)port,',
     "\t\t    hdr->msgh_id, task_pid(current_task()));",
 ]
 
