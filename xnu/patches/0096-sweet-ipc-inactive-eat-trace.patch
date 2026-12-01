@@ -1,62 +1,66 @@
 --- a/osfmk/ipc/ipc_kmsg.c
 +++ b/osfmk/ipc/ipc_kmsg.c
-@@ -2939,6 +2939,51 @@
+@@ -2939,6 +2939,54 @@
  	 */
  	if (!ip_active(port)) {
  		ip_mq_unlock(port);
 +		{
 +			static _Atomic uint32_t sweet_eat_total;
-+			static uint32_t sweet_eat_key[8];
-+			static uint32_t sweet_eat_hits[8];
 +			static uint32_t sweet_eat_logged;
-+			uint32_t n, key, hits, i, slot;
-+			int logit;
-+
-+			n = atomic_fetch_add_explicit(&sweet_eat_total, 1,
++			uint32_t n = atomic_fetch_add_explicit(&sweet_eat_total, 1,
 +			    memory_order_relaxed) + 1;
-+			key = (uint32_t)(uintptr_t)port;
-+			slot = 8;
-+			for (i = 0; i < 8; i++) {
-+				if (sweet_eat_key[i] == key) {
-+					slot = i;
-+					break;
-+				}
++			char *base, *p;
++			uint32_t scan, run, found;
++
++			/* XPC requests carry a dictionary: the printable strings in
++			 * the body name the service the sender wanted. */
++			base = (char *)kmsg->ikm_header + sizeof(mach_msg_header_t);
++			if (MACH_MSGH_BITS_IS_COMPLEX(hdr->msgh_bits)) {
++				base += hdr->msgh_descriptor_count *
++				    sizeof(mach_msg_port_descriptor_t);
 +			}
-+			if (slot == 8) {
-+				for (i = 0; i < 8; i++) {
-+					if (sweet_eat_key[i] == 0) {
-+						slot = i;
-+						break;
-+					}
-+				}
++			scan = kmsg->ikm_size;
++			if (scan > 512) {
++				scan = 512;
 +			}
-+			if (slot == 8) {
-+				slot = n & 7;
-+			}
-+			if (sweet_eat_key[slot] != key) {
-+				sweet_eat_key[slot] = key;
-+				sweet_eat_hits[slot] = 0;
-+			}
-+			sweet_eat_hits[slot]++;
-+			hits = sweet_eat_hits[slot];
-+			/* 1, 2, 4, 8, 16 ... : a hot dead port stands out */
-+			logit = (hits == 1) || ((hits & (hits - 1)) == 0);
-+			if (logit && sweet_eat_logged < 400) {
++			p = base;
++			found = 0;
++			if (sweet_eat_logged < 300) {
 +				sweet_eat_logged++;
 +				printf("SWEET IPC: eat port %p msgh_id %d bits %#x "
-+				    "pid %d hit %u of %u\n", (void *)port,
++				    "pid %d size %u\n", (void *)port,
 +				    hdr->msgh_id, hdr->msgh_bits,
-+				    task_pid(current_task()), hits, n);
++				    task_pid(current_task()), (unsigned)kmsg->ikm_size);
++				for (run = 0; run < scan && found < 3; ) {
++					char tmp[64];
++					uint32_t len = 0;
++
++					while (run + len < scan && len < 63 &&
++					    p[run + len] >= 0x20 && p[run + len] < 0x7f) {
++						len++;
++					}
++					if (len >= 8) {
++						bcopy(p + run, tmp, len);
++						tmp[len] = 0;
++						printf("SWEET IPC:   str %s\n", tmp);
++						found++;
++						run += len;
++					} else {
++						run++;
++					}
++				}
++				(void)n;
 +			}
 +		}
  #if MACH_FLIPC
  		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
  			flipc_msg_ack(kmsg->ikm_node, &port->ip_messages, FALSE);
-@@ -3065,6 +3110,8 @@
+@@ -3065,6 +3113,9 @@
  	 * as a successful delivery (like we do for an inactive port).
  	 */
  	if (error == MACH_SEND_INVALID_DEST) {
-+		printf("SWEET IPC: send INVALID_DEST port %p msgh_id %d pid %d\n", (void *)port,
++		printf("SWEET IPC: send INVALID_DEST port %p msgh_id %d
++ pid %d\n", (void *)port,
 +		    hdr->msgh_id, task_pid(current_task()));
  #if MACH_FLIPC
  		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {

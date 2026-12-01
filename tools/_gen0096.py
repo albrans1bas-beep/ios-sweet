@@ -1,13 +1,13 @@
-# Regenerate 0096 as a per-port HIT COUNTER: the stall eat is a repeated
-# complex message to ONE dead port, so log a port on its 1st, 2nd, 4th, 8th,
-# 16th ... eat instead of filtering by msgh_id (the earlier id-69 filter
-# suppressed every eat, which means id 69 is the dominant pattern, not noise).
+# Regenerate 0096: on a dead-port eat, also dump the printable strings in the
+# message body.  XPC requests carry a dictionary whose string table names the
+# service, so this identifies WHO was trying to talk to the dead port.
 import difflib
 
 path = 'D:/ios/buildtree/xnu/osfmk/ipc/ipc_kmsg.c'
 src = open(path, encoding='utf-8', errors='replace').read().split('\n')
 
 NL = chr(92) + 'n'
+Q = chr(34)
 
 
 def idx(sub, start=0):
@@ -23,52 +23,55 @@ i2 = idx('if (error == MACH_SEND_INVALID_DEST) {', i1)
 ins1 = [
     "\t\t{",
     "\t\t\tstatic _Atomic uint32_t sweet_eat_total;",
-    "\t\t\tstatic uint32_t sweet_eat_key[8];",
-    "\t\t\tstatic uint32_t sweet_eat_hits[8];",
     "\t\t\tstatic uint32_t sweet_eat_logged;",
-    "\t\t\tuint32_t n, key, hits, i, slot;",
-    "\t\t\tint logit;",
-    "",
-    "\t\t\tn = atomic_fetch_add_explicit(&sweet_eat_total, 1,",
+    "\t\t\tuint32_t n = atomic_fetch_add_explicit(&sweet_eat_total, 1,",
     "\t\t\t    memory_order_relaxed) + 1;",
-    "\t\t\tkey = (uint32_t)(uintptr_t)port;",
-    "\t\t\tslot = 8;",
-    "\t\t\tfor (i = 0; i < 8; i++) {",
-    "\t\t\t\tif (sweet_eat_key[i] == key) {",
-    "\t\t\t\t\tslot = i;",
-    "\t\t\t\t\tbreak;",
-    "\t\t\t\t}",
+    "\t\t\tchar *base, *p;",
+    "\t\t\tuint32_t scan, run, found;",
+    "",
+    "\t\t\t/* XPC requests carry a dictionary: the printable strings in",
+    "\t\t\t * the body name the service the sender wanted. */",
+    "\t\t\tbase = (char *)kmsg->ikm_header + sizeof(mach_msg_header_t);",
+    "\t\t\tif (MACH_MSGH_BITS_IS_COMPLEX(hdr->msgh_bits)) {",
+    "\t\t\t\tbase += hdr->msgh_descriptor_count *",
+    "\t\t\t\t    sizeof(mach_msg_port_descriptor_t);",
     "\t\t\t}",
-    "\t\t\tif (slot == 8) {",
-    "\t\t\t\tfor (i = 0; i < 8; i++) {",
-    "\t\t\t\t\tif (sweet_eat_key[i] == 0) {",
-    "\t\t\t\t\t\tslot = i;",
-    "\t\t\t\t\t\tbreak;",
-    "\t\t\t\t\t}",
-    "\t\t\t\t}",
+    "\t\t\tscan = kmsg->ikm_size;",
+    "\t\t\tif (scan > 512) {",
+    "\t\t\t\tscan = 512;",
     "\t\t\t}",
-    "\t\t\tif (slot == 8) {",
-    "\t\t\t\tslot = n & 7;",
-    "\t\t\t}",
-    "\t\t\tif (sweet_eat_key[slot] != key) {",
-    "\t\t\t\tsweet_eat_key[slot] = key;",
-    "\t\t\t\tsweet_eat_hits[slot] = 0;",
-    "\t\t\t}",
-    "\t\t\tsweet_eat_hits[slot]++;",
-    "\t\t\thits = sweet_eat_hits[slot];",
-    "\t\t\t/* 1, 2, 4, 8, 16 ... : a hot dead port stands out */",
-    "\t\t\tlogit = (hits == 1) || ((hits & (hits - 1)) == 0);",
-    "\t\t\tif (logit && sweet_eat_logged < 400) {",
+    "\t\t\tp = base;",
+    "\t\t\tfound = 0;",
+    "\t\t\tif (sweet_eat_logged < 300) {",
     "\t\t\t\tsweet_eat_logged++;",
     '\t\t\t\tprintf("SWEET IPC: eat port %p msgh_id %d bits %#x "',
-    '\t\t\t\t    "pid %d hit %u of %u' + NL + '", (void *)port,',
+    '\t\t\t\t    "pid %d size %u' + NL + '", (void *)port,',
     "\t\t\t\t    hdr->msgh_id, hdr->msgh_bits,",
-    "\t\t\t\t    task_pid(current_task()), hits, n);",
+    "\t\t\t\t    task_pid(current_task()), (unsigned)kmsg->ikm_size);",
+    "\t\t\t\tfor (run = 0; run < scan && found < 3; ) {",
+    "\t\t\t\t\tchar tmp[64];",
+    "\t\t\t\t\tuint32_t len = 0;",
+    "",
+    "\t\t\t\t\twhile (run + len < scan && len < 63 &&",
+    "\t\t\t\t\t    p[run + len] >= 0x20 && p[run + len] < 0x7f) {",
+    "\t\t\t\t\t\tlen++;",
+    "\t\t\t\t\t}",
+    "\t\t\t\t\tif (len >= 8) {",
+    "\t\t\t\t\t\tbcopy(p + run, tmp, len);",
+    "\t\t\t\t\t\ttmp[len] = 0;",
+    '\t\t\t\t\t\tprintf("SWEET IPC:   str %s' + NL + '", tmp);',
+    "\t\t\t\t\t\tfound++;",
+    "\t\t\t\t\t\trun += len;",
+    "\t\t\t\t\t} else {",
+    "\t\t\t\t\t\trun++;",
+    "\t\t\t\t\t}",
+    "\t\t\t\t}",
+    "\t\t\t\t(void)n;",
     "\t\t\t}",
     "\t\t}",
 ]
 ins2 = [
-    '\t\tprintf("SWEET IPC: send INVALID_DEST port %p msgh_id %d'
+    '\t\tprintf("SWEET IPC: send INVALID_DEST port %p msgh_id %d',
     ' pid %d' + NL + '", (void *)port,',
     "\t\t    hdr->msgh_id, task_pid(current_task()));",
 ]
