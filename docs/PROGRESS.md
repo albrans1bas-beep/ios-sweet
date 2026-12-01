@@ -33,6 +33,7 @@
 | 2026-12-02 | Reset-to-clean tool prepared (W7): `tools/sweet-reset.py` deletes only the overlay + framebuffer outputs, never the clean root image; dry-run + --force tested | commit `6b4d4b16` |
 | 2026-12-02 | TCG tb-size raised to 4096 (S1): `tools/qemu-sweet.py` gained `--tb-size`, default 4096, was 2048; --help + compile tested | commit `f56e3c5a` |
 | 2026-12-02 | Guest-hang watchdog prepared (W1): `tools/sweet-watchdog.py` reports hung when no run output changes for 300 s, --kill SIGTERMs QEMU; tested locally | commit `e71eca7e` |
+| 2026-12-02 | Workflow files pushed with the user's PAT (GitHub App 403 bypassed): `metric-gate.yml`, `nightly-soak.yml`, rootfs.yml metric-gate wiring (rebased onto the newer tap-drive edits); metric-gate workflow run passed | commits `3ace7159`, `21f8cc96`, `44bd5158`; run `46771338547` success |
 
 ---
 
