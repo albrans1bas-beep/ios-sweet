@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 16 in progress)
+**Overall:** 22% (18 of 82 tasks done, 17 in progress)
 
 ## Recent results
 
@@ -32,6 +32,7 @@
 | 2026-12-02 | Reduce Motion / Reduce Transparency defaults prepared (S1): `tools/sweet-root-tweaks.py` now merges them; tested on a fake root, idempotent | commit `6f46b677` |
 | 2026-12-02 | Reset-to-clean tool prepared (W7): `tools/sweet-reset.py` deletes only the overlay + framebuffer outputs, never the clean root image; dry-run + --force tested | commit `6b4d4b16` |
 | 2026-12-02 | TCG tb-size raised to 4096 (S1): `tools/qemu-sweet.py` gained `--tb-size`, default 4096, was 2048; --help + compile tested | commit `f56e3c5a` |
+| 2026-12-02 | Guest-hang watchdog prepared (W1): `tools/sweet-watchdog.py` reports hung when no run output changes for 300 s, --kill SIGTERMs QEMU; tested locally | commit `e71eca7e` |
 
 ---
 
@@ -107,7 +108,7 @@
 - [x] 96-patch series builds in CI
 - [x] Panel fixed at 1125×2436
 - [~] `sweet_panel` boot-arg (profile switch)
-- [ ] Watchdog so a guest hang is recoverable
+- [~] Watchdog so a guest hang is recoverable
 
 ## W2 Devices
 
@@ -196,7 +197,7 @@
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
-| W1 Kernel | 3 | 1 | 5 | 60% |
+| W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 0 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
@@ -204,5 +205,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 16 | 82 | **22%** |
+| **TOTAL** | 18 | 17 | 82 | **22%** |
 <!-- progress:end -->
