@@ -290,6 +290,7 @@ jobs:
         run: |
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
             "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1"
+          mkdir -p qemu-out
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
@@ -303,13 +304,25 @@ jobs:
               grep -q 'tcp:127' qemu-out/mon.txt 2>/dev/null && break
               sleep 2
             done
+            if [ ! -f qemu-out/mon.txt ]; then echo "no monitor endpoint; skipping the tap drive"; MON=""; else
             MON="$(python3 -c 'print(open("qemu-out/mon.txt").read().strip())')"
+            fi
+            if [ -n "$MON" ]; then
             echo "monitor: $MON"
+            fi
             sleep $(( ${{ inputs.secs }} * 85 / 100 ))
+            if [ -n "$MON" ]; then
             python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 20 --ms 30 swipe 562 2400 562 600 || true
+            fi
+            if [ -n "$MON" ]; then
             sleep 25
+            fi
+            if [ -n "$MON" ]; then
             python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 380 || true
+            fi
+            if [ -n "$MON" ]; then
             sleep 40
+            fi
           fi
           SMOKE_RC=0
           wait $QPID || SMOKE_RC=$?
