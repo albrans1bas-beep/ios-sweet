@@ -105,3 +105,61 @@ Everything above must be validated on our workload, not SPEC:
 - `resume_s` (loadvm → first presented frame)
 - host CPU-seconds per boot (a translation-efficiency proxy independent of
   wall-clock scheduling noise)
+
+---
+
+## 7. Adopt, do not build: existing components found
+
+This is the part that changes the schedule. Several things we planned to
+write already exist:
+
+### 7.1 A mature arm64→x86-64 JIT: **dynarmic**
+<https://github.com/suyu-emu/dynarmic> — BSD-0, C++20, used in production by
+Switch emulators. Supports **guest v8 (64-bit)** and **host x86-64**, has a
+"bring your own memory system" API and code-injection hooks. This is the
+single most valuable find: R4 no longer means "write a JIT", it means
+"integrate a JIT as a QEMU accelerator".
+
+Also usable / to borrow from:
+- **bifrost-emu** (FrostJIT, Unlicense) <https://github.com/sloppyman2567/bifrost-emu>
+  — arm64→x86-64 JIT with typed IR → SSA → x86-64, block chaining,
+  indirect-branch cache, tier-2 superblocks. Newer, less mature, no license
+  friction.
+- **ballistic** <https://github.com/pound-emu/ballistic> — dynarmic rewrite,
+  currently Tier-1 only, **GPLv2** (viral; avoid unless the project's licence
+  allows).
+- **Digitalis** <https://digitalisx64.github.io/> — open ARM64→x86_64 backend
+  on AOSP's Berberis with interpreter / lite / heavy tiers; a good design
+  template for a tiered translator.
+- **a64tox64** <https://github.com/dslsdzc/a64tox64> — a survey repo that
+  collects the ARM64→x86-64 papers *and* reference-tree pointers; use it as
+  our reading list instead of re-deriving it.
+
+### 7.2 A QEMU-integrated speedup we can copy: **mixed-mode shared libraries**
+Spink & Franke, LCTES 2024 <https://doi.org/10.1145/3652032.3657565> —
+implemented **inside open-source QEMU**: intercept calls into shared
+libraries and redirect them to native host implementations, with an IDL
+generating the marshalling stubs. **2.7×–6.3× average, up to 28×.**
+
+Why this matters more for us than for them: iOS userland is almost entirely
+dyld-shared-cache code, so a few hot leaf libraries (libm, zlib, SQLite,
+CommonCrypto) are a large share of the cycles. Start there, not with UIKit.
+
+### 7.3 Free wins, no research needed
+- QEMU's own **savevm/loadvm** → instant-on resume. No code.
+- QEMU's **GTK/SDL display or VNC** instead of our QMP `pmemsave` viewer →
+  deletes a component we wrote and removes 11 MB/frame.
+- Our own QEMU build with `-march=native`, LTO and PGO.
+- The vphone fork (QEMU 10.2.2 + iOS TCG work) we already cloned.
+
+### 7.4 Revised effort for R4
+
+| Approach | Effort | Note |
+| --- | --- | --- |
+| Write an arm64→x86-64 JIT from scratch | 1–2 person-years | avoid |
+| **Integrate dynarmic/FrostJIT as a QEMU accel** | **3–6 months** | first prove it on an arm64 **Linux** guest, then point it at iOS |
+| Mixed-mode shared libraries only | 3–6 weeks | 2.7–6.3× on library-heavy code, inside QEMU as published |
+| Use QEMU's display + savevm + own build | days | no research at all |
+
+**Recommended order:** free wins → mixed-mode libraries → dynarmic backend
+prototype on Linux → only then, iOS.
