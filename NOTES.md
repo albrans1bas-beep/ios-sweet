@@ -2094,3 +2094,15 @@ stall hypothesis is now only about *latency*, not about a dead service.
 Lesson for the input tool: drags need duration and step count, not just distance. Any future
 UI automation should use `--steps 60 --ms 45` for Home-style gestures and plain taps otherwise.
 
+## Safari opens; the guest has no network device
+
+Safari from the dock is foreground with `google.com` in the address bar and the clock ticking
+(4:44 -> 4:46 over the watch window), so a second app launch path works too.  The page body
+stays blank: `tools/qemu-sweet.py` never adds a `-netdev`/`-device virtio-net`, so the guest
+has no interface at all (mDNSResponder runs, but nothing to bind).  iOS 16 ships no
+virtio-net driver either - AppleVirtIONet is a macOS kext - so a NIC for the guest is a
+DEXT/kext project of its own, not a launcher flag.
+
+Reading (not yet verified): the orange progress bar under the address bar is Safari waiting on
+a connection that can never be made, not a render failure.
+
