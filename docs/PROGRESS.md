@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 21% (17 of 81 tasks done, 12 in progress)
+**Overall:** 22% (18 of 82 tasks done, 12 in progress)
 
 ## Recent results
 
@@ -24,6 +24,7 @@
 | 2026-12-01 | **No touch ever reached CI guests**: `mon.txt` held QEMU's chardev argument (`unix:…,server,nowait`) so every client hit ENOENT. Now the canonical endpoint is written and legacy files are normalised | `68a3ad6` |
 | 2026-12-01 | 750x1334 profile does **not** take effect yet: the guest still reports `SWEET FB: swap … 1125x2436`, and the published kernel has no `SWEET VIRTIO` string — the panel size is forced in three places (ADT canvas, SweetFramebuffer logical default, DSC UIScreen patch) | local p750 boot logs |
 | 2026-12-01 | **`sweetpanel` reached the guest**: kernel prints `SWEET VIRTIO: panel 750x1334 (touch mapping)`; the display surface is still 1125x2436 even with `sweetfb_native=1`, so the remaining source is the guest-side surface (backboardd/SpringBoard), not the ADT or the DSC patch | local p750 boot |
+| 2026-12-01 | **Home screen reached and Settings launched**: the unlock gesture is a long slow drag (60 steps x 45 ms from y=2380); a tap on Settings then produced `exec Preferences` and the real Settings list (Airplane Mode / Wi-Fi / General ...) | live7, 1125x2436 |
 | 2026-12-01 | Touch mapping made exact: `sweet-input.py --panel WxH` maps panel pixels onto the tablet range; verified `tap 749,1333` -> guest `touch down at 749,1333` (it used to send a 1080x2400 basis and arrive at 520,741) | local p750 session |
 
 ---
@@ -33,9 +34,10 @@
 **Progress:**
 
 - [x] Pre-create app data containers at image build time
+- [x] Unlock → tap Settings → **`exec Preferences` and the Settings UI drawn** (live7, 2026-12-01)
 - [ ] Pre-seed LaunchServices records ("warm image")
 - [ ] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc`
-- [~] CI gate: unlock → tap → assert `exec <App>`
+- [~] CI gate: unlock → tap → assert `exec <App>` (input now reaches CI guests; the unlock gesture is the slow 60-step drag)
 - [ ] Boot-to-UI ≤ 12 min measured on x86
 
 ## S1 — free wins (milestone)
@@ -183,7 +185,7 @@
 <!-- progress:summary -->
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
-| M0 — taps open apps (milestone) | 1 | 1 | 5 | 20% |
+| M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
 | S1 — free wins (milestone) | 2 | 5 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
@@ -196,5 +198,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 1 | 5 | 40% |
 | W9 QA / CI | 3 | 1 | 6 | 50% |
-| **TOTAL** | 17 | 12 | 81 | **21%** |
+| **TOTAL** | 18 | 12 | 82 | **22%** |
 <!-- progress:end -->

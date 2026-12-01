@@ -2074,3 +2074,23 @@ frame, not a live lock screen.
 Consequence: unlocking and launching apps cannot be demonstrated until the stall is
 removed (sweetgestalthelp stand-in, or LaunchServices pre-seed). The M0 gate stays red.
 
+## M0 result: the guest unlocks and launches apps (live7)
+
+The earlier "frozen UI" reading was wrong, and the correction matters:
+
+- Taps were always delivered (`SWEET HID: touch 0 down`), and keys too (`SWEET HID: key 0x40`).
+- The screen that looked static was the PosterBoard "ADD NEW" poster card; tapping its
+  orange + opened the wallpaper sheet and its X closed it again, so the client was alive.
+- What did not work was my *gesture*: a swipe of 16 steps x 12 ms or 30 x 30 ms is not
+  recognised as the Home gesture. A **60-step drag at 45 ms per step** (562,2380 -> 562,400)
+  is, and it lands on the home screen (Settings, Safari in the dock, Search, status bar).
+- A tap on Settings (172,875) then produced `exec Preferences` and the real Settings list
+  (Sign in to your iPhone / Airplane Mode / Wi-Fi / Notifications / General ...).
+
+So the M0 gate - "a tap opens an app" - is met on the x86 host at 1125x2436. SpringBoard is
+slow to draw (tens of seconds per screen) but it is not stalled forever, and the gestalt
+stall hypothesis is now only about *latency*, not about a dead service.
+
+Lesson for the input tool: drags need duration and step count, not just distance. Any future
+UI automation should use `--steps 60 --ms 45` for Home-style gestures and plain taps otherwise.
+
