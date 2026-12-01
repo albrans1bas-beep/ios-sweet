@@ -1,0 +1,120 @@
+# Making Sweet Runner fast on an x86 laptop
+
+Target hardware: Intel i5-10300H, 4 cores / 8 threads, 2.5 GHz, Windows x64.
+Guest: arm64 iOS 16. Cross-ISA, so there is no hardware virtualisation —
+everything here is about how much work the software translator does and how
+much work we ask the guest to do.
+
+Ranked by expected win per day of effort. Estimates are estimates; each item
+gets measured before it is kept.
+
+---
+
+## 1. Build QEMU properly (likely the largest single win)
+
+Upstream QEMU builds were not using the host's ISA extensions at all until a
+fix landed in 9.2; Linaro found this while making Android aarch64 boot on
+x86-64 (see Sources). Our CI uses distro QEMU 8.2, i.e. *before* that fix.
+
+Action:
+- Build our own `qemu-system-aarch64` with `-O3 -march=native` (or at least
+  `-msse4.2 -mavx2`), LTO on.
+- Then a **PGO build**: run a scripted boot, collect the profile, rebuild.
+  PGO typically buys 5–15 % on interpreter/JIT loops and costs one CI job.
+
+Expected: 15–40 % overall if the distro build is as unhealthy as Linaro's.
+
+## 2. TCG knobs that cost nothing
+
+- `-accel tcg,thread=multi,tb-size=4096` (we run 2048 today; the laptop has
+  the RAM for 4 GiB of translation cache).
+- Never enable `-icount` (it forces single-threaded TCG).
+- `-accel tcg,split-wx=off` on Windows if the build supports it (single RWX
+  mapping, fewer mprotect flushes).
+- Pin QEMU's vCPU threads to distinct physical cores (`start /affinity`),
+  keep the host from scheduling them on SMT siblings.
+- 2 vCPUs, not 4: measured, the stall is serial; more vCPUs cost cache.
+
+## 3. Stop paying for things the guest does not need
+
+- `-enable_kprintf_spam` **off** in normal use: every serial write is an MMIO
+  exit from translated code.
+- No `--snap-every` PNG encoding while interacting (it copies and zlib's the
+  whole framebuffer on a timer).
+- Remove virtio devices nothing uses (audio, second net) — fewer exits.
+- Guest side: prune daemons the UI never touches (Spotlight, analytics, media)
+  and keep 4 apps. Fewer processes = less translated code per second.
+
+## 4. Do not copy 11 MB per frame
+
+Our viewer reads frames with QMP `pmemsave` of the full framebuffer. That is
+~11 MB per frame through a JSON control channel. Use QEMU's own display path
+(`-display sdl`/`gtk` or `-display none` + `virtio-gpu` scanout) so the host
+compositor reads the guest framebuffer directly. Interacting will *feel*
+much faster even though guest compute is unchanged.
+
+## 5. Give the guest less to draw
+
+- Panel profile 750×1334 instead of 1125×2436: 2.7× fewer pixels for
+  CoreAnimation's CPU rasteriser. RGB565 halves the memory traffic again.
+- Trim animations: no app-open zoom, no wallpaper parallax/motion, no blur.
+- Present at 30 fps instead of chasing 60.
+
+## 6. Snapshot resume (instant-on)
+
+Boot once, `savevm` the running VM, then `loadvm` on every later start.
+Normal use never pays the cold-boot price. This is the highest perceived
+speedup available on this laptop and it is independent of TCG quality.
+
+## 7. Fix the stalls before optimising anything else
+
+Measured boot arc today: 5 min → crash, ~19 min stalled in
+SpringBoard → lsd → MobileGestaltHelper, ~38 min interactive. Most of that is
+*blocking on services that never answer*, not arithmetic. Pre-created
+containers, LaunchServices pre-seed and a stand-in gestalt helper should take
+cold boot to ~10 min with no TCG work at all.
+
+---
+
+## The hardware ceiling
+
+| Host | Accelerator | Boot → usable |
+| --- | --- | --- |
+| i5-10300H (yours) | TCG | 8–12 min cold, seconds from snapshot |
+| Snapdragon X (Windows-on-ARM) | WHPX | 1–3 min |
+| Apple Silicon Mac | HVF | ~90 s |
+| ARM64 Linux (KVM) | KVM | 1–3 min |
+
+Cross-ISA emulation of a modern OS on a 4-core laptop is the ceiling; the
+items above move you along it, they do not remove it.
+
+## If you need real speed on this laptop today
+
+- **Cloud/streaming** is the honest answer: run the emulator where the
+  hardware matches (Apple Silicon Mac mini, or an ARM64 Linux VM with KVM)
+  and stream the screen to Windows. Our viewer already speaks QMP, so it can
+  attach to a remote host over SSH/port-forward.
+- **For app development only** (not real iOS userland): an x86 macOS VM on
+  Windows with Xcode's iOS Simulator runs near-native, but it is the
+  Simulator, not SpringBoard — different product, much faster.
+
+## Sources
+
+- Linaro, *QEMU: A Tale of Performance analysis* (2025-01-14) — profiling an
+  aarch64 Android guest on x86-64 TCG, the missing-ISA-flags build fix, and
+  the boot-time methodology: https://www.linaro.org/blog/qemu-a-tale-of-performance-analysis/
+- Linaro wiki, *Android/QEMU boot time analysis* — the exact QEMU/QEMU-boot
+  measurement recipe (perf + flamegraphs, `perf record -F 300`):
+  https://linaro.atlassian.net/wiki/spaces/QEMU/pages/29465968650/Android+QEMU+boot+time+analysis
+- QEMU docs, *Multi-threaded TCG* — MTTCG rules, `thread=multi`, and why
+  `-icount` forces single-threaded:
+  https://www.qemu.org/docs/master/devel/multi-thread-tcg.html
+- Ubuntu, *Profile-guided optimization: a case study* — the PGO build recipe
+  worth copying for our QEMU build: https://ubuntu.com/blog/profile-guided-optimization-a-case-study
+- Parker, *Boosting Cross-Architectural Emulation Performance by Foregoing the
+  Intermediate Representation Model* (2025) — a direct-translation prototype
+  reported at up to 35× vs TCG, i.e. the theoretical headroom above QEMU's
+  IR-based translator: https://arxiv.org/html/2501.03427
+- Android Emulator internals, ch. 5 *CPU Acceleration* — why guest/host ISA
+  match is the deciding factor and WHPX/AEHD/KVM/HVF all require it:
+  https://aospbooks.github.io/android-emulator-internal-book/05-cpu-acceleration/
