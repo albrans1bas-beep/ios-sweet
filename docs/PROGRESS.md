@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 19% (15 of 80 tasks done, 11 in progress)
+**Overall:** 20% (16 of 80 tasks done, 12 in progress)
 
 ## Recent results
 
@@ -43,8 +43,8 @@
 - [ ] Own QEMU build with `-march=native` + LTO
 - [ ] PGO build of QEMU
 - [ ] Animation/wallpaper trimming defaults in the image
-- [ ] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps`
-- [ ] First measured baseline table published in `docs/PERFORMANCE.md`
+- [x] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps` (`tools/sweet-metrics.py`)
+- [~] First measured baseline table published in `docs/PERFORMANCE.md`
 
 ## S2 — mixed-mode shared libraries (milestone)
 
@@ -176,7 +176,7 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 1 | 1 | 5 | 20% |
-| S1 — free wins (milestone) | 1 | 4 | 10 | 10% |
+| S1 — free wins (milestone) | 2 | 5 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
@@ -188,5 +188,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 1 | 5 | 40% |
 | W9 QA / CI | 2 | 1 | 5 | 40% |
-| **TOTAL** | 15 | 11 | 80 | **19%** |
+| **TOTAL** | 16 | 12 | 80 | **20%** |
 <!-- progress:end -->
