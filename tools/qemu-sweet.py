@@ -348,10 +348,15 @@ def main():
         mon = f'{mon};{mon_port}'
     else:
         mon_arg = f'unix:{mon},server,nowait'
-    if os.path.exists(mon):
-        os.unlink(mon)
-    # Let host-side tools (tools/sweet-view.py) attach to the running guest.
-    open(f'{out}/mon.txt', 'w').write(mon_arg + '\n')
+    sock_path = mon.split(';')[0]
+    if os.path.exists(sock_path):
+        os.unlink(sock_path)
+    # Host-side tools attach through this file.  Write the CANONICAL endpoint,
+    # never QEMU's chardev argument: 'unix:/path,server,nowait' would make
+    # every client connect to a path with ',server,nowait' glued on (ENOENT).
+    endpoint = (f'tcp:127.0.0.1:{mon_port}' if os.name == 'nt'
+                else f'unix:{mon}')
+    open(f'{out}/mon.txt', 'w').write(endpoint + '\n')
     # virt RAM starts at 0x40000000: cover the payload's RAM (mkadt.py --highmem needs 8G).
     mem_size = struct.unpack_from('<Q', payload, 0x40)[0]
     ram_gib = max(4, -(-(phys_base + mem_size - 0x40000000) // (1 << 30)))

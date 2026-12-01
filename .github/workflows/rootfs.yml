@@ -301,7 +301,7 @@ jobs:
           # (the launch used to die in xpcproxy).
           if [ "${{ inputs.secs }}" -ge 2400 ]; then
             for i in $(seq 1 60); do
-              grep -q 'tcp:127' qemu-out/mon.txt 2>/dev/null && break
+              grep -qE '^(tcp:127|unix:)' qemu-out/mon.txt 2>/dev/null && break
               sleep 2
             done
             if [ ! -f qemu-out/mon.txt ]; then echo "no monitor endpoint; skipping the tap drive"; MON=""; else
