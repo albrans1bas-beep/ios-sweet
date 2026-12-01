@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 19 in progress)
+**Overall:** 22% (18 of 82 tasks done, 20 in progress)
 
 ## Recent results
 
@@ -36,6 +36,7 @@
 | 2026-12-02 | Workflow files pushed with the user's PAT (GitHub App 403 bypassed): `metric-gate.yml`, `nightly-soak.yml`, rootfs.yml metric-gate wiring (rebased onto the newer tap-drive edits); metric-gate workflow run passed | commits `3ace7159`, `21f8cc96`, `44bd5158`; run `46771338547` success |
 | 2026-12-02 | Gesture polish prepared (W5): `tools/sweet-input.py` gained `long-press` (down, hold 0.8 s, up) and `back` (edge swipe from the left edge); tested with a stubbed QMP session. Pinch not added: the tablet path carries one pointer, needs multi-touch in the guest driver first | commit `bec87c72` |
 | 2026-12-02 | Own QEMU build prepared (S1): `.github/workflows/qemu-build.yml` builds upstream QEMU 11.1.3 for aarch64-softmmu with -march=native -O3 + LTO, smoke-checks the binary and uploads it; build run in progress | commit `1ab46803`; run `46772303082` |
+| 2026-12-02 | Networking design prepared (W2): `docs/VIRTIO-NET.md` — QEMU usb-net + qemu-xhci + user NAT so iOS's AppleUSBEthernet binds it as ue0, no new guest driver; reachability stub as fallback, XNU virtio-net kext only as last resort | commit `1dfe9661` |
 
 ---
 
@@ -119,7 +120,7 @@
 
 - [x] virtio-blk root, virtio-gpu, virtio-input (tablet + keyboard)
 - [x] Touch and key events reach backboardd
-- [ ] virtio-net → `ue0` + host NAT
+- [~] virtio-net → `ue0` + host NAT
 - [ ] Reachability stub ("online") so `NSURLSession` doesn't hang
 - [ ] Battery / thermal / power-source stubs
 - [ ] Silent audio sink
@@ -201,12 +202,12 @@
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
-| W2 Devices | 2 | 0 | 6 | 33% |
+| W2 Devices | 2 | 1 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
 | W5 Input & UX | 2 | 1 | 6 | 33% |
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 19 | 82 | **22%** |
+| **TOTAL** | 18 | 20 | 82 | **22%** |
 <!-- progress:end -->
