@@ -306,6 +306,10 @@ jobs:
             done
             if [ ! -f qemu-out/mon.txt ]; then echo "no monitor endpoint; skipping the tap drive"; MON=""; else
             MON="$(python3 -c 'print(open("qemu-out/mon.txt").read().strip())')"
+            # QEMU runs under sudo, so its control socket is root-only; make it
+            # connectable for the input tool (the viewer does the same locally).
+            SOCK=$(sed -n 's/^unix://p' qemu-out/mon.txt | head -1)
+            if [ -n "$SOCK" ]; then sudo chmod 0666 "$SOCK"; ls -l "$SOCK"; fi
             fi
             if [ -n "$MON" ]; then
             echo "monitor: $MON"
