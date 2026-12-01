@@ -18,6 +18,8 @@
 | 2026-12-01 | Dead-port stall hypothesis closed (52-byte notify eats) | `docs/RESEARCH-PERFORMANCE.md`, kernel 0096 runs |
 | 2026-12-01 | Plan v2 + research + performance docs committed | `docs/PLAN-V2.md`, `docs/RESEARCH-PERFORMANCE.md`, `docs/PERFORMANCE.md` |
 | 2026-12-01 | **Instant resume verified**: snapshot saved in 23 s (1.1 GiB state), guest back on screen ~8 s after start vs a 38-min cold boot | `tools/sweet-snap.py`, `--loadvm`, frame 65 % lit at t=0 |
+| 2026-12-01 | Panel profile switch shipped: kernel 0097 reads `sweetpanel=WxH`, `mkadt.py`/`qemu-sweet.py` gained `--panel`; 750x1334 boot ran | `xnu` run 46610083675, `panel 750x1334` in the launcher log |
+| 2026-12-01 | CI app-launch check was invalid: the smoke booted without `--gpu --input both`, so zero touches reached the guest (0 `SWEET INPUT` lines) | fixed in `2f50171` |
 
 ---
 
