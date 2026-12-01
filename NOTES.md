@@ -1,5 +1,49 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
+
+Track A is un-paused with better instrumentation. Patch 0096
+(xnu/patches/0096-sweet-ipc-inactive-eat-trace.patch) instruments both
+places where a send to a dead port is silently reported as MACH_MSG_SUCCESS.
+
+Four iterations, each driven by the previous run's output:
+
+1. First version logged 80 eats then rate-limited itself out. All 80 were
+   msgh_id 69, bits 0x80000012, to 77 DIFFERENT ports from early pids, so
+   the next version filtered id 69 as noise.
+2. With id 69 filtered the trace logged ZERO eats -> id 69 IS the dominant
+   pattern. The filter was wrong.
+3. Per-port hit counter (8 slots, log on hit 1/2/4/8/16): no hot port
+   (max hit 2 of 400). msgh_ids present: 69, 875318, 536870912. So the
+   stall is not one client hammering one dead port; it is a broad set of
+   one-shot sends whose destinations have no receive right.
+4. The identifying experiment: dump the first three printable strings of
+   each eaten message (XPC requests embed a dictionary naming the target).
+   The first version read a fixed 768 bytes and PANICKED the guest
+   (Kernel data abort, far 0xfffffe24ccdb0000) because the read ran past
+   the kmsg; the current version bounds the scan by hdr->msgh_size minus
+   the header+descriptor offset.
+
+First string seen: UserActivityLevels (a SpringBoard activity XPC whose
+service is absent). No mobilegestalt string yet, so the eat trace does not
+prove the gestalt port is among the dead ports.
+
+Tree-specific lessons (each cost a CI cycle):
+- ikm_header / ikm_size are NOT members of struct ipc_kmsg here; use
+  ikm_inline_data(kmsg).
+- msgh_descriptor_count lives in mach_msg_body_t, not in the header.
+- A python generator emitting C one python string per C line must never
+  split a C string literal across two python strings (that produced the
+  "expected expression" builds twice). NL = chr(92)+'n' is still needed.
+
+Track B (qemu-vphone, QEMU 10.2.2) - PARKED. The build now reaches linking
+on CI, gcc-vs-clang issues are handled with --disable-werror, and the
+remaining blocker is a hard nettle >= 3.10 requirement in
+include/hw/arm/apple-silicon/sep.h (nettle/drbg-ctr.h): Ubuntu noble has
+3.9.1, a from-source 3.10 configures and compiles but sudo make install
+leaves nothing in /usr/local/lib (verified by ls in the same step), so
+meson still resolves 3.9.1. Fix that one step and the binary builds.
+
 ## Agent handoff / active work (2026-10-15, latest)
 
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
