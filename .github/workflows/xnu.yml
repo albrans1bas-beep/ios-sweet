@@ -82,6 +82,18 @@ jobs:
           set -o pipefail
           bash build.sh 2>&1 | tee build.log
 
+      - name: Verify the newest patches actually applied
+        # dxb logs "[warning] Skipping patch ... (already upstream, previously
+        # applied, or malformed)" and keeps going, so a stale or misplaced patch
+        # silently disappears from the kernel.  Assert a marker from each.
+        run: |
+          for m in sweet_eat_logged sweetpanel; do
+            if ! grep -rq "$m" dxb/xnu; then
+              echo "::error::patch marker missing from the source tree: $m"
+              exit 1
+            fi
+            echo "ok: $m"
+          done
       - name: Summarize build errors
         if: always()
         working-directory: dxb

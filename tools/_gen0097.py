@@ -14,13 +14,11 @@ TAB = chr(9)
 def main():
     src = open(SRC, encoding='utf-8', errors='replace').read().split('\n')
 
-    # 1. panel defaults
+    # 1. panel defaults: patch 0093 already sets 1125x2436, so only assert it
     i = next(k for k, l in enumerate(src) if '#define VIN_PANEL_W' in l)
-    if '1080' not in src[i]:
-        raise SystemExit('unexpected VIN_PANEL_W line: ' + src[i])
+    if '1125' not in src[i]:
+        raise SystemExit('apply patch 0093 first; VIN_PANEL_W is ' + src[i])
     new = list(src)
-    new[i] = '#define VIN_PANEL_W          1125'
-    new[i + 1] = '#define VIN_PANEL_H          2436'
 
     # 2. runtime values + boot-arg parser, inserted before static vin_scale
     sig = next(k for k, l in enumerate(new) if 'vin_scale(uint32_t value, int axis)' in l)
