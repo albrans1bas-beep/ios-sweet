@@ -23,6 +23,7 @@
 | 2026-12-01 | **Patch 0097 was silently skipped in CI** ("patch failed: bsd/dev/sweet_virtio.c:758") — it had been generated against the pre-0093 tree; regenerated and a marker check now fails the build on silent loss | `xnu.yml` guard |
 | 2026-12-01 | **No touch ever reached CI guests**: `mon.txt` held QEMU's chardev argument (`unix:…,server,nowait`) so every client hit ENOENT. Now the canonical endpoint is written and legacy files are normalised | `68a3ad6` |
 | 2026-12-01 | 750x1334 profile does **not** take effect yet: the guest still reports `SWEET FB: swap … 1125x2436`, and the published kernel has no `SWEET VIRTIO` string — the panel size is forced in three places (ADT canvas, SweetFramebuffer logical default, DSC UIScreen patch) | local p750 boot logs |
+| 2026-12-01 | **`sweetpanel` reached the guest**: kernel prints `SWEET VIRTIO: panel 750x1334 (touch mapping)`; the display surface is still 1125x2436 even with `sweetfb_native=1`, so the remaining source is the guest-side surface (backboardd/SpringBoard), not the ADT or the DSC patch | local p750 boot |
 
 ---
 
