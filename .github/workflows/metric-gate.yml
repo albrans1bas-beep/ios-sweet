@@ -1,0 +1,43 @@
+name: metric-gate
+
+# Tests the W9 metric gate (PLAN-V2 section 7) without QEMU: the gate
+# logic is checked against synthetic metrics.json fixtures, so this
+# runs in under a minute. The full end-to-end check — rootfs smoke
+# emitting a real metrics.json and then gating it — is not wired yet
+# (rootfs.yml has no sweet-metrics step); that is a follow-up.
+
+on:
+  push:
+    paths:
+      - 'tools/sweet-metric-gate.py'
+      - 'docs/metrics-baseline.json'
+      - '.github/workflows/metric-gate.yml'
+  pull_request:
+    paths:
+      - 'tools/sweet-metric-gate.py'
+      - 'docs/metrics-baseline.json'
+      - '.github/workflows/metric-gate.yml'
+  workflow_dispatch:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gate script compiles
+        run: python3 -m py_compile tools/sweet-metric-gate.py
+      - name: Pass case exits 0
+        run: |
+          printf '{"home_s": {"value": 2100, "unit": "s"}, "tap_ms": {"value": 8000, "unit": "ms"}}' > /tmp/metrics-pass.json
+          python3 tools/sweet-metric-gate.py --current /tmp/metrics-pass.json
+      - name: Regression case exits 1
+        run: |
+          printf '{"boot_to_home": 3000, "tap_latency_ms": 15000, "app_launch_s": 25}' > /tmp/metrics-fail.json
+          if python3 tools/sweet-metric-gate.py --current /tmp/metrics-fail.json; then
+            echo "gate should have failed on a >20% regression" >&2
+            exit 1
+          fi
+      - name: Missing metrics are skipped, not failed
+        run: |
+          printf '{"home_s": {"value": 2100, "unit": "s"}}' > /tmp/metrics-partial.json
+          python3 tools/sweet-metric-gate.py --current /tmp/metrics-partial.json
