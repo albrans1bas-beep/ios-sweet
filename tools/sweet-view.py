@@ -76,28 +76,35 @@ class Input:
     virtio-tablet-device + virtio-keyboard-device, the kernel polls them
     (patch 0082) and feeds backboardd's HID services."""
 
-    def __init__(self, qs, holder):
-        self.qs, self.holder, self.down = qs, holder, False
+    def __init__(self, qs, ep):
+        self.qs, self.ep, self.down = qs, ep, False
 
     def call(self, execute, **args):
-        if self.holder.get('sess') is None:
-            return None
-        r = None
+        """One short-lived QMP session per event.
+
+        QMP accepts a single client, and the frame grab holds its own
+        session only while it reads one frame, so input must not depend on
+        a shared session existing: the old code returned None (silently
+        dropping the click) whenever the grab had just closed its session.
+        """
         try:
-            r = self.holder['sess'][1](execute, **args)
+            sess = self.qs.qmp_session(self.ep)
+        except OSError as e:
+            print(f'input: cannot reach QMP: {e}', flush=True)
+            return None
+        try:
+            r = sess[1](execute, **args)
         except Exception as e:
             print(f'input failed: {type(e).__name__}: {e}', flush=True)
-            r = None
-        else:
-            if 'error' in r:
-                print(f'input {execute}: ' + str(r['error']), flush=True)
-        try:
-            self.holder['sess'][0].close()
-        except OSError:
-            pass
-        self.holder['sess'] = None
+            return None
+        finally:
+            try:
+                sess[0].close()
+            except OSError:
+                pass
+        if r and 'error' in r:
+            print(f'input {execute}: ' + str(r['error']), flush=True)
         return r
-
 
     def touch(self, x, y, down=None):
         if down is not None:
@@ -155,7 +162,7 @@ def main():
         if holder.get('sess') is None:
             holder['sess'] = qs.qmp_session(ep)
         return holder['sess']
-    inp = Input(qs, holder)
+    inp = Input(qs, ep)
 
     def panel_xy(e):
         return (min(max(e.x * scale, 0), qs.FB_W - 1),
