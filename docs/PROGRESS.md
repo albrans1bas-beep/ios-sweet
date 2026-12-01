@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 17 in progress)
+**Overall:** 22% (18 of 82 tasks done, 18 in progress)
 
 ## Recent results
 
@@ -34,6 +34,7 @@
 | 2026-12-02 | TCG tb-size raised to 4096 (S1): `tools/qemu-sweet.py` gained `--tb-size`, default 4096, was 2048; --help + compile tested | commit `f56e3c5a` |
 | 2026-12-02 | Guest-hang watchdog prepared (W1): `tools/sweet-watchdog.py` reports hung when no run output changes for 300 s, --kill SIGTERMs QEMU; tested locally | commit `e71eca7e` |
 | 2026-12-02 | Workflow files pushed with the user's PAT (GitHub App 403 bypassed): `metric-gate.yml`, `nightly-soak.yml`, rootfs.yml metric-gate wiring (rebased onto the newer tap-drive edits); metric-gate workflow run passed | commits `3ace7159`, `21f8cc96`, `44bd5158`; run `46771338547` success |
+| 2026-12-02 | Gesture polish prepared (W5): `tools/sweet-input.py` gained `long-press` (down, hold 0.8 s, up) and `back` (edge swipe from the left edge); tested with a stubbed QMP session. Pinch not added: the tablet path carries one pointer, needs multi-touch in the guest driver first | commit `bec87c72` |
 
 ---
 
@@ -153,7 +154,7 @@
 - [ ] On-screen keyboard
 - [ ] Host keyboard passthrough
 - [ ] Clipboard + drag-and-drop
-- [ ] Gesture polish (edge-back, long-press, pinch)
+- [~] Gesture polish (edge-back, long-press, pinch)
 
 ## W6 Builder & installer
 
@@ -202,9 +203,9 @@
 | W2 Devices | 2 | 0 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
-| W5 Input & UX | 2 | 0 | 6 | 33% |
+| W5 Input & UX | 2 | 1 | 6 | 33% |
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 17 | 82 | **22%** |
+| **TOTAL** | 18 | 18 | 82 | **22%** |
 <!-- progress:end -->
