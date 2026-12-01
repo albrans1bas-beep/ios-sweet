@@ -250,7 +250,8 @@ jobs:
           # Ubuntu nettle is too old for sep.h (needs drbg-ctr.h); build 3.10.
           curl -fsSLO https://ftp.gnu.org/gnu/nettle/nettle-3.10.tar.gz
           tar xf nettle-3.10.tar.gz
-          (cd nettle-3.10 && ./configure --prefix=/usr/local --disable-documentation >/dev/null && make -j"$(nproc)" >/dev/null && sudo make install >/dev/null)
+          (cd nettle-3.10 && ./configure --prefix=/usr/local --disable-documentation --disable-shared >/dev/null && make -j4 >/dev/null && sudo make install >/dev/null)
+          pkg-config --modversion nettle || true
           sudo ldconfig
           echo "PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib/x86_64-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
           # apple-silicon/boot.c includes lzfse.h unconditionally, but
