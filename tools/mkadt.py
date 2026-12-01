@@ -25,6 +25,10 @@ GICR, GICR_SIZE = 0x17a60000, 0x100000
 FB, FB_SIZE = 0x9c000000, 0x1700000
 SWEET_ECID = 0x5357454554000001  # 'SWEET' + 1, synthetic
 FB_W, FB_H, FB_STRIDE = 1125, 2436, 1125 * 4
+for _a in sys.argv[1:]:
+    if _a.startswith('--panel='):
+        _w, _h = _a.split('=', 1)[1].lower().split('x')
+        FB_W, FB_H, FB_STRIDE = int(_w), int(_h), int(_w) * 4
 # Internal UFS host (ufshc@1d84000 "ufs_mem"); QEMU virt has none
 UFS, UFS_SIZE = 0x01d84000, 0x3000
 TIMEBASE = 19200000

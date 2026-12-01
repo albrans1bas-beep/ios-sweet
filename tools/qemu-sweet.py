@@ -22,7 +22,7 @@ An undecodable or blank screen returns 3 with --fail-on-panic.
 """
 import argparse, json, os, shutil, socket, struct, subprocess, sys, time, zlib
 
-FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436
+FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
 PAGE = 0x4000
 STUB_PA = 0x40200000	# above the dtb QEMU places at RAM base
@@ -272,6 +272,8 @@ def main():
     ap.add_argument('--hmp', action='append', default=[], help='extra monitor command run after stop (repeatable), e.g. "x /8gx 0xfffffe..."')
     ap.add_argument('--smp', type=int, default=1,
                     help='vCPUs (the guest kernel must also be told cpus=N)')
+    ap.add_argument('--panel', metavar='WxH',
+                    help='panel geometry; must match the ADT (mkadt.py --panel) and the sweetpanel boot-arg')
     ap.add_argument('--cpu', default='cortex-a76')	# ARMv8.2 like Kryo 470, same ID_AA64MMFR0
     ap.add_argument('--kernel', help='matching unstripped kernel, for exact framebuffer text decoding (uses llvm-nm)')
     ap.add_argument('--display', choices=('sdl', 'gtk', 'egl-headless', 'none'), default=None,
@@ -354,9 +356,14 @@ def main():
     mem_size = struct.unpack_from('<Q', payload, 0x40)[0]
     ram_gib = max(4, -(-(phys_base + mem_size - 0x40000000) // (1 << 30)))
     qemu = find_qemu()
+    global FB_W, FB_H
+    if a.panel:
+        _w, _h = a.panel.lower().split('x')
+        FB_W, FB_H = int(_w), int(_h)
+        print(f'panel {FB_W}x{FB_H}', flush=True)
     if a.display == 'gtk':
-        # QEMU rescales the 1125x2436 panel itself: no per-frame copy
-        # through QMP (what tools/sweet-view.py has to do).
+        # QEMU rescales the panel itself (zoom-to-fit): no per-frame copy
+        # through QMP, which is what tools/sweet-view.py has to do.
         display_args = ['-display', 'gtk,zoom-to-fit=on']
     else:
         display_args = ['-display', a.display] if a.display else ['-nographic']

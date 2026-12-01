@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 19% (15 of 80 tasks done, 8 in progress)
+**Overall:** 19% (15 of 80 tasks done, 11 in progress)
 
 ## Recent results
 
@@ -35,8 +35,8 @@
 
 **Progress:**
 
-- [ ] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile
-- [ ] Default panel 750×1334 in the launcher/payload
+- [~] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile
+- [~] Default panel 750×1334 in the launcher/payload
 - [~] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
 - [x] `savevm`/`loadvm` + `--resume` switch (instant-on)
 - [~] `-accel tcg,tb-size=4096`
@@ -91,7 +91,7 @@
 - [x] Boots to launchd + SpringBoard on QEMU virt
 - [x] 96-patch series builds in CI
 - [x] Panel fixed at 1125×2436
-- [ ] `sweet_panel` boot-arg (profile switch)
+- [~] `sweet_panel` boot-arg (profile switch)
 - [ ] Watchdog so a guest hang is recoverable
 
 ## W2 Devices
@@ -176,11 +176,11 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 1 | 1 | 5 | 20% |
-| S1 — free wins (milestone) | 1 | 2 | 10 | 10% |
+| S1 — free wins (milestone) | 1 | 4 | 10 | 10% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
-| W1 Kernel | 3 | 0 | 5 | 60% |
+| W1 Kernel | 3 | 1 | 5 | 60% |
 | W2 Devices | 2 | 0 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
@@ -188,5 +188,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 1 | 5 | 40% |
 | W9 QA / CI | 2 | 1 | 5 | 40% |
-| **TOTAL** | 15 | 8 | 80 | **19%** |
+| **TOTAL** | 15 | 11 | 80 | **19%** |
 <!-- progress:end -->
