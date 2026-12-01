@@ -20,6 +20,7 @@
 | 2026-12-01 | **Instant resume verified**: snapshot saved in 23 s (1.1 GiB state), guest back on screen ~8 s after start vs a 38-min cold boot | `tools/sweet-snap.py`, `--loadvm`, frame 65 % lit at t=0 |
 | 2026-12-01 | Panel profile switch shipped: kernel 0097 reads `sweetpanel=WxH`, `mkadt.py`/`qemu-sweet.py` gained `--panel`; 750x1334 boot ran | `xnu` run 46610083675, `panel 750x1334` in the launcher log |
 | 2026-12-01 | CI app-launch check was invalid: the smoke booted without `--gpu --input both`, so zero touches reached the guest (0 `SWEET INPUT` lines) | fixed in `2f50171` |
+| 2026-12-01 | 750x1334 profile does **not** take effect yet: the guest still reports `SWEET FB: swap … 1125x2436`, and the published kernel has no `SWEET VIRTIO` string — the panel size is forced in three places (ADT canvas, SweetFramebuffer logical default, DSC UIScreen patch) | local p750 boot logs |
 
 ---
 
@@ -37,7 +38,7 @@
 
 **Progress:**
 
-- [~] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile
+- [~] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile (patch 0097 written; **blocked**: FB still 1125x2436 — SweetFramebuffer default + DSC UIScreen patch also set the size)
 - [~] Default panel 750×1334 in the launcher/payload
 - [~] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
 - [x] `savevm`/`loadvm` + `--resume` switch (instant-on)
