@@ -309,20 +309,26 @@ jobs:
             fi
             if [ -n "$MON" ]; then
             echo "monitor: $MON"
+            else
+            echo "mon.txt had no endpoint: $(cat qemu-out/mon.txt 2>/dev/null | head -1)"
             fi
-            sleep $(( ${{ inputs.secs }} * 85 / 100 ))
-            if [ -n "$MON" ]; then
-            python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 20 --ms 30 swipe 562 2400 562 600 || true
-            fi
-            if [ -n "$MON" ]; then
-            sleep 25
-            fi
-            if [ -n "$MON" ]; then
-            python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 380 || true
-            fi
-            if [ -n "$MON" ]; then
-            sleep 40
-            fi
+            # Two passes: the UI can still be stalled at 60%, and taps sent
+            # before the display is on are dropped by the guest.
+            elapsed=0
+            for frac in 60 85; do
+              target=$(( ${{ inputs.secs }} * frac / 100 ))
+              sleep $(( target - elapsed ))
+              elapsed=$target
+              if [ -n "$MON" ]; then
+                echo "tap pass at ${target}s"
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 20 --ms 30 swipe 562 2400 562 600 || true
+                sleep 20
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 380 || true
+                sleep 12
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 300 300 || true
+                sleep 10
+              fi
+            done
           fi
           SMOKE_RC=0
           wait $QPID || SMOKE_RC=$?
@@ -335,6 +341,7 @@ jobs:
           fi
           python3 tools/sweetlog-extract.py qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin sweetlog.txt
           echo "--- app launch check ---"
+          echo "input events that reached the guest: $(grep -ac 'SWEET INPUT: touch down' sweetlog.txt || true)"
           grep -aE 'exec xpcproxy|exec Preferences|exec MobileSafari|exec Setup|exec PosterBoard' sweetlog.txt | tail -20 || true
           echo "--- sweetlog.txt.gz.b64 ---"
           gzip -9 -c sweetlog.txt | base64 -w0
