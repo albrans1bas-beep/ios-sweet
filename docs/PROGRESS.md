@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 12 in progress)
+**Overall:** 22% (18 of 82 tasks done, 16 in progress)
 
 ## Recent results
 
@@ -27,6 +27,11 @@
 | 2026-12-01 | `qemu-sweet.py --resume` finds the newest snapshot in the overlay and loads it (verified on live6 -> 'resume1'), so the 20-min cold boot is optional | local |
 | 2026-12-01 | **Home screen reached and Settings launched**: the unlock gesture is a long slow drag (60 steps x 45 ms from y=2380); a tap on Settings then produced `exec Preferences` and the real Settings list (Airplane Mode / Wi-Fi / General ...) | live7, 1125x2436 |
 | 2026-12-01 | Touch mapping made exact: `sweet-input.py --panel WxH` maps panel pixels onto the tablet range; verified `tap 749,1333` -> guest `touch down at 749,1333` (it used to send a 1080x2400 basis and arrive at 520,741) | local p750 session |
+| 2026-12-02 | Metric gate built and tested locally: `tools/sweet-metric-gate.py` + `docs/metrics-baseline.json` (boot 2280s, tap 9700ms, app launch 18.9s); gate script + baseline pushed, Actions workflow blocked by GitHub 403 on `.github/workflows/` | commits `a9158e07`, `d1668d16` |
+| 2026-12-02 | Log bundle tool prepared (W7): `tools/sweet-log-bundle.py` zips ring dump, QEMU log, screenshots and metrics.json with a MANIFEST.txt; tested locally, excludes disk images | commit `03f64ab7` |
+| 2026-12-02 | Reduce Motion / Reduce Transparency defaults prepared (S1): `tools/sweet-root-tweaks.py` now merges them; tested on a fake root, idempotent | commit `6f46b677` |
+| 2026-12-02 | Reset-to-clean tool prepared (W7): `tools/sweet-reset.py` deletes only the overlay + framebuffer outputs, never the clean root image; dry-run + --force tested | commit `6b4d4b16` |
+| 2026-12-02 | TCG tb-size raised to 4096 (S1): `tools/qemu-sweet.py` gained `--tb-size`, default 4096, was 2048; --help + compile tested | commit `f56e3c5a` |
 
 ---
 
@@ -52,7 +57,7 @@
 - [~] `-accel tcg,tb-size=4096`
 - [ ] Own QEMU build with `-march=native` + LTO
 - [ ] PGO build of QEMU
-- [ ] Animation/wallpaper trimming defaults in the image
+- [~] Animation/wallpaper trimming defaults in the image
 - [x] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps` (`tools/sweet-metrics.py`)
 - [~] First measured baseline table published in `docs/PERFORMANCE.md`
 
@@ -165,8 +170,8 @@
 - [x] Kernel ring dump (`sweetlog-extract.py`, `_ringprobe.py`)
 - [x] Crash symbolication
 - [~] Screenshots / framebuffer dumps
-- [ ] Log bundle export
-- [ ] Reset-to-clean + overlay rollback
+- [~] Log bundle export
+- [~] Reset-to-clean + overlay rollback
 
 ## W9 QA / CI
 
@@ -176,7 +181,7 @@
 - [x] Panic / HFS-corruption detection in the smoke
 - [x] Patch-marker guard (a skipped patch can no longer ship)
 - [~] Unlock → tap → assert app exec
-- [ ] Metric gates (fail on >20 % regression)
+- [~] Metric gates (fail on >20 % regression)
 - [ ] Nightly 60-min soak
 
 ---
@@ -187,7 +192,7 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
-| S1 — free wins (milestone) | 2 | 5 | 10 | 20% |
+| S1 — free wins (milestone) | 2 | 6 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
@@ -197,7 +202,7 @@
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
 | W5 Input & UX | 2 | 0 | 6 | 33% |
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
-| W7 Observability & recovery | 2 | 1 | 5 | 40% |
-| W9 QA / CI | 3 | 1 | 6 | 50% |
-| **TOTAL** | 18 | 12 | 82 | **22%** |
+| W7 Observability & recovery | 2 | 3 | 5 | 40% |
+| W9 QA / CI | 3 | 2 | 6 | 50% |
+| **TOTAL** | 18 | 16 | 82 | **22%** |
 <!-- progress:end -->
