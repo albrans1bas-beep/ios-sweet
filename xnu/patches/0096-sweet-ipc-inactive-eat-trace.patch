@@ -1,29 +1,23 @@
 --- a/osfmk/ipc/ipc_kmsg.c
 +++ b/osfmk/ipc/ipc_kmsg.c
-@@ -2939,6 +2939,58 @@
+@@ -2939,6 +2939,39 @@
  	 */
  	if (!ip_active(port)) {
  		ip_mq_unlock(port);
 +		{
 +			static _Atomic uint32_t sweet_eat_total;
 +			static uint32_t sweet_eat_logged;
-+			uint32_t n;
++			uint32_t n, scan, run;
 +			char *base, *p;
-+			uint32_t scan, run, found;
 +
 +			n = atomic_fetch_add_explicit(&sweet_eat_total, 1,
 +			    memory_order_relaxed) + 1;
 +			(void)n;
-+			if (sweet_eat_logged >= 150) {
++			if (sweet_eat_logged >= 120) {
 +				goto sweet_eat_done;
 +			}
 +			sweet_eat_logged++;
 +
-+			/*
-+			 * The body follows the header; descriptor sizes vary, so
-+			 * scan from the header end and let the printable filter
-+			 * skip the binary descriptor bytes.
-+			 */
 +			base = (char *)ikm_inline_data(kmsg) + sizeof(mach_msg_header_t);
 +			scan = hdr->msgh_size > sizeof(mach_msg_header_t) ?
 +			    hdr->msgh_size - sizeof(mach_msg_header_t) : 0;
@@ -31,35 +25,22 @@
 +				scan = 768;
 +			}
 +			p = base;
-+			found = 0;
 +			printf("SWEET IPC: eat port %p msgh_id %d bits %#x pid %d\n",
 +			    (void *)port, hdr->msgh_id, hdr->msgh_bits,
 +			    task_pid(current_task()));
-+			for (run = 0; run < scan && found < 5; ) {
-+				char tmp[64];
-+				uint32_t len = 0;
-+
-+				while (run + len < scan && len < 63 &&
-+				    p[run + len] >= 0x20 && p[run + len] < 0x7f) {
-+					len++;
-+				}
-+				if (len >= 6) {
-+					bcopy(p + run, tmp, len);
-+					tmp[len] = 0;
-+					printf("SWEET IPC:   str %s\n", tmp);
-+					found++;
-+					run += len;
-+				} else {
-+					run++;
-+				}
++			printf("SWEET IPC:   body size %u scan %u:\n",
++			    (unsigned)hdr->msgh_size, (unsigned)scan);
++			for (run = 0; run < 16 && run < scan; run++) {
++				printf(" %02x", (unsigned char)p[run]);
 +			}
++			printf("\n");
 +		}
 +sweet_eat_done:
-+;
++		;
  #if MACH_FLIPC
  		if (MACH_NODE_VALID(kmsg->ikm_node) && FPORT_VALID(port->ip_messages.imq_fport)) {
  			flipc_msg_ack(kmsg->ikm_node, &port->ip_messages, FALSE);
-@@ -3065,6 +3117,8 @@
+@@ -3065,6 +3098,8 @@
  	 * as a successful delivery (like we do for an inactive port).
  	 */
  	if (error == MACH_SEND_INVALID_DEST) {
