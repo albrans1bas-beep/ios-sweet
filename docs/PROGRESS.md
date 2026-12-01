@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 20% (16 of 80 tasks done, 12 in progress)
+**Overall:** 21% (17 of 81 tasks done, 12 in progress)
 
 ## Recent results
 
@@ -20,6 +20,8 @@
 | 2026-12-01 | **Instant resume verified**: snapshot saved in 23 s (1.1 GiB state), guest back on screen ~8 s after start vs a 38-min cold boot | `tools/sweet-snap.py`, `--loadvm`, frame 65 % lit at t=0 |
 | 2026-12-01 | Panel profile switch shipped: kernel 0097 reads `sweetpanel=WxH`, `mkadt.py`/`qemu-sweet.py` gained `--panel`; 750x1334 boot ran | `xnu` run 46610083675, `panel 750x1334` in the launcher log |
 | 2026-12-01 | CI app-launch check was invalid: the smoke booted without `--gpu --input both`, so zero touches reached the guest (0 `SWEET INPUT` lines) | fixed in `2f50171` |
+| 2026-12-01 | **Patch 0097 was silently skipped in CI** ("patch failed: bsd/dev/sweet_virtio.c:758") — it had been generated against the pre-0093 tree; regenerated and a marker check now fails the build on silent loss | `xnu.yml` guard |
+| 2026-12-01 | **No touch ever reached CI guests**: `mon.txt` held QEMU's chardev argument (`unix:…,server,nowait`) so every client hit ENOENT. Now the canonical endpoint is written and legacy files are normalised | `68a3ad6` |
 | 2026-12-01 | 750x1334 profile does **not** take effect yet: the guest still reports `SWEET FB: swap … 1125x2436`, and the published kernel has no `SWEET VIRTIO` string — the panel size is forced in three places (ADT canvas, SweetFramebuffer logical default, DSC UIScreen patch) | local p750 boot logs |
 
 ---
@@ -167,6 +169,7 @@
 
 - [x] Kernel build CI, image build CI, boot smoke
 - [x] Panic / HFS-corruption detection in the smoke
+- [x] Patch-marker guard (a skipped patch can no longer ship)
 - [~] Unlock → tap → assert app exec
 - [ ] Metric gates (fail on >20 % regression)
 - [ ] Nightly 60-min soak
@@ -190,6 +193,6 @@
 | W5 Input & UX | 2 | 0 | 6 | 33% |
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 1 | 5 | 40% |
-| W9 QA / CI | 2 | 1 | 5 | 40% |
-| **TOTAL** | 16 | 12 | 80 | **20%** |
+| W9 QA / CI | 3 | 1 | 6 | 50% |
+| **TOTAL** | 17 | 12 | 81 | **21%** |
 <!-- progress:end -->
