@@ -66,6 +66,37 @@ Boot once, `savevm` the running VM, then `loadvm` on every later start.
 Normal use never pays the cold-boot price. This is the highest perceived
 speedup available on this laptop and it is independent of TCG quality.
 
+## Measured: tap to drawn frame (2026-12-01, live7)
+
+First honest numbers from a warm guest (2 vCPU, TCG, 1125x2436, x86-64 host).
+Method: `tools/sweet-latency.py` taps the icon through the virtio-tablet path,
+then polls the framebuffer over QMP and reports two moments - the first
+visible response, and when the screen stops changing for 5 s (the app has
+finished drawing). State was reset to the home screen with a 60-step drag
+before every run.
+
+| App | tap -> first response | tap -> screen settled | notes |
+| --- | --- | --- | --- |
+| Settings | 5.5 s, 9.7 s | 10.4 s, 18.9 s | one run reached 98 % lit (full white Settings list), the other settled on a partially drawn page |
+| Safari | 1.2 s, 1.9 s | 6.3 s, 6.8 s | Safari was already resident from an earlier launch, so this is a *warm* relaunch, not a cold start |
+
+Reading:
+
+- A cold app launch is on the order of **10-20 s**; a warm relaunch is **6-7 s**.
+  That is the number a developer feels, and it is what the speed work has to
+  move.
+- Two samples per app is not a distribution. Treat these as magnitudes: the
+  spread between runs is as large as the difference between apps.
+- The 98 %-lit run shows the guest *can* draw a full app page; the runs that
+  settle near 29 % are draws that stopped early, not black screens.
+
+Reproduce (viewer must be paused - QEMU's QMP takes one client at a time):
+
+```
+python tools/sweet-input.py --mon <EP> --panel 1125x2436 --steps 60 --ms 45     swipe 562 2380 562 400                 # go home
+python tools/sweet-latency.py --mon <EP> --panel 1125x2436     --tap 172,875 --label Settings --stable 2 --settle 5
+```
+
 ## 7. Fix the stalls before optimising anything else
 
 Measured boot arc today: 5 min → crash, ~19 min stalled in
