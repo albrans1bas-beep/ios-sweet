@@ -325,14 +325,18 @@ jobs:
               elapsed=$target
               if [ -n "$MON" ]; then
                 echo "tap pass at ${target}s"
-                # Verified locally on 2026-12-01: only a long slow drag counts as
-                # the Home gesture (16-step swipes are ignored), and Settings then
-                # launches with `exec Preferences`.  Two passes because the UI can
-                # still be mid-draw at 60% of the run.
+                # Local proof (2026-12-01): only a long slow drag counts as the Home
+                # gesture, and a tap on Settings then produces `exec Preferences`.
+                # Each pass prints the panel first: otherwise the log cannot say
+                # which screen the guest was on.
+                python3 tools/sweet-latency.py --mon "$MON" --probe || true
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 1218 || true   # wake the display
+                sleep 5
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 60 --ms 45 swipe 562 2380 562 400 || true
                 sleep 25
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true   # Settings
                 sleep 25
+                python3 tools/sweet-latency.py --mon "$MON" --probe || true
               fi
             done
           fi

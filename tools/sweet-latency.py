@@ -172,7 +172,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--mon', required=True, help='QMP endpoint (tcp:host:port or unix:path)')
     ap.add_argument('--panel', default='1125x2436')
-    ap.add_argument('--tap', required=True, metavar='X,Y', help='panel pixel to tap')
+    ap.add_argument('--tap', metavar='X,Y',
+                    help='panel pixel to tap (omit with --probe to only describe the screen)')
+    ap.add_argument('--probe', action='store_true',
+                    help='do not tap: print lit%% and an ASCII luminance map of the panel, '
+                         'so a CI log shows which screen the guest is on')
     ap.add_argument('--label', default='tap')
     ap.add_argument('--device', default='sweetgpu')
     ap.add_argument('--timeout', type=float, default=120.0, help='give up after this many seconds')
@@ -197,6 +201,23 @@ def main():
     ep = parse_endpoint(a.mon)
     os.makedirs(a.outdir, exist_ok=True)
     frame = os.path.join(a.outdir, 'frame.bin')
+
+    if a.probe:
+        raw = grab(ep, frame)
+        grid, lit = signature(raw, w, h, stride)
+        print(f'probe: panel {w}x{h} lit {lit:.1f}%')
+        top = 0
+        for ry in range(0, h, 96):
+            row = ''
+            for rx in range(0, w, w // 56):
+                o = ry * stride + rx * 4
+                v = (raw[o] + raw[o + 1] + raw[o + 2]) // 3 if o + 2 < len(raw) else 0
+                row += ' .:-=+*#%@'[min(9, v // 26)]
+            print('probe|' + row)
+        return 0
+
+    if not a.tap:
+        raise SystemExit('--tap X,Y is required unless --probe is given')
 
     before = signature(grab(ep, frame), w, h, stride)
     tx, ty = (int(v) for v in a.tap.split(','))
