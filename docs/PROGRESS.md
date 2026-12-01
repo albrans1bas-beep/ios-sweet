@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 18% (14 of 80 tasks done, 7 in progress)
+**Overall:** 19% (15 of 80 tasks done, 8 in progress)
 
 ## Recent results
 
@@ -17,6 +17,7 @@
 | 2026-12-01 | App data containers pre-created for 4 kept apps | CI log `app data containers created: 4` |
 | 2026-12-01 | Dead-port stall hypothesis closed (52-byte notify eats) | `docs/RESEARCH-PERFORMANCE.md`, kernel 0096 runs |
 | 2026-12-01 | Plan v2 + research + performance docs committed | `docs/PLAN-V2.md`, `docs/RESEARCH-PERFORMANCE.md`, `docs/PERFORMANCE.md` |
+| 2026-12-01 | **Instant resume verified**: snapshot saved in 23 s (1.1 GiB state), guest back on screen ~8 s after start vs a 38-min cold boot | `tools/sweet-snap.py`, `--loadvm`, frame 65 % lit at t=0 |
 
 ---
 
@@ -36,8 +37,8 @@
 
 - [ ] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile
 - [ ] Default panel 750×1334 in the launcher/payload
-- [ ] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
-- [ ] `savevm`/`loadvm` + `--resume` switch (instant-on)
+- [~] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
+- [x] `savevm`/`loadvm` + `--resume` switch (instant-on)
 - [~] `-accel tcg,tb-size=4096`
 - [ ] Own QEMU build with `-march=native` + LTO
 - [ ] PGO build of QEMU
@@ -175,7 +176,7 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 1 | 1 | 5 | 20% |
-| S1 — free wins (milestone) | 0 | 1 | 10 | 0% |
+| S1 — free wins (milestone) | 1 | 2 | 10 | 10% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
@@ -187,5 +188,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 1 | 5 | 40% |
 | W9 QA / CI | 2 | 1 | 5 | 40% |
-| **TOTAL** | 14 | 7 | 80 | **18%** |
+| **TOTAL** | 15 | 8 | 80 | **19%** |
 <!-- progress:end -->

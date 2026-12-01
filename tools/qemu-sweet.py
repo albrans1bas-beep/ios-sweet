@@ -284,6 +284,8 @@ def main():
                          'required for QMP touch injection under -nographic')
     ap.add_argument('--input', choices=('both', 'tablet', 'keyboard'), default='both',
                     help='which virtio-input device to attach (0082 binds only the first)')
+    ap.add_argument('--loadvm', metavar='NAME',
+                    help='resume from a QEMU snapshot in the overlay (needs a qcow2 overlay with that snapshot)')
     ap.add_argument('--overlay', action='store_true',
                     help='write through a throwaway qcow2 overlay so the base '
                          'image survives hard kills (recommended for local boots)')
@@ -352,7 +354,12 @@ def main():
     mem_size = struct.unpack_from('<Q', payload, 0x40)[0]
     ram_gib = max(4, -(-(phys_base + mem_size - 0x40000000) // (1 << 30)))
     qemu = find_qemu()
-    display_args = ['-display', a.display] if a.display else ['-nographic']
+    if a.display == 'gtk':
+        # QEMU rescales the 1125x2436 panel itself: no per-frame copy
+        # through QMP (what tools/sweet-view.py has to do).
+        display_args = ['-display', 'gtk,zoom-to-fit=on']
+    else:
+        display_args = ['-display', a.display] if a.display else ['-nographic']
     cmd = [qemu, '-M', 'virt,gic-version=3', '-cpu', a.cpu, '-smp', str(a.smp), '-m', f'{ram_gib}G',
            # iOS generates ~5 GB of translated code per boot; the 1 GiB
            # default code cache fills and flushes fully every few minutes
@@ -379,10 +386,14 @@ def main():
             # good (no hfsprogs on this host to repair it), so every local
             # boot should run on an overlay and delete it afterwards.
             ov = f'{out}/rootfs-overlay.qcow2'
-            if os.path.exists(ov):
-                os.unlink(ov)
-            subprocess.run([find_qemu_img(), 'create', '-f', 'qcow2', '-F',
-                            'raw', '-b', disk, ov], check=True)
+            if a.loadvm and os.path.exists(ov):
+                # Resuming: the snapshot lives in this overlay, keep it.
+                print(f'resuming from {a.loadvm!r} in {ov}', flush=True)
+            else:
+                if os.path.exists(ov):
+                    os.unlink(ov)
+                subprocess.run([find_qemu_img(), 'create', '-f', 'qcow2', '-F',
+                                'raw', '-b', disk, ov], check=True)
             disk = ov
         cmd += ['-drive', f'file={disk},format={"qcow2" if a.overlay else "raw"},if=none,id=hd0',
                 '-device', 'virtio-blk-device,drive=hd0']
@@ -398,6 +409,10 @@ def main():
         cmd += ['-device', 'virtio-tablet-device,id=sweettab']
     if want in ('both', 'keyboard'):
         cmd += ['-device', 'virtio-keyboard-device']
+    if a.loadvm:
+        # QEMU restores RAM and devices from the qcow2 snapshot: the guest
+        # continues where savevm was taken (seconds, not a 10 minute boot).
+        cmd += ['-loadvm', a.loadvm]
     cmd += ['-global', 'virtio-mmio.force-legacy=false']
     if a.vnc is not None:
         # -nographic/-nodefaults leaves QEMU with no graphics console, so
