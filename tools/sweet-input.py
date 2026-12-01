@@ -3,7 +3,14 @@
 
   sweet-input.py [--mon tcp:127.0.0.1:PORT] tap X Y
   sweet-input.py [--mon ...] swipe X1 Y1 X2 Y2 [--steps N] [--ms M]
+  sweet-input.py [--mon ...] long-press X Y [--hold SECS]
+  sweet-input.py [--mon ...] back
   sweet-input.py [--mon ...] key home|power|volumeup|volumedown
+
+Pinch is NOT here on purpose: the virtio-tablet path carries one pointer,
+so a two-finger pinch cannot be expressed through input-send-event.
+It needs multi-touch support in the guest input driver first (W5 open
+question), not a second sequential swipe pretending to be a pinch.
 
 Coordinates are panel pixels (1080x2400). The guest side is patch 0082:
 qemu-sweet.py attaches virtio-tablet-device/virtio-keyboard-device and the
@@ -74,6 +81,18 @@ class Touch:
         time.sleep(0.05)
         self.send([{'type': 'btn', 'data': {'down': False, 'button': 'left'}}])
 
+    def long_press(self, x, y, hold=0.8):
+        # iOS treats ~0.5 s held as a long press (context menus, icon
+        # jiggle). Down, hold still, up: no movement in between.
+        self.send(self.abs(x, y) + [{'type': 'btn', 'data': {'down': True, 'button': 'left'}}])
+        time.sleep(hold)
+        self.send([{'type': 'btn', 'data': {'down': False, 'button': 'left'}}])
+
+    def back(self, steps=12, ms=16):
+        # Edge-back: swipe in from the left edge at mid-height, the
+        # gesture iOS uses to go back in navigation stacks.
+        self.swipe(0, self.panel_h // 2, 300, self.panel_h // 2, steps, ms)
+
     def key(self, qcode):
         r = self.sess[1]('send-key', keys=[{'type': 'qcode', 'data': qcode}],
                          **{'hold-time': 100})
@@ -100,6 +119,12 @@ def main():
     s = sub.add_parser('swipe')
     for n in ('x1', 'y1', 'x2', 'y2'):
         s.add_argument(n, type=int)
+    lp = sub.add_parser('long-press')
+    lp.add_argument('x', type=int)
+    lp.add_argument('y', type=int)
+    lp.add_argument('--hold', type=float, default=0.8,
+                    help='seconds held down (default 0.8; iOS needs ~0.5)')
+    sub.add_parser('back')
     k = sub.add_parser('key')
     k.add_argument('qcode')
     a = ap.parse_args()
@@ -115,6 +140,12 @@ def main():
     elif a.cmd == 'swipe':
         print(f'swipe {a.x1},{a.y1} -> {a.x2},{a.y2} in {a.steps} steps')
         touch.swipe(a.x1, a.y1, a.x2, a.y2, a.steps, a.ms)
+    elif a.cmd == 'long-press':
+        print(f'long-press {a.x},{a.y} hold {a.hold}s')
+        touch.long_press(a.x, a.y, a.hold)
+    elif a.cmd == 'back':
+        print('back (edge swipe from the left edge)')
+        touch.back(a.steps, a.ms)
     else:
         print(f'key {a.qcode}')
         touch.key(a.qcode)
