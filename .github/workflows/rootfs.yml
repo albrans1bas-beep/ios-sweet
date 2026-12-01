@@ -339,6 +339,16 @@ jobs:
                 python3 tools/sweet-latency.py --mon "$MON" --probe || true
               fi
             done
+            # Live metrics for the gate (PLAN-V2 section 7): tap-latency
+            # taps the Settings icon and records tap_ms; scroll-fps records
+            # scroll_fps. Both need the live QMP monitor, so they run here,
+            # before `wait $QPID` ends the run. `|| true` so a failed
+            # measurement never fails a boot that otherwise worked — the
+            # gate skips missing metrics by design.
+            if [ -n "$MON" ]; then
+              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
+              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
+            fi
           fi
           SMOKE_RC=0
           wait $QPID || SMOKE_RC=$?
@@ -394,6 +404,43 @@ jobs:
           grep -a 'SWEET EXIT:' sweetlog.txt | awk '{print $8}' | sort | uniq -c | sort -rn | head -20 || true
           echo "--- host priv trace ---"
           grep -a 'SWEET SECTOK:\|SWEET MULTIUSER:' sweetlog.txt | head -40 || true
+
+      - name: Metric gate
+        if: always() && !inputs.skip_smoke
+        run: |
+          # Derive the post-hoc metrics from the smoke artifacts, then
+          # fail the build on >20% regression (PLAN-V2 section 7).
+          # tap_ms / scroll_fps were recorded live in the smoke step.
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          out = 'qemu-out/metrics.json'
+          data = json.load(open(out)) if os.path.exists(out) else {}
+          def put(name, value, unit):
+              data[name] = {'value': value, 'unit': unit}
+          # boot_to_home: first fb snapshot whose sha differs from the
+          # first (blank) snapshot. Coarse: snap_every granularity.
+          snaps = sorted(__import__('glob').glob('qemu-out/fb-[0-9]*s.png'))
+          if snaps:
+              first = hashlib.sha256(open(snaps[0], 'rb').read()).hexdigest()
+              for s in snaps:
+                  if hashlib.sha256(open(s, 'rb').read()).hexdigest() != first:
+                      put('boot_to_home', float(re.search(r'fb-([0-9]+)s\.png', s).group(1)), 's')
+                      break
+          # panic_count / hfs_errors from the run's own outputs.
+          try:
+              result = json.load(open('qemu-out/result.json'))
+              put('panic_count', 1 if result.get('status') == 'panic' else 0, '')
+          except Exception:
+              pass
+          try:
+              log = open('sweetlog.txt', 'rb').read()
+              put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
+          except Exception:
+              pass
+          json.dump(data, open(out, 'w'), indent=2, sort_keys=True)
+          print(json.dumps(data, indent=2, sort_keys=True))
+          PY
+          python3 tools/sweet-metric-gate.py --current qemu-out/metrics.json --baseline docs/metrics-baseline.json
 
       - name: Symbolicate SpringBoard samples
         if: always() && !inputs.skip_smoke
