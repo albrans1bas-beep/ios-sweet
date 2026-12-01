@@ -24,6 +24,7 @@
 | 2026-12-01 | **No touch ever reached CI guests**: `mon.txt` held QEMU's chardev argument (`unix:…,server,nowait`) so every client hit ENOENT. Now the canonical endpoint is written and legacy files are normalised | `68a3ad6` |
 | 2026-12-01 | 750x1334 profile does **not** take effect yet: the guest still reports `SWEET FB: swap … 1125x2436`, and the published kernel has no `SWEET VIRTIO` string — the panel size is forced in three places (ADT canvas, SweetFramebuffer logical default, DSC UIScreen patch) | local p750 boot logs |
 | 2026-12-01 | **`sweetpanel` reached the guest**: kernel prints `SWEET VIRTIO: panel 750x1334 (touch mapping)`; the display surface is still 1125x2436 even with `sweetfb_native=1`, so the remaining source is the guest-side surface (backboardd/SpringBoard), not the ADT or the DSC patch | local p750 boot |
+| 2026-12-01 | `qemu-sweet.py --resume` finds the newest snapshot in the overlay and loads it (verified on live6 -> 'resume1'), so the 20-min cold boot is optional | local |
 | 2026-12-01 | **Home screen reached and Settings launched**: the unlock gesture is a long slow drag (60 steps x 45 ms from y=2380); a tap on Settings then produced `exec Preferences` and the real Settings list (Airplane Mode / Wi-Fi / General ...) | live7, 1125x2436 |
 | 2026-12-01 | Touch mapping made exact: `sweet-input.py --panel WxH` maps panel pixels onto the tablet range; verified `tap 749,1333` -> guest `touch down at 749,1333` (it used to send a 1080x2400 basis and arrive at 520,741) | local p750 session |
 
@@ -47,7 +48,7 @@
 - [~] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile (patch 0097 written; **blocked**: FB still 1125x2436 — SweetFramebuffer default + DSC UIScreen patch also set the size)
 - [~] Default panel 750×1334 in the launcher/payload
 - [~] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
-- [x] `savevm`/`loadvm` + `--resume` switch (instant-on)
+- [x] `savevm`/`loadvm` + `--resume` switch (instant-on; `--resume` now picks the newest snapshot by itself)
 - [~] `-accel tcg,tb-size=4096`
 - [ ] Own QEMU build with `-march=native` + LTO
 - [ ] PGO build of QEMU

@@ -264,6 +264,25 @@ def find_qemu_img():
 
 
 
+def newest_snapshot(image):
+    """Return the name of the last snapshot in a qcow2 image, or None.
+
+    'qemu-img snapshot -l' prints a header, then one row per snapshot in
+    creation order, so the last non-empty row is the newest one.
+    """
+    try:
+        r = subprocess.run([find_qemu_img(), 'snapshot', '-l', image],
+                           capture_output=True, text=True)
+    except OSError:
+        return None
+    if r.returncode != 0:
+        return None
+    rows = [ln.split() for ln in r.stdout.splitlines()[2:] if ln.strip()]
+    if not rows:
+        return None
+    return rows[-1][1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('payload'); ap.add_argument('outdir')
@@ -288,6 +307,9 @@ def main():
                     help='which virtio-input device to attach (0082 binds only the first)')
     ap.add_argument('--loadvm', metavar='NAME',
                     help='resume from a QEMU snapshot in the overlay (needs a qcow2 overlay with that snapshot)')
+    ap.add_argument('--resume', action='store_true',
+                    help='resume from the newest snapshot in the overlay: seconds instead of a '
+                         'cold boot. Refused when the overlay does not exist yet.')
     ap.add_argument('--overlay', action='store_true',
                     help='write through a throwaway qcow2 overlay so the base '
                          'image survives hard kills (recommended for local boots)')
@@ -398,6 +420,15 @@ def main():
             # good (no hfsprogs on this host to repair it), so every local
             # boot should run on an overlay and delete it afterwards.
             ov = f'{out}/rootfs-overlay.qcow2'
+            if a.resume and not a.loadvm:
+                # Instant-on path: pick the newest snapshot in this overlay.
+                if not os.path.exists(ov):
+                    ap.error(f'--resume: {ov} does not exist yet; boot once with '
+                             '--overlay --snap-every to create snapshots')
+                a.loadvm = newest_snapshot(ov)
+                if not a.loadvm:
+                    ap.error(f'--resume: {ov} holds no snapshot')
+                print(f'--resume: newest snapshot is {a.loadvm!r}', flush=True)
             if a.loadvm and os.path.exists(ov):
                 # Resuming: the snapshot lives in this overlay, keep it.
                 print(f'resuming from {a.loadvm!r} in {ov}', flush=True)
