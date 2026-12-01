@@ -474,7 +474,7 @@ PYMG
 # any evidence it started containermanagerd earlier, so those edits are gone.
 # The compiled cache is what launchd reads; match the exact plist-path key.
 sudo python3 - "$launchd_cache" <<'PYEOF2'
-fiimport plistlib, sys
+import plistlib, sys
 
 p = sys.argv[1]
 key = '/System/Library/LaunchDaemons/com.apple.mobilestoredemod.plist'
