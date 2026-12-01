@@ -1,0 +1,75 @@
+name: qemu-build
+
+# S1: own QEMU build (PLAN-V2 S1, docs/PERFORMANCE.md section 2).
+# Build upstream QEMU with -march=native + LTO and prove the binary
+# works. The stock distro QEMU is built generic; a native+LTO build is
+# one of the free wins on the way to a 10-minute boot.
+#
+# The binary is for measurement, not for release: -march=native tunes
+# it to the runner's CPU, so it is not portable to other machines.
+# PGO is a separate item (it needs a training run first).
+
+on:
+  push:
+    paths:
+      - '.github/workflows/qemu-build.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/qemu-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config ninja-build python3 \
+            libglib2.0-dev libfdt-dev libpixman-1-dev zlib1g-dev \
+            libslirp-dev
+
+      - name: Download QEMU 11.1
+        run: |
+          curl -fsSL -o qemu.tar.xz https://download.qemu.org/qemu-11.1.3.tar.xz
+          tar xf qemu.tar.xz
+          ls qemu-11.1.3/configure
+
+      - name: Configure (native + LTO)
+        working-directory: qemu-11.1.3
+        run: |
+          ./configure --target-list=aarch64-softmmu \
+            --enable-lto --disable-docs --disable-werror \
+            --extra-cflags="-march=native -O3" \
+            --extra-cxxflags="-march=native -O3"
+
+      - name: Build
+        working-directory: qemu-11.1.3
+        run: |
+          make -j"$(nproc)"
+          ls -la build/qemu-system-aarch64
+
+      - name: Smoke check
+        working-directory: qemu-11.1.3
+        run: |
+          ./build/qemu-system-aarch64 --version
+          file ./build/qemu-system-aarch64
+          # A bare virt machine must at least start and exit on timeout
+          # (no kernel supplied, so it halts on the empty boot).
+          timeout 10 ./build/qemu-system-aarch64 -M virt -cpu cortex-a76 \
+            -m 256 -nographic -display none -serial none || [ $? -eq 124 ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qemu-system-aarch64-native-lto
+          path: qemu-11.1.3/build/qemu-system-aarch64
+          retention-days: 3
+          if-no-files-found: error
