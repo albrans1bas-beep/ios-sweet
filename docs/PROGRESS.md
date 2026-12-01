@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 18 in progress)
+**Overall:** 22% (18 of 82 tasks done, 19 in progress)
 
 ## Recent results
 
@@ -35,6 +35,7 @@
 | 2026-12-02 | Guest-hang watchdog prepared (W1): `tools/sweet-watchdog.py` reports hung when no run output changes for 300 s, --kill SIGTERMs QEMU; tested locally | commit `e71eca7e` |
 | 2026-12-02 | Workflow files pushed with the user's PAT (GitHub App 403 bypassed): `metric-gate.yml`, `nightly-soak.yml`, rootfs.yml metric-gate wiring (rebased onto the newer tap-drive edits); metric-gate workflow run passed | commits `3ace7159`, `21f8cc96`, `44bd5158`; run `46771338547` success |
 | 2026-12-02 | Gesture polish prepared (W5): `tools/sweet-input.py` gained `long-press` (down, hold 0.8 s, up) and `back` (edge swipe from the left edge); tested with a stubbed QMP session. Pinch not added: the tablet path carries one pointer, needs multi-touch in the guest driver first | commit `bec87c72` |
+| 2026-12-02 | Own QEMU build prepared (S1): `.github/workflows/qemu-build.yml` builds upstream QEMU 11.1.3 for aarch64-softmmu with -march=native -O3 + LTO, smoke-checks the binary and uploads it; build run in progress | commit `1ab46803`; run `46772303082` |
 
 ---
 
@@ -58,7 +59,7 @@
 - [~] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
 - [x] `savevm`/`loadvm` + `--resume` switch (instant-on; `--resume` now picks the newest snapshot by itself)
 - [~] `-accel tcg,tb-size=4096`
-- [ ] Own QEMU build with `-march=native` + LTO
+- [~] Own QEMU build with `-march=native` + LTO
 - [ ] PGO build of QEMU
 - [~] Animation/wallpaper trimming defaults in the image
 - [x] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps` (`tools/sweet-metrics.py`)
@@ -195,7 +196,7 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
-| S1 — free wins (milestone) | 2 | 6 | 10 | 20% |
+| S1 — free wins (milestone) | 2 | 7 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
@@ -207,5 +208,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 18 | 82 | **22%** |
+| **TOTAL** | 18 | 19 | 82 | **22%** |
 <!-- progress:end -->
