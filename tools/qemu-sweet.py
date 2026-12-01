@@ -356,11 +356,11 @@ def main():
     mem_size = struct.unpack_from('<Q', payload, 0x40)[0]
     ram_gib = max(4, -(-(phys_base + mem_size - 0x40000000) // (1 << 30)))
     qemu = find_qemu()
-    global FB_W, FB_H
+    global FB_W, FB_H, FB_STRIDE
     if a.panel:
         _w, _h = a.panel.lower().split('x')
-        FB_W, FB_H = int(_w), int(_h)
-        print(f'panel {FB_W}x{FB_H}', flush=True)
+        FB_W, FB_H, FB_STRIDE = int(_w), int(_h), int(_w) * 4
+        print(f'panel {FB_W}x{FB_H} stride {FB_STRIDE}', flush=True)
     if a.display == 'gtk':
         # QEMU rescales the panel itself (zoom-to-fit): no per-frame copy
         # through QMP, which is what tools/sweet-view.py has to do.
