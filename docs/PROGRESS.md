@@ -1,0 +1,191 @@
+# Sweet Runner — live progress tree
+
+> Ground truth for "how far are we". `python tools/progress.py --update`
+> recomputes every percentage from the checkboxes; CI fails if the file is
+> stale (`progress.yml`), so numbers here cannot drift from reality.
+>
+> Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
+
+**Last updated:** 2026-12-01 (S1 started)
+**Overall:** 18% (14 of 80 tasks done, 7 in progress)
+
+## Recent results
+
+| When | Result | Evidence |
+| --- | --- | --- |
+| 2026-12-01 | Viewer mouse input fixed — clicks now reach the guest | `0cdf917`, ring shows `SWEET INPUT: touch down` from the window |
+| 2026-12-01 | App data containers pre-created for 4 kept apps | CI log `app data containers created: 4` |
+| 2026-12-01 | Dead-port stall hypothesis closed (52-byte notify eats) | `docs/RESEARCH-PERFORMANCE.md`, kernel 0096 runs |
+| 2026-12-01 | Plan v2 + research + performance docs committed | `docs/PLAN-V2.md`, `docs/RESEARCH-PERFORMANCE.md`, `docs/PERFORMANCE.md` |
+
+---
+
+## M0 — taps open apps (milestone)
+
+**Progress:**
+
+- [x] Pre-create app data containers at image build time
+- [ ] Pre-seed LaunchServices records ("warm image")
+- [ ] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc`
+- [~] CI gate: unlock → tap → assert `exec <App>`
+- [ ] Boot-to-UI ≤ 12 min measured on x86
+
+## S1 — free wins (milestone)
+
+**Progress:**
+
+- [ ] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile
+- [ ] Default panel 750×1334 in the launcher/payload
+- [ ] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
+- [ ] `savevm`/`loadvm` + `--resume` switch (instant-on)
+- [~] `-accel tcg,tb-size=4096`
+- [ ] Own QEMU build with `-march=native` + LTO
+- [ ] PGO build of QEMU
+- [ ] Animation/wallpaper trimming defaults in the image
+- [ ] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps`
+- [ ] First measured baseline table published in `docs/PERFORMANCE.md`
+
+## S2 — mixed-mode shared libraries (milestone)
+
+**Progress:**
+
+- [ ] Pick 3–4 leaf libraries (libm, zlib, SQLite, CommonCrypto)
+- [ ] PLT-style interception in our QEMU fork
+- [ ] IDL-generated marshalling stubs
+- [ ] Validate: no ABI faults over a 30-min run
+- [ ] Measured gain ≥ 1.3× on UI paths vs S1
+
+## S3 — dynarmic accelerator (milestone)
+
+**Progress:**
+
+- [ ] Create `ios-sweet-qemu` repo from `qemu-vphone`
+- [ ] Build it in CI (nettle ≥ 3.10 blocker cleared)
+- [ ] Vendor `dynarmic` (BSD-0) as a submodule
+- [ ] `accel/dynarmic` skeleton: guest memory + register mapping
+- [ ] Boot an **arm64 Linux** guest under it (proving ground)
+- [ ] Boot iOS under it
+- [ ] 60-min soak with no miscompiles
+- [ ] Measured: boot ≤ 3 min, scroll ≥ 30 fps
+
+## M3 — v1.0 Windows product (milestone)
+
+**Progress:**
+
+- [ ] `ios-sweet-runner` skeleton (window, Play/Pause/Reset)
+- [ ] IPSW → image wizard (build on the user's machine)
+- [ ] Settings: RAM, CPUs, panel, scale
+- [ ] Snapshot management + reset-to-clean + rollback
+- [ ] Log bundle export (one click)
+- [ ] Screenshot + drag-and-drop file
+- [ ] Packaging + installer + GPLv2 notices
+- [ ] Quick start / troubleshooting docs
+
+---
+
+## W1 Kernel
+
+**Progress:**
+
+- [x] Boots to launchd + SpringBoard on QEMU virt
+- [x] 96-patch series builds in CI
+- [x] Panel fixed at 1125×2436
+- [ ] `sweet_panel` boot-arg (profile switch)
+- [ ] Watchdog so a guest hang is recoverable
+
+## W2 Devices
+
+**Progress:**
+
+- [x] virtio-blk root, virtio-gpu, virtio-input (tablet + keyboard)
+- [x] Touch and key events reach backboardd
+- [ ] virtio-net → `ue0` + host NAT
+- [ ] Reachability stub ("online") so `NSURLSession` doesn't hang
+- [ ] Battery / thermal / power-source stubs
+- [ ] Silent audio sink
+
+## W3 Services
+
+**Progress:**
+
+- [~] Container pre-creation (built; verifying in CI)
+- [ ] LaunchServices pre-seed
+- [ ] `sweetgestalthelp`
+- [ ] Remove the 19-min stall (measured before/after)
+- [ ] Sandbox denial log review
+
+## W4 Graphics & performance
+
+**Progress:**
+
+- [x] Framebuffer panel + host viewer
+- [~] QEMU TCG tuning (`tb-size`)
+- [ ] 750×1334 default profile
+- [ ] Display path without per-frame copies
+- [ ] S2 mixed-mode libs
+- [ ] S3 dynarmic accel
+- [ ] GPU research spike (`reims-vgpu` / `metal2vulkan`)
+
+## W5 Input & UX
+
+**Progress:**
+
+- [x] Viewer mouse → guest touch (fixed 2026-12-01)
+- [x] Swipe unlock, taps, home/power/volume keys
+- [ ] On-screen keyboard
+- [ ] Host keyboard passthrough
+- [ ] Clipboard + drag-and-drop
+- [ ] Gesture polish (edge-back, long-press, pinch)
+
+## W6 Builder & installer
+
+**Progress:**
+
+- [~] CI image builder (`mkiosroot.sh`)
+- [x] Root tweaks (activation, daemons, containers, gestalt seed)
+- [ ] Windows-side build from the user's IPSW
+- [ ] Launcher UI
+- [ ] Settings + snapshot management
+
+## W7 Observability & recovery
+
+**Progress:**
+
+- [x] Kernel ring dump (`sweetlog-extract.py`, `_ringprobe.py`)
+- [x] Crash symbolication
+- [~] Screenshots / framebuffer dumps
+- [ ] Log bundle export
+- [ ] Reset-to-clean + overlay rollback
+
+## W9 QA / CI
+
+**Progress:**
+
+- [x] Kernel build CI, image build CI, boot smoke
+- [x] Panic / HFS-corruption detection in the smoke
+- [~] Unlock → tap → assert app exec
+- [ ] Metric gates (fail on >20 % regression)
+- [ ] Nightly 60-min soak
+
+---
+
+## Summary
+
+<!-- progress:summary -->
+| Section | Done | Started | Total | % |
+| --- | --- | --- | --- | --- |
+| M0 — taps open apps (milestone) | 1 | 1 | 5 | 20% |
+| S1 — free wins (milestone) | 0 | 1 | 10 | 0% |
+| S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
+| S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
+| M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
+| W1 Kernel | 3 | 0 | 5 | 60% |
+| W2 Devices | 2 | 0 | 6 | 33% |
+| W3 Services | 0 | 1 | 5 | 0% |
+| W4 Graphics & performance | 1 | 1 | 7 | 14% |
+| W5 Input & UX | 2 | 0 | 6 | 33% |
+| W6 Builder & installer | 1 | 1 | 5 | 20% |
+| W7 Observability & recovery | 2 | 1 | 5 | 40% |
+| W9 QA / CI | 2 | 1 | 5 | 40% |
+| **TOTAL** | 14 | 7 | 80 | **18%** |
+<!-- progress:end -->

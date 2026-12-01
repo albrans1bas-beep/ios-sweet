@@ -1,0 +1,23 @@
+name: progress
+
+# Keeps docs/PROGRESS.md honest: the percentages must match the checkboxes.
+# If this job fails, run `python tools/progress.py --update` and commit.
+
+on:
+  push:
+    paths:
+      - 'docs/PROGRESS.md'
+      - 'tools/progress.py'
+      - '.github/workflows/progress.yml'
+  pull_request:
+    paths:
+      - 'docs/PROGRESS.md'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Percentages match the checkboxes
+        run: python3 tools/progress.py --check
