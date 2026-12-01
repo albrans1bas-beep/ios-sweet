@@ -1,0 +1,56 @@
+name: nightly-soak
+
+# W9: nightly 60-min soak (PLAN-V2 section 6, W9).
+# rootfs.yml already builds the image and runs the QEMU smoke test;
+# this workflow only schedules it at full length (secs=3600, the
+# 60-minute soak) and fails if that run fails. It does not duplicate
+# the build or the smoke steps.
+#
+# Why a dispatcher instead of a schedule trigger in rootfs.yml:
+# rootfs.yml is a manual workflow (workflow_dispatch only) and its
+# inputs (secs, snap_every) are the soak's parameters.
+#
+# Note: this file lives under .github/workflows/, which the Muse
+# GitHub App cannot create via the API (403 "Resource not accessible
+# by integration") — add it manually in the GitHub website, like
+# metric-gate.yml.
+
+on:
+  schedule:
+    - cron: '0 2 * * *'  # 02:00 UTC nightly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: rootfs
+
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trigger the 60-min rootfs smoke
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run rootfs.yml --ref main \
+            -f secs=3600 -f snap_every=300 -f skip_smoke=false
+          # Give the run a moment to appear in the list.
+          sleep 30
+
+      - name: Wait for the soak run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RUN_ID=$(gh run list --workflow rootfs.yml --branch main \
+            --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "soak run: $RUN_ID"
+          # --exit-status makes this step fail when the soak fails,
+          # so a hung boot or a panic pages the nightly run, not
+          # just the log artifact.
+          gh run watch "$RUN_ID" --exit-status --interval 60
