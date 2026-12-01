@@ -142,6 +142,42 @@ The log contains crash reports with backtraces (`CRASH name ...`), IOKit traces 
 
 `tools/qemu-sweet.py` boots the same kernel on QEMU `virt` with a test RAM-disk root. It is useful for kernel-only changes; see `NOTES.md`.
 
+### Running the iOS userland in QEMU (the "Sweet Runner" recipe)
+
+The iPhone X (iPhone10,3, iOS 16.7.16 / 20H392) userland runs under QEMU on
+a Windows or Linux host with a host-built payload, a HFS+ root image and the
+`--overlay` flag (the overlay is mandatory: without it the first-boot root
+gets corrupted).  2 vCPUs is the fast and stable setting; 4 vCPUs adds
+nothing because the bring-up stall is serial-bound.
+
+```sh
+# 1. podman/wsl build of the root image (CI: .github/workflows/rootfs.yml)
+#    and the kernel (CI: .github/workflows/xnu.yml -> kernel-latest release)
+
+# 2. pack a payload with cpus=2
+python tools/mkpayload.py kernel.development.sweet sweet-qemu.adt payload.bin   --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch     ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1     sweetfb_noconsole=1 sweet_nosave sweet_nosync=1 -noprogress wdt=-1"
+
+# 3. boot it (prints the QMP address, e.g. tcp:127.0.0.1:51782)
+python tools/qemu-sweet.py payload.bin run/live --secs 14400 --snap-every 600   --smp 2 --input both --display egl-headless --gpu --overlay   --disk rootfs.img --kernel kernel.development.sweet   --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8
+
+# 4. watch it (scale 3 = 375x812 window; scale 2 is taller than a 1080p screen)
+python tools/sweet-view.py --outdir run/live --fps 2 --scale 3
+
+# 5. drive it (options BEFORE the subcommand)
+python tools/sweet-input.py --mon tcp:127.0.0.1:51782 --outdir run/live   --steps 20 --ms 30 swipe 562 2400 562 600      # unlock
+python tools/sweet-input.py --mon tcp:127.0.0.1:51782 --outdir run/live key home
+
+# 6. read the guest kernel ring without rebooting
+python tools/_ringprobe.py tcp:127.0.0.1:51782 run/live
+```
+
+Boot arc on a 2-vCPU build: ~5 min to the first container-manager crash,
+~19 min to the self-wake, ~38 min to a usable touch-driven UI.  `--secs` is
+guest wall time and terminates the run, so use a large value (14400) for an
+interactive session.  Only one QEMU may write the root image at a time;
+`--overlay` runs can share it read-only.
+
+
 ## Repository layout
 
 | Path | What |
