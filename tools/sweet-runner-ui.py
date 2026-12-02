@@ -62,7 +62,13 @@ twice. Rollback loads the newest snapshot, which the panel labels
 "last known good" automatically. Load, Delete and Rollback ask first:
 loading replaces the guest's current state, and deleting a snapshot
 cannot be undone. Snapshot names are single tokens (no spaces); the
-panel refuses a bad name without calling the tool.
+panel refuses a bad name without calling the tool. Below the list, an
+offline-recovery section rolls the overlay disk back to the newest
+snapshot with `sweet-rollback.py` — the R9 path when the VM is wedged
+or stopped and QMP cannot help; the panel opens even when the snapshot
+list fails, so that button stays reachable with QEMU down. The tool
+refuses while QEMU is still running, and the next boot takes
+`--loadvm <name>` (or `--resume`).
 
 Keyboard panel (docs/LAUNCHER-UI.md build-order step 5, design note
 docs/ONSCREEN-KEYBOARD.md): a "Keyboard" button opens a panel with the
@@ -241,8 +247,8 @@ class RunnerModel:
     can drive it without a display. `run` receives a command list and
     returns (returncode, stdout, stderr); `log` receives each line for
     the log pane. `confirm` is called before the destructive Reset,
-    snapshot Load, Delete and Rollback, and must return True to
-    proceed."""
+    snapshot Load, Delete and Rollback, and the offline overlay
+    rollback, and must return True to proceed."""
 
     def __init__(self, run=None, log=None, confirm=None, mon=None,
                  outdir=r'D:\ios\run\out', rundir=None,
@@ -544,6 +550,42 @@ class RunnerModel:
             self.log('rollback cancelled')
             return 'rollback cancelled'
         return self._snapshot_load(name)
+
+    def overlay_rollback(self):
+        """Roll the overlay disk back to the newest snapshot — the R9
+        recovery path when the VM is wedged or dead. Unlike
+        snapshot_rollback() this is the offline tool
+        (tools/sweet-rollback.py, `qemu-img snapshot -a`): QEMU must be
+        stopped, guest writes after the snapshot are discarded, and the
+        snapshot itself is kept. Asks first, like Load. Returns the
+        status line, with the --loadvm hint for the next boot."""
+        if not self.confirm(
+                'Roll the overlay disk back to the newest snapshot? '
+                'Guest writes after it are discarded — the snapshot '
+                'itself is kept. QEMU must be stopped first; the tool '
+                'refuses while it is still running.\n\n'
+                'Next boot, use --loadvm <name> (or --resume) to come '
+                'back with the guest already running.\n\n'
+                'Roll back now?'):
+            self.log('overlay rollback cancelled')
+            return 'overlay rollback cancelled'
+        ok, text = self._call(
+            [sys.executable, tool('sweet-rollback.py'),
+             '--rundir', self.rundir, 'rollback', '--newest', '--force'],
+            'overlay rollback')
+        if not ok:
+            if 'QEMU is still running' in text:
+                return ('overlay rollback refused — QEMU is still '
+                        'running; stop it first')
+            if 'holds no snapshots' in text:
+                return 'no snapshots to roll back to'
+            return 'overlay rollback failed — see the log pane'
+        m = re.search(r"is back at '([^']+)'", text)
+        self.paused = False
+        if m:
+            return (f"overlay rolled back to {m.group(1)} — next boot: "
+                    f"--loadvm {m.group(1)} (or --resume)")
+        return 'overlay rolled back — next boot: --loadvm (or --resume)'
 
     # -- On-screen keyboard (LAUNCHER-UI.md build-order step 5) --
 
@@ -1106,8 +1148,12 @@ def build_window(model):
     def do_snapshots():
         names = model.snapshots_list()
         if names is None:
-            status_var.set('snapshots failed — see the log pane')
-            return
+            # The list needs a live QMP session, but the offline
+            # rollback below does not — the panel still opens, so the
+            # R9 button stays reachable with QEMU down, which is
+            # exactly when it is needed.
+            status_var.set('snapshot list failed — QEMU not answering? '
+                           'offline rollback below still works')
         win = tk.Toplevel(root)
         win.title('Snapshots')
         tk.Label(win, text='Newest snapshot is the last known good. '
@@ -1163,6 +1209,14 @@ def build_window(model):
             play_btn.configure(text='Play' if model.paused else 'Pause')
             refresh_list()
 
+        def do_overlay_rollback():
+            # Offline recovery: the overlay disk, not the live guest.
+            # The list is QMP-based and may be empty with QEMU down;
+            # the tool finds the newest snapshot itself (--newest).
+            status_var.set(model.overlay_rollback())
+            play_btn.configure(text='Play' if model.paused else 'Pause')
+            refresh_list()
+
         refresh_list()
         save_row = tk.Frame(win)
         save_row.pack(fill='x', padx=8, pady=4)
@@ -1183,6 +1237,14 @@ def build_window(model):
                   command=do_rollback).pack(side='left', padx=2)
         tk.Button(btns, text='Refresh', width=8,
                   command=do_refresh).pack(side='left', padx=2)
+        offline = tk.Frame(win)
+        offline.pack(fill='x', padx=8, pady=(8, 8))
+        tk.Label(offline, text='Offline recovery — when the VM is '
+                 'wedged or stopped (QEMU must be stopped):',
+                 anchor='w').pack(fill='x')
+        tk.Button(offline, text='Roll back overlay to newest snapshot',
+                  width=34, command=do_overlay_rollback).pack(
+                      side='left', pady=4)
 
     def do_keyboard():
         if model.osk is None:
