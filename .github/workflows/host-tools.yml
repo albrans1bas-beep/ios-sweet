@@ -17,7 +17,8 @@ name: host-tools
 # test_sweet_root_tweaks.py, test_sweet_mkpayload.py,
 # test_sweet_qemu.py, test_sweetlog_extract.py,
 # test_sweet_settings.py, test_sweet_view.py,
-# test_sweet_mkadt.py) only ever ran on the
+# test_sweet_mkadt.py,
+# test_sparsediff.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -129,6 +130,13 @@ name: host-tools
 # file byte-identical, no .tmp left behind), and the CLI end to end
 # (show / get / set / reset / validate / qemu-args), against fake
 # settings files in a temp dir only, so it runs on Windows too.
+# The sparsediff suite pins the Android sparse diff writer the same
+# way: the chunk stream for identical, single-block, alternating and
+# all-changed images, the exact header fields, chunk sizes, the
+# rebuild of NEW from OLD plus the RAW chunks, the MiB figure in the
+# report, and the clean exit 2 (no traceback) for missing inputs and
+# --block 0, against fake images in a temp dir only, so it runs on
+# Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -223,3 +231,5 @@ jobs:
         run: python3 tools/test_sweet_view.py
       - name: ADT builder tests (30 checks, fake trees, no guest)
         run: python3 tools/test_sweet_mkadt.py
+      - name: Sparse diff tests (21 checks, fake images, no guest)
+        run: python3 tools/test_sparsediff.py
