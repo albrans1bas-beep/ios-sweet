@@ -316,7 +316,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Tk, a virtual display, zlib headers, and QEMU
-        run: sudo apt-get install -y python3-tk xvfb zlib1g-dev qemu-system-arm
+        run: |
+          # The runner image's package lists go stale: without a fresh
+          # update the install 404s on superseded packages (pipewire
+          # 1.6.2-1ubuntu1.2, host-tools runs 46951966909 and 46953683350).
+          # Update first, once more if the mirror is mid-sync.
+          sudo apt-get update || sudo apt-get update
+          sudo apt-get install -y python3-tk xvfb zlib1g-dev qemu-system-arm
         # zlib1g-dev is for the bridge suite: its last checks build the
         # sweetbridge.c host-test binary, which links -lz.
         # qemu-system-arm is for the qemu-cmdline suite: it asks the real
