@@ -52,6 +52,12 @@ Checks:
      socket and grows qemu.log past 1 MB is rotated once by the launcher
      loop under --max-log 1 (result.json says so, qemu.log.1 holds the
      old bytes).
+ 19. rotate_log() succeeds through an outdir with a space in it, sending
+     HMP-quoted logfile paths (issue #12);
+ 20. rotate_log() returns False and leaves the log alone when QEMU's
+     monitor rejects logfile with a diagnostic inside a successful QMP
+     reply (issue #12) — the old code reported success, deleted
+     qemu.log, and let QEMU keep writing to qemu.log.1.
 
 Run: python tools/test_sweet_qemu.py
 """
@@ -185,6 +191,15 @@ while True:
             cmd = msg.get('arguments', {}).get('command-line', '')
             with open(cmds_log, 'a') as fh:
                 fh.write(cmd + '\\n')
+            if cmd.startswith('logfile '):
+                # Model QEMU creating the new log file on a switch:
+                # rotate_log() only renames qemu.log after the target
+                # exists (issue #12), and the path arrives HMP-quoted.
+                target = cmd[len('logfile '):]
+                if target.startswith('"') and target.endswith('"'):
+                    target = target[1:-1].replace('\\\\"', '"')
+                    target = target.replace('\\\\\\\\', '\\\\')
+                open(target, 'ab').close()
             f.write(json.dumps({'return': ''}) + '\\n')
         elif msg.get('execute') == 'pmemsave':
             args = msg.get('arguments', {})
@@ -218,13 +233,34 @@ class FakeQemuSleeping(FakeQemu):
             return []
 
 
-class StubSession:
-    """A qmp_session stand-in: records logfile commands, answers ''."""
+def hmp_logfile_target(cmd):
+    """The path a `logfile` HMP command names, unquoting it (issue #12).
 
-    def __init__(self, fail_first=False, refuse=False):
+    rotate_log() quotes the path for HMP; this is the fixture side of
+    that contract — a stub modelling QEMU has to read the quoted form
+    back. Returns None when the command is not a logfile switch.
+    """
+    if not cmd.startswith('logfile '):
+        return None
+    target = cmd[len('logfile '):]
+    if target.startswith('"') and target.endswith('"'):
+        target = target[1:-1].replace('\\"', '"').replace('\\\\', '\\')
+    return target
+
+
+class StubSession:
+    """A qmp_session stand-in: records logfile commands, answers ''.
+
+    `hmp_text` models QEMU's monitor answering a logfile switch with a
+    diagnostic in the normal `return` field instead of a top-level
+    `error` (issue #12: the HMP parser rejecting a path with spaces).
+    """
+
+    def __init__(self, fail_first=False, refuse=False, hmp_text=None):
         self.commands = []
         self.fail_first = fail_first
         self.refuse = refuse
+        self.hmp_text = hmp_text
 
     def __call__(self, mon):
         if self.refuse:
@@ -239,10 +275,19 @@ class StubSession:
             self.commands.append(cmd)
             if self.fail_first:
                 return {'error': {'class': 'GenericError', 'desc': 'nope'}}
-            if cmd.startswith('logfile ') and cmd.endswith('qemu.log.rot'):
-                # QEMU writes a line to the temp file in the switch window
-                with open(cmd[len('logfile '):], 'ab') as fh:
-                    fh.write(b'window\n')
+            if self.hmp_text is not None:
+                return {'return': self.hmp_text}
+            target = hmp_logfile_target(cmd)
+            if target is not None:
+                # QEMU creates the file a logfile switch names; the
+                # launcher only renames qemu.log once that target exists
+                # (issue #12), so the stub has to model the creation —
+                # including the fresh qemu.log on the switch back.
+                with open(target, 'ab') as fh:
+                    if target.endswith('qemu.log.rot'):
+                        # QEMU writes a line to the temp file in the
+                        # switch window
+                        fh.write(b'window\n')
             return {'return': ''}
 
         return Sock(), call
@@ -436,11 +481,11 @@ def main():
         check('rotate_log moves qemu.log to qemu.log.1 in logfile order, '
               'folding the switch-window line in',
               ok and rotated == b'old log\nwindow\n'
-              and not os.path.exists(os.path.join(logdir, 'qemu.log'))
+              and open(os.path.join(logdir, 'qemu.log'), 'rb').read() == b''
               and not os.path.exists(os.path.join(logdir, 'qemu.log.rot'))
               and stub.commands == [
-                  f'logfile {logdir}/qemu.log.rot',
-                  f'logfile {logdir}/qemu.log'],
+                  f'logfile "{logdir}/qemu.log.rot"',
+                  f'logfile "{logdir}/qemu.log"'],
               f'rotated={rotated!r} commands={stub.commands!r}')
 
         # 16: rotate_log() never raises and never touches the log when
@@ -479,11 +524,60 @@ def main():
               r9.returncode == 0 and result9.get('log_rotations') == 1
               and result9.get('log_max_mb') == 1
               and rotated9_size > 1024 * 1024
-              and cmds9 == [f'logfile {outdir9}/qemu.log.rot',
-                            f'logfile {outdir9}/qemu.log',
+              and cmds9 == [f'logfile "{outdir9}/qemu.log.rot"',
+                            f'logfile "{outdir9}/qemu.log"',
                             'stop', 'info registers'],
               f'rc={r9.returncode} result9={result9!r} '
               f'rotated9={rotated9_size} cmds={cmds9!r}')
+
+        # 18: rotate_log() through an outdir with a space in it — the
+        # exact shape from issue #12. The paths go out HMP-quoted, the
+        # stub models QEMU switching files, and the rotation succeeds.
+        logdir3 = os.path.join(tmp, 'rotate with space')
+        os.makedirs(logdir3)
+        with open(os.path.join(logdir3, 'qemu.log'), 'wb') as fh:
+            fh.write(b'spaced\n')
+        stub_space = StubSession()
+        ok_space = mod.rotate_log('unused-mon', logdir3,
+                                  session_fn=stub_space)
+        rotated3 = b''
+        try:
+            rotated3 = open(os.path.join(logdir3, 'qemu.log.1'),
+                            'rb').read()
+        except OSError:
+            pass
+        check('rotate_log succeeds through a space in the outdir, '
+              'sending HMP-quoted logfile paths',
+              ok_space and rotated3 == b'spaced\nwindow\n'
+              and open(os.path.join(logdir3, 'qemu.log'),
+                       'rb').read() == b''
+              and stub_space.commands == [
+                  f'logfile "{logdir3}/qemu.log.rot"',
+                  f'logfile "{logdir3}/qemu.log"'],
+              f'ok={ok_space} rotated={rotated3!r} '
+              f'commands={stub_space.commands!r}')
+
+        # 19: rotate_log() refuses a monitor diagnostic returned in a
+        # successful QMP envelope (issue #12) — the old code returned
+        # True here, deleted qemu.log, and let QEMU keep writing to
+        # qemu.log.1 while the launch loop watched a missing file.
+        logdir4 = os.path.join(tmp, 'rotate with space too')
+        os.makedirs(logdir4)
+        with open(os.path.join(logdir4, 'qemu.log'), 'wb') as fh:
+            fh.write(b'stays\n')
+        stub_hmp = StubSession(
+            hmp_text='logfile: extraneous characters at the end of '
+                     'line\r\n')
+        ok_hmp = mod.rotate_log('unused-mon', logdir4, session_fn=stub_hmp)
+        kept4 = open(os.path.join(logdir4, 'qemu.log'), 'rb').read()
+        check('rotate_log returns False and leaves the log alone when '
+              'the monitor rejects logfile inside a successful QMP reply',
+              ok_hmp is False and kept4 == b'stays\n'
+              and not os.path.exists(os.path.join(logdir4, 'qemu.log.1'))
+              and stub_hmp.commands == [
+                  f'logfile "{logdir4}/qemu.log.rot"'],
+              f'ok={ok_hmp} kept={kept4!r} '
+              f'commands={stub_hmp.commands!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
