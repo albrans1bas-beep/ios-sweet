@@ -210,7 +210,11 @@ Do not merge the protocols.
    build time.
 5. CI smoke: after boot, `sweetctl` sends `ping` over the bridge and
    the run fails if there is no answer — the bridge gets a gate the
-   way `sweet-app-check.py` gave the tap chain one.
+   way `sweet-app-check.py` gave the tap chain one. Two stages:
+   report-only first (the smoke attaches `--bridge`, pings while
+   QEMU is alive, and records `bridge_ping` in `metrics.json`),
+   then failing once the helper is installed and answering in a
+   booted guest.
 
 Status 2026-12-02: items 1–3 done. `tools/sweetbridge.c` (commit
 `0dd126c7`) implements the frame loop, command dispatch, `launch`
@@ -237,7 +241,16 @@ no LaunchDaemons parent fails the run instead of shipping a
 half-installed bridge; off by default, idempotent, tested on a fake
 root (28 checks). Whether launchd picks up a `/Library` job from the
 cache is still untested — the mgprobe repurpose pattern is the
-fallback. Item 5 (CI smoke ping gate) open.
+fallback. Item 5 done as the report-only stage: the rootfs.yml smoke
+attaches `--bridge`, pings with `sweetctl ping` while QEMU is alive
+(before `wait $QPID`), writes `qemu-out/bridge-ping.txt`
+(`answered` / `no-answer` / `no-channel`, never failing the build),
+and the Metric gate step records `bridge_ping` in `metrics.json`
+(a string value, so the gate skips it). Tested locally (14 checks:
+no channel, a fake framed bridge answering, a listener that never
+answers — the 10 s ping timeout bounds the wait — plus the real
+Metric-gate block and the gate itself). Promote it to a failing gate
+when the helper is installed and answering in a booted guest.
 
 ## Verify in a booted guest (first test)
 
