@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 22 in progress)
+**Overall:** 22% (18 of 82 tasks done, 23 in progress)
 
 ## Recent results
 
@@ -36,15 +36,11 @@
 | 2026-12-02 | Workflow files pushed with the user's PAT (GitHub App 403 bypassed): `metric-gate.yml`, `nightly-soak.yml`, rootfs.yml metric-gate wiring (rebased onto the newer tap-drive edits); metric-gate workflow run passed | commits `3ace7159`, `21f8cc96`, `44bd5158`; run `46771338547` success |
 | 2026-12-02 | Gesture polish prepared (W5): `tools/sweet-input.py` gained `long-press` (down, hold 0.8 s, up) and `back` (edge swipe from the left edge); tested with a stubbed QMP session. Pinch not added: the tablet path carries one pointer, needs multi-touch in the guest driver first | commit `bec87c72` |
 | 2026-12-02 | Own QEMU build prepared (S1): `.github/workflows/qemu-build.yml` builds upstream QEMU 11.1.3 for aarch64-softmmu with -march=native -O3 + LTO, smoke-checks the binary and uploads it; build run in progress | commit `1ab46803`; run `46772303082` |
-| 2026-12-02 | Instant-on proven end to end: cold boot **33 min** to the lock screen, `--resume` back to the same screen with the panel already drawn (~25 s, 18.5 % lit at the first read) | live8, snapshot `resume1` |
-| 2026-12-02 | CI input pipeline unblocked end to end: canonical QMP endpoint, socket `chmod 0666` (QEMU runs under sudo), `--smp 2` — the smoke logged **124 input events that reached the guest** | CI run `46759445992` |
-| 2026-12-02 | App-launch latency measured: `tools/sweet-latency.py` (block-grid diff, ignores the ticking clock). Cold launch **10-20 s**, warm relaunch **6-7 s** | `docs/PERFORMANCE.md`, commit `2c3e5e4` |
-| 2026-12-02 | `qemu-sweet.py --resume` finds the newest snapshot itself (`qemu-img snapshot -l`); verified on the live6 overlay | commit `9b644be` |
-| 2026-12-02 | CI now probes the panel around each tap pass (`sweet-latency.py --probe`, ASCII luminance map) so the log says which screen the guest was on; the last run had 124 events but no `exec Preferences`, and the probe is what will explain it | commit `325dad0`, run `46771389383` |
 | 2026-12-02 | Networking design prepared (W2): `docs/VIRTIO-NET.md` — QEMU usb-net + qemu-xhci + user NAT so iOS's AppleUSBEthernet binds it as ue0, no new guest driver; reachability stub as fallback, XNU virtio-net kext only as last resort | commit `1dfe9661` |
 | 2026-12-02 | Runner control CLI prepared (W6): `tools/sweet-runner.py` — status, pause, resume, snapshot save/load/list/delete, shutdown, log export over QMP; save/load pause the guest first for a consistent snapshot. Tested with a stubbed QMP session | commit `0d507b65` |
 | 2026-12-02 | Own QEMU build fixed (S1): first build run `46772303082` failed only on the artifact upload — 'storage quota has been hit'. The build itself passed. Removed the upload step (binary is for measurement, log its size + sha256 instead); fix pushed as `7a6bc2c1`, re-run triggered | commits `1ab46803`, `7a6bc2c1` |
 | 2026-12-02 | PGO build prepared (S1): `.github/workflows/qemu-pgo.yml` — two-stage GCC profile-guided build (QEMU 11.1.3 has no built-in PGO switch, verified from its configure/meson.build). Training workload is `make check-tcg`; fails if fewer than 100 .gcda files are collected | commit `43351f88` |
+| 2026-12-02 | Mixed-mode design prepared (S2): `docs/MIXED-MODE.md` — run the host's native version of hot leaf-library functions with IDL-generated stubs (Spink & Franke, LCTES 2024). Picks in order: libm, zlib, CommonCrypto one-shot, SQLite last | commit `b1a4beed` |
 
 ---
 
@@ -78,7 +74,7 @@
 
 **Progress:**
 
-- [ ] Pick 3–4 leaf libraries (libm, zlib, SQLite, CommonCrypto)
+- [~] Pick 3–4 leaf libraries (libm, zlib, SQLite, CommonCrypto)
 - [ ] PLT-style interception in our QEMU fork
 - [ ] IDL-generated marshalling stubs
 - [ ] Validate: no ABI faults over a 30-min run
@@ -206,7 +202,7 @@
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
 | S1 — free wins (milestone) | 2 | 8 | 10 | 20% |
-| S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
+| S2 — mixed-mode shared libraries (milestone) | 0 | 1 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 1 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
@@ -217,5 +213,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 22 | 82 | **22%** |
+| **TOTAL** | 18 | 23 | 82 | **22%** |
 <!-- progress:end -->
