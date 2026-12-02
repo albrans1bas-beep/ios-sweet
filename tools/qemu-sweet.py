@@ -19,6 +19,8 @@ framebuffer using its iso_font into fb.txt and write result.json. This is a
 snapshot of the circular screen, not a complete boot log. --fail-on-panic
 returns 2 when a panic is visible; absence of a panic does not prove boot.
 An undecodable or blank screen returns 3 with --fail-on-panic.
+With --net, attach a USB CDC-Ethernet adapter on QEMU user NAT (guest
+10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md.
 """
 import argparse, json, os, shutil, socket, struct, subprocess, sys, time, zlib
 
@@ -309,6 +311,11 @@ def main():
                          'required for QMP touch injection under -nographic')
     ap.add_argument('--input', choices=('both', 'tablet', 'keyboard'), default='both',
                     help='which virtio-input device to attach (0082 binds only the first)')
+    ap.add_argument('--net', action='store_true',
+                    help='attach a USB CDC-Ethernet adapter (qemu-xhci + '
+                         'usb-net) on QEMU user NAT, so iOS binds it as ue0 '
+                         '(docs/VIRTIO-NET.md approach 1); guest gets '
+                         '10.0.2.15, no host setup')
     ap.add_argument('--loadvm', metavar='NAME',
                     help='resume from a QEMU snapshot in the overlay (needs a qcow2 overlay with that snapshot)')
     ap.add_argument('--resume', action='store_true',
@@ -457,6 +464,17 @@ def main():
         cmd += ['-device', 'virtio-tablet-device,id=sweettab']
     if want in ('both', 'keyboard'):
         cmd += ['-device', 'virtio-keyboard-device']
+    if a.net:
+        # W2 (docs/VIRTIO-NET.md approach 1): iOS ships no virtio-net
+        # driver, so give the guest a device it already knows — a USB
+        # CDC-Ethernet adapter, which AppleUSBEthernet binds as ue0.
+        # The virt machine has no USB bus by default, hence qemu-xhci.
+        # -netdev user is QEMU's built-in NAT (guest 10.0.2.15, gateway
+        # 10.0.2.2, DNS 10.0.2.3); no host setup, works on Windows too.
+        # No hostfwd: inbound connections are not needed yet.
+        cmd += ['-device', 'qemu-xhci,id=xhci',
+                '-device', 'usb-net,netdev=net0',
+                '-netdev', 'user,id=net0']
     if a.loadvm:
         # QEMU restores RAM and devices from the qcow2 snapshot: the guest
         # continues where savevm was taken (seconds, not a 10 minute boot).
