@@ -228,9 +228,13 @@ photo routing, install of a real `.app.zip`, bad-sha / out-of-order /
 traversal / non-zip rejections, empty file — all pass; the test caught
 a real bug, in-place NUL-termination of the header overwrote the
 first payload byte, fixed by copying the header). Still unproven in
-a booted guest: the Apple-only code (objc launch/clipboard) has not
-compiled yet — no macOS runner here — and the virtio-console `/dev`
-node is still unknown. Item 4 done: `tools/sweet-root-tweaks.py
+a booted guest: the Apple-only code (objc launch/clipboard) **now
+compiles** — xnu.yml run `46815210548` (Dec 2, head `b65b2a9d`) ran the
+"Build the guest bridge helper" step green, and the `sweetbridge`
+binary (68,616 bytes, Mach-O 64-bit arm64e, sha256
+`a9854571da172e43936c56f5ab7b4bbc1e6cc003e39b0b5c3477a166f91e1ccc`)
+is published to the `kernel-latest` rolling release — and the
+virtio-console `/dev` node is still unknown. Item 4 done: `tools/sweet-root-tweaks.py
 --install-bridge` (commit `62abac7f`) installs the compiled helper
 at `/usr/local/bin/sweetbridge` (0755, root) plus the LaunchDaemon
 plist `/Library/LaunchDaemons/com.sweet.bridge.plist` and the matching
@@ -246,8 +250,9 @@ fetches `sweetbridge` from `kernel-latest` next to `mgprobe` and the
 "Apply SWEET root tweaks" step passes `--install-bridge` when the
 binary was fetched. The fetch is guarded — the xnu.yml build step is
 report-only, so a missing binary prints a note and the image ships
-without the bridge instead of failing the build; until a binary
-exists, the smoke ping gate keeps recording `no-answer`. Item 5 done as the report-only stage: the rootfs.yml smoke
+without the bridge instead of failing the build; a binary now exists
+in `kernel-latest` (see above), so the next image can carry the
+helper and the smoke ping gate can report `answered`. Item 5 done as the report-only stage: the rootfs.yml smoke
 attaches `--bridge`, pings with `sweetctl ping` while QEMU is alive
 (before `wait $QPID`), writes `qemu-out/bridge-ping.txt`
 (`answered` / `no-answer` / `no-channel`, never failing the build),
