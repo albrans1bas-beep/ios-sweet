@@ -33,7 +33,10 @@ def read_text(path):
     be = bytes([254, 255])
     if raw[:2] in (le, be):
         return raw.decode('utf-16', 'replace')
-    return raw.decode('utf-8', 'replace')
+    # utf-8-sig strips a UTF-8 BOM if one is there and reads plain UTF-8
+    # identically otherwise; a BOM left in place would hide a FAIL on the
+    # first line, since fail_lines matches 'FAIL - ' at the line start.
+    return raw.decode('utf-8-sig', 'replace')
 
 
 def fail_lines(text):
@@ -61,8 +64,7 @@ def sweep_failures(logs_dir):
     out = []
     for path in sorted(glob.glob(os.path.join(logs_dir, '*.txt'))):
         suite = os.path.basename(path)[:-4]
-        with open(path, encoding='utf-8', errors='replace') as fh:
-            text = fh.read()
+        text = read_text(path)
         for name in fail_lines(text):
             out.append(f'{suite}::{name}')
         rc_file = path + '.rc'
@@ -84,8 +86,7 @@ def main():
     if a.logs_dir:
         current = sweep_failures(a.logs_dir)
     else:
-        with open(a.suite_out, encoding='utf-8', errors='replace') as fh:
-            current = fail_lines(fh.read())
+        current = fail_lines(read_text(a.suite_out))
     with open(a.baseline, encoding='utf-8') as fh:
         known = [ln.strip() for ln in fh
                  if ln.strip() and not ln.startswith('#')]
