@@ -102,11 +102,11 @@ extracted to a temporary name, then renamed into place). Path A
 second: the six CI rootfs.yml build steps, run one at a time inside
 WSL2 from the repo checkout (`--wsl-tools`, the checkout root as
 WSL2 sees it), each skippable when its output already exists, each
-failure naming the step and its fix. One step still has no standalone
-tool yet — the DSC patch is inline Python in rootfs.yml — so the
-wizard reports it as "no tool yet" instead of guessing; the
-follow-up is to extract it into tools/sweet-dsc-patch.py. The dmg
-extract is wired to tools/sweet-dmgs.py. The wizard checks the budget (≥ 20 GB free,
+failure naming the step and its fix. Every path-A step now has a
+standalone tool — the DSC patch is wired to
+tools/sweet-dsc-patch.py (it mounts the HFS+ image itself, like CI),
+and the dmg extract to tools/sweet-dmgs.py — so the wizard never
+reports "no tool yet" for a build step. The wizard checks the budget (≥ 20 GB free,
 build well over an hour, first cold boot ~38 min), the pinned QEMU
 (11.1.0) and the WSL2 prerequisites (hfsplus, FUSE, loop mounts,
 sudo) before promising path A; when the three files exist, the
@@ -142,11 +142,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # the run is dispatched with `keep_image: true`), path A second (build
 # under WSL2, the CI rootfs.yml flow step for step). The wizard never
 # re-implements a step: every path-A step shells out to the repo tool
-# (ipswbin, sweet-dmgs.py, mkiosroot.sh, sweet-root-tweaks.py,
-# mkadt.py, mkpayload.py)
-# inside WSL2, and a step with no standalone tool yet (the DSC patch
-# — inline Python in rootfs.yml) is reported as such instead of
-# guessed. The IPSW and the built image never leave the
+# (ipswbin, sweet-dmgs.py, sweet-dsc-patch.py, mkiosroot.sh,
+# sweet-root-tweaks.py, mkadt.py, mkpayload.py)
+# inside WSL2. The IPSW and the built image never leave the
 # user's machine; the only network traffic is the IPSW download from
 # Apple and the `gh` fetch of the user's own CI artifacts.
 WIZARD_REPO = 'albrans1bas-beep/ios-sweet'
@@ -201,11 +199,11 @@ WIZARD_STEPS = (
             'and that no other process holds the loop mount'},
     {'key': 'dsc', 'name': 'Patch the DSC',
      'output': None, 'marker': '.wizard-dsc-done',
-     'needs': ('tweaks',), 'tool': False,
-     'fix': 'no standalone tool yet — rootfs.yml patches the DSC with '
-            'inline Python (vaddrs 0x189089614, 0x19c57c430, '
-            'mov w0,#0; ret with a prologue check); extract it into '
-            'tools/sweet-dsc-patch.py first'},
+     'needs': ('tweaks',), 'tool': True,
+     'fix': 'sweet-dsc-patch.py mounts rootfs.img itself — exit 1 '
+            'means a patch was refused (unknown prologue, or no cache '
+            'mapping covers a vaddr), exit 2 means the image would not '
+            'mount (need loop mounts + hfsplus in WSL2)'},
     {'key': 'payload', 'name': 'Pack the payload',
      'output': 'payload.bin', 'marker': None,
      'needs': ('dsc',), 'tool': True,
@@ -913,10 +911,9 @@ class RunnerModel:
 
     def wizard_step_cmd(self, key):
         """The WSL2 command for one path-A step, or None when the step
-        has no standalone tool (the DSC patch) or the WSL2 checkout
-        is not set. Every command is the CI rootfs.yml step, run from
-        the checkout root inside WSL2 with the image dir mapped to
-        /mnt/<drive>/...."""
+        is unknown or the WSL2 checkout is not set. Every command is
+        the CI rootfs.yml step, run from the checkout root inside WSL2
+        with the image dir mapped to /mnt/<drive>/...."""
         step = self._wizard_step(key)
         if step is None or not step['tool'] or not self.wsl_tools:
             return None
@@ -966,6 +963,15 @@ class RunnerModel:
                 'tools/sweet-root-tweaks.py --install-bridge /mnt/iosroot; '
                 'else sudo python3 tools/sweet-root-tweaks.py /mnt/iosroot; '
                 'fi) && sudo umount /mnt/iosroot')
+        if key == 'dsc':
+            # CI-verbatim: the rootfs.yml inline Python, extracted as
+            # tools/sweet-dsc-patch.py — same two vaddrs, same
+            # mov w0,#0; ret patch, same prologue check. --image mounts
+            # the HFS+ rootfs itself (fsck + sudo loop mount, like CI),
+            # so the wizard needs no mount of its own here.
+            return wsl(
+                f'cd "{tools}" && python3 tools/sweet-dsc-patch.py '
+                f'--image "{img}/rootfs.img"')
         if key == 'payload':
             return wsl(
                 f'cd "{tools}" && python3 tools/mkadt.py '
