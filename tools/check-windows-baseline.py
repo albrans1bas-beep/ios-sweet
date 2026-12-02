@@ -4,7 +4,7 @@
 The Windows suite has a few checks that are POSIX-only by construction (a fake
 `qemu-img` written as a shebang script, QMP over a unix socket). Keeping the
 job red forever teaches everyone to ignore it; keeping it quiet hides real
-breakage. So the known failures live in `tools/windows-suite-baseline.txt` and
+breakage. So the known failures live in `tools/windows-suites-baseline.txt` and
 this gate fails when:
 
   * a FAIL line is not in the baseline (new breakage), or
@@ -13,7 +13,7 @@ this gate fails when:
 
 Usage:
   python tools/check-windows-baseline.py --suite-out suite.txt \
-      --baseline tools/windows-suite-baseline.txt
+      --baseline tools/windows-suites-baseline.txt
 """
 import argparse
 import os
