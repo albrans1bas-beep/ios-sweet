@@ -1,0 +1,25 @@
+# Sample IDL for tools/sweet-idl.py — the S2 first three libraries, in the
+# order docs/MIXED-MODE.md picks them: libm (pure functions, no state),
+# zlib (buffer in, buffer out), CommonCrypto one-shot calls.
+#
+# Generate with:
+#     python tools/sweet-idl.py tools/sweet-idl-sample.idl -o /tmp/stubs.c
+#
+# CommonCrypto is guarded: the host headers only exist on Apple hosts,
+# so the fork builds those stubs only with -DSWEET_HAVE_COMMONCRYPTO.
+# libm and zlib build everywhere.
+
+lib libm header <math.h>
+func double sin(double x)
+func double cos(double x)
+func double sqrt(double x)
+func double pow(double x, double y)
+
+lib zlib header <zlib.h> link -lz
+func int compress(buf[out,dest_len] dest, out_scalar<uLong> dest_len, buf[in,src_len] src, uLong src_len)
+func int uncompress(buf[out,dest_len] dest, out_scalar<uLong> dest_len, buf[in,src_len] src, uLong src_len)
+func uLong crc32(uLong crc, buf[in,len] buf, uInt len)
+
+lib commoncrypto header <CommonCrypto/CommonDigest.h> guard SWEET_HAVE_COMMONCRYPTO
+func ptr CC_SHA256(buf[in,len] data, uint32_t len, buf[out,32] md)
+func ptr CC_MD5(buf[in,len] data, uint32_t len, buf[out,16] md)
