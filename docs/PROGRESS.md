@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Boot-time report tool, W7; signing key fingerprint, W11)
+**Last updated:** 2026-12-02 (Boot report wired into rootfs.yml, W7; signing key fingerprint, W11)
 **Overall:** 28% (24 of 87 tasks done, 35 in progress)
 
 ## Recent results
@@ -74,6 +74,7 @@
 | 2026-12-02 | Bridge channel flag prepared (W8 rung 2, checklist item 1): `tools/qemu-sweet.py --bridge` attaches the virtio-console channel — socket chardev `id=sweetbridge` + `virtio-serial-device` + `virtserialport name=org.sweet.bridge`, separate from the serial log port; socket at `OUTDIR/bridge.sock`, endpoint in `OUTDIR/bridge.txt` (TCP on a free port on Windows, same dodge as the QMP monitor); off by default until the `sweetbridge` helper ships, stale socket unlinked first. Tested locally with a stubbed QEMU (bridge lines present with the flag, absent without it, bridge.txt endpoint correct, stale socket removed) | tool `b9d985e5` |
 | 2026-12-02 | Swift-for-Windows + SDK headers design prepared (W8): `docs/SWIFT-WINDOWS.md` — Swift for Windows is a host toolchain only (WinGet `Swift.Toolchain` + VS 2022, no Apple SDKs); the iOS SDK inputs come from the user's own IPSW via `ipsw extract --dyld` + `class-dump` headers + `.tbd` stubs generated from extracted dylibs; rung 1 is C helpers only (clang `-target arm64-apple-ios16.0`), Swift guest code deferred (no iOS Swift runtime/modules on Windows); signing is Mohamed's alone, on his machine, per the W11 decision — CI keeps building helpers on the macOS runner until the Windows path is proven in a booted guest | doc `454ea04d` |
 | 2026-12-02 | Release signing key fingerprint recorded (W11): the owner generated the signing key on his own machine; public fingerprint RSA 4096, key ID 43142DDDF524E033, fingerprint 9A433AEE78EDD38218A5C6B843142DDDF524E033, created 2026-12-02, expires 2046-11-27 — recorded in `docs/LICENSING.md` | doc `e89c972d` |
+| 2026-12-02 | Boot-time report wired into the smoke as the W7 verdict (W7): rootfs.yml now runs `tools/sweet-boot-report.py` on the ring dump + QEMU log after the Soak report step, printing the boot timeline (kernel start, panel, launchd, SpringBoard, first frame, first input, app exec) and quoting boot_to_home / tap_latency_ms / app_launch_s from metrics.json; on a full run (secs ≥ 2400) a panic line in the ring dump fails the build via --fail-on-panic, on a short smoke it only reports. Tested locally (YAML parses; extracted gate snippet exits 0 with a clean boot, 1 on a panic in a full run, 0 on a short run) | workflow `e6e40cae` |
 | 2026-12-02 | Boot-time report tool prepared (W7): `tools/sweet-boot-report.py` — turns a captured ring dump / QEMU log into a boot timeline (kernel start, panel, launchd, SpringBoard, first frame, first input, app exec) with per-file timestamps, durations between milestones, counts (touches, fb swaps, app execs, panics) and stall warnings for gaps >= 300 s; --json for CI, --fail-on-panic, --metrics reports boot_to_home / tap_latency_ms / app_launch_s. Tested locally on stubbed logs (untimestamped ring, timestamped QEMU log with a 400 s stall flagged, stdin + --json, panic exit 1, missing file and bad metrics exit 2) | tool `d1b75ec4` |
 
 ---
@@ -215,7 +216,7 @@
 - [~] Screenshots / framebuffer dumps
 - [~] Log bundle export
 - [~] Reset-to-clean + overlay rollback
-- [x] Boot-time report from captured logs (`tools/sweet-boot-report.py`)
+- [x] Boot-time report from captured logs (`tools/sweet-boot-report.py`, wired into rootfs.yml: fails a full run on a panic in the ring dump, reports only on short smokes)
 
 ## W8 Toolchain bridge
 
