@@ -1,0 +1,52 @@
+name: host-tools-windows
+
+# The product is a Windows application, but the suite only ever ran on Linux.
+# It silently skipped every POSIX-unfriendly path (unix-socket QMP) and that is
+# how a real bug shipped: tools/sweet-rollback.py could not find qemu-img on a
+# stock Windows install (issue #2).  This job runs the suite on Windows and
+# fails on NEW failures only - see tools/windows-suite-baseline.txt.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/host-tools-windows.yml'
+  pull_request:
+    paths:
+      - 'tools/**'
+
+jobs:
+  suite:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: show the host
+        shell: pwsh
+        run: |
+          python -c "import platform,sys;print(platform.platform());print(sys.version)"
+
+      - name: run the runner suite (headless)
+        shell: pwsh
+        run: |
+          python tools/test_sweet_runner_ui.py *> suite.txt
+          Get-Content suite.txt | Select-Object -Last 12
+          exit 0
+
+      - name: fail on new failures
+        shell: pwsh
+        run: python tools/check-windows-baseline.py --suite-out suite.txt --baseline tools/windows-suite-baseline.txt
+
+      - name: upload the suite log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-suite-log
+          path: suite.txt
+          if-no-files-found: warn

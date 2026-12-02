@@ -1,0 +1,9 @@
+# Checks in tools/test_sweet_runner_ui.py that fail on Windows for a reason
+# that is about the TEST HARNESS, not the product (issue #2):
+#   - a fake qemu-img written as a POSIX shebang script cannot be executed by
+#     CreateProcess, so sweet-rollback sees no snapshots;
+#   - the wizard handoff message assertion differs on Windows paths.
+# Remove an entry as soon as it passes - the gate fails on stale entries.
+wizard handoff with nothing built names all three missing files
+real sweet-rollback.py rolls back to the newest snapshot
+real rollback called qemu-img snapshot -a after on the overlay
