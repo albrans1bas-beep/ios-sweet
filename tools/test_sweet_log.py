@@ -24,6 +24,16 @@ area. These checks pin the rules that matter:
   * a bad magic exits non-zero with the "no SWEETLOG header"
     message, and a file too short for a header fails instead of
     decoding garbage.
+  * the decoded text is UTF-8 whatever the console code page is:
+    the tool writes bytes to stdout and opens OUT.txt as UTF-8,
+    and this suite reads the tool's output as UTF-8 - on Windows
+    stdout defaults to cp1252, which cannot encode the U+FFFD the
+    decoder emits for invalid UTF-8, so the old tool died with
+    UnicodeEncodeError on exactly that log (issue #9). The last
+    two checks run the tool under PYTHONIOENCODING=cp1252, the
+    Windows stdout spelling: the first fails on the old tool, and
+    the second pins the OUT.txt bytes (it fails on the old tool
+    under a non-UTF-8 locale, i.e. on Windows itself).
 
 Run: python tools/test_sweet_log.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -60,8 +70,14 @@ def ring_for(stream, total, size):
     return bytes(ring)
 
 
-def run_tool(data, out_name=None):
-    """Run the tool on a temp AREA.bin; return (rc, stdout, stderr)."""
+def run_tool(data, out_name=None, env=None):
+    """Run the tool on a temp AREA.bin; return (rc, stdout, stderr).
+
+    The tool writes UTF-8 bytes to stdout, so decode as UTF-8 here:
+    under a cp1252 locale the default decode would turn the U+FFFD
+    the tool emits into mojibake and the replacement check would fail
+    even with the tool fixed.
+    """
     tmp = tempfile.mkdtemp()
     path = os.path.join(tmp, 'area.bin')
     with open(path, 'wb') as f:
@@ -71,7 +87,11 @@ def run_tool(data, out_name=None):
     if out_name:
         out_path = os.path.join(tmp, out_name)
         args.append(out_path)
-    r = subprocess.run(args, capture_output=True, text=True)
+    run_env = dict(os.environ)
+    if env:
+        run_env.update(env)
+    r = subprocess.run(args, capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=run_env)
     out_text = None
     if out_path and os.path.exists(out_path):
         with open(out_path, encoding='utf-8') as f:
@@ -148,7 +168,8 @@ def main():
     with open(out_path, 'w') as f:
         f.write('stale content that must go\n')
     r = subprocess.run([sys.executable, TOOL, path, out_path],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       encoding='utf-8', errors='replace')
     with open(out_path) as f:
         file_text = f.read()
     check('OUT.txt mode overwrites a stale file',
@@ -201,6 +222,29 @@ def main():
     rc, out, err, _ = run_tool(area_bytes(ring, 26))
     check('wrapped log starts mid-stream at the right byte',
           rc == 0 and out == stream[18:].decode(), f'rc={rc} out={out!r}')
+
+    # 19. the same invalid UTF-8 log under a Windows stdout encoding
+    rc, out, err, _ = run_tool(area_bytes(b'ok \xff\xfe end\n', 10),
+                               env={'PYTHONIOENCODING': 'cp1252'})
+    check('invalid UTF-8 still decodes under a cp1252 stdout',
+          rc == 0 and 'ok ' in out and 'end' in out and '\ufffd' in out,
+          f'rc={rc} out={out!r} err={err.strip()[-100:]!r}')
+
+    # 20. OUT.txt mode under a Windows stdout encoding writes UTF-8 bytes
+    tmp = tempfile.mkdtemp()
+    path = os.path.join(tmp, 'area.bin')
+    with open(path, 'wb') as f:
+        f.write(area_bytes(b'ok \xff\xfe end\n', 10))
+    out_path = os.path.join(tmp, 'out.txt')
+    run_env = dict(os.environ, PYTHONIOENCODING='cp1252')
+    r = subprocess.run([sys.executable, TOOL, path, out_path],
+                       capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=run_env)
+    file_bytes = open(out_path, 'rb').read() if os.path.exists(out_path) else b''
+    check('OUT.txt mode writes UTF-8 bytes under a cp1252 stdout',
+          r.returncode == 0 and r.stdout == ''
+          and file_bytes.decode('utf-8') == 'ok \ufffd\ufffd end\n',
+          f'rc={r.returncode} file={file_bytes!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
