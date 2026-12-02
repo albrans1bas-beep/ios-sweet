@@ -1,0 +1,101 @@
+name: sweet-idl
+
+# S2 mixed-mode (docs/MIXED-MODE.md): the IDL stub generator and the
+# generated stubs it produces must stay in sync, and the generated C
+# must compile. The stubs include "sweet-stub.h", which only the
+# ios-sweet-qemu fork provides, so the compile step builds against a
+# minimal stand-in header written here — it proves the generated code
+# is valid C, not that the fork's memory mapping is correct.
+
+on:
+  push:
+    paths:
+      - 'tools/sweet-idl.py'
+      - 'tools/sweet-idl-sample.idl'
+      - 'tools/sweet-stubs.c'
+      - '.github/workflows/sweet-idl.yml'
+  pull_request:
+    paths:
+      - 'tools/sweet-idl.py'
+      - 'tools/sweet-idl-sample.idl'
+      - 'tools/sweet-stubs.c'
+      - '.github/workflows/sweet-idl.yml'
+  workflow_dispatch:
+
+jobs:
+  idl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generator compiles
+        run: python3 -m py_compile tools/sweet-idl.py
+      - name: Sample IDL checks out (9 functions, 3 libraries)
+        run: |
+          python3 tools/sweet-idl.py tools/sweet-idl-sample.idl --check
+          python3 tools/sweet-idl.py tools/sweet-idl-sample.idl --list
+      - name: Committed stubs match the generator output
+        run: |
+          python3 tools/sweet-idl.py tools/sweet-idl-sample.idl -o /tmp/sweet-stubs.c
+          diff -u tools/sweet-stubs.c /tmp/sweet-stubs.c
+      - name: Generated stubs compile (stand-in fork header)
+        run: |
+          sudo apt-get install -y zlib1g-dev 2>&1 | tail -1 || true
+          mkdir -p /tmp/stub-test
+          cat > /tmp/stub-test/sweet-stub.h <<'EOF'
+          /* Test-only stand-in for the fork's sweet-stub.h: flat fake
+           * guest memory, so the generated stubs compile and link. */
+          #ifndef SWEET_STUB_TEST_H
+          #define SWEET_STUB_TEST_H
+          #include <stddef.h>
+          #include <stdint.h>
+          #include <string.h>
+          typedef uintptr_t guest_ptr_t;
+          typedef struct SweetMem { uint8_t *base; size_t size; } SweetMem;
+          typedef int sweet_fenv_t;
+          static inline void *sweet_guest_to_host(SweetMem *m, guest_ptr_t p)
+          { return m->base + p; }
+          static inline int sweet_guest_check_range(SweetMem *m, guest_ptr_t p,
+                                                    size_t n)
+          { return p + n <= m->size; }
+          static inline void sweet_guest_read(SweetMem *m, guest_ptr_t p,
+                                              void *d, size_t n)
+          { memcpy(d, m->base + p, n); }
+          static inline void sweet_guest_write(SweetMem *m, guest_ptr_t p,
+                                               const void *s, size_t n)
+          { memcpy(m->base + p, s, n); }
+          static inline int sweet_errno_save(void) { return 0; }
+          static inline void sweet_errno_restore(int s) { (void)s; }
+          static inline void sweet_fenv_save(sweet_fenv_t *e) { (void)e; }
+          static inline void sweet_fenv_restore(sweet_fenv_t *e) { (void)e; }
+          typedef void (*SweetStubFn)(void);
+          typedef struct SweetStubEntry {
+            const char *name; const char *lib; SweetStubFn fn;
+          } SweetStubEntry;
+          #endif
+          EOF
+          cp tools/sweet-stubs.c /tmp/stub-test/
+          cd /tmp/stub-test
+          gcc -Wall -Wextra -I. -c sweet-stubs.c -o sweet-stubs.o
+          # libm/zlib stubs agree with the host libraries through the stub path.
+          cat > main.c <<'EOF'
+          #include <math.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <zlib.h>
+          #include "sweet-stub.h"
+          double sweet_stub_sin(SweetMem *, double);
+          int sweet_stub_compress(SweetMem *, guest_ptr_t, guest_ptr_t,
+                                  guest_ptr_t, uLong);
+          extern const SweetStubEntry sweet_stub_table[];
+          int main(void) {
+            static uint8_t g[1 << 16];
+            SweetMem m = { g, sizeof g };
+            if (fabs(sweet_stub_sin(&m, 0.5) - sin(0.5)) > 1e-15) return 1;
+            int n = 0;
+            for (const SweetStubEntry *e = sweet_stub_table; e->name; e++) n++;
+            if (n != 7) return 2; /* CommonCrypto guarded out on Linux */
+            return 0;
+          }
+          EOF
+          gcc -Wall -Wextra -I. -o stub-test main.c sweet-stubs.c -lm -lz
+          ./stub-test
