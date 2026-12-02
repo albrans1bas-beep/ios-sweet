@@ -1269,6 +1269,114 @@ except Exception as e:
     print('SKIP - real overlay-rollback end-to-end test:',
           type(e).__name__, e)
 
+# 49. QEMU-log tail (LAUNCHER-UI.md build-order step 4, second half):
+# the pane tails qemu.log / serial.txt from the run dir, with an
+# errors-only filter for the panic / error lines.
+_lt_dir = tempfile.mkdtemp()
+_lt_run = os.path.join(_lt_dir, 'run')
+_lt_out = os.path.join(_lt_dir, 'out')
+os.makedirs(_lt_run)
+os.makedirs(_lt_out)
+with open(os.path.join(_lt_run, 'qemu.log'), 'w') as f:
+    f.write(''.join(f'line {i:03d}\n' for i in range(1, 61)))
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('qemu log tail shows the last 50 of 60 lines',
+      m.tail_qemu_log() == 'QEMU log: 50 line(s) from qemu.log'
+      and logs[-1] == 'line 060' and logs[-50] == 'line 011'
+      and 'line 001' not in logs)
+check('qemu log tail needs no tool call',
+      fake.cmds == [])
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('missing serial log is reported, not a crash',
+      m.tail_qemu_log(source='serial')
+      == 'no serial log yet — start the guest first'
+      and any('no serial log in ' in line and _lt_run in line
+              for line in logs))
+with open(os.path.join(_lt_out, 'serial.txt'), 'w') as f:
+    f.write('booting...\n'
+            'panic(cpu 0 caller 0xffff): kernel panic\n'
+            'SpringBoard started\n'
+            'hfs: volume error: invalid node\n'
+            'backboardd running\n'
+            'qemu: Guest error: unhandled SMC call\n')
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('serial log falls back to the outdir when the rundir lacks it',
+      m.tail_qemu_log(source='serial')
+      == 'serial log: 6 line(s) from serial.txt')
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('errors-only keeps the panic / error / unhandled lines',
+      m.tail_qemu_log(errors_only=True, source='serial')
+      == 'serial log: 3 line(s) from serial.txt'
+      and logs[-1].startswith('qemu: Guest error')
+      and not any('SpringBoard started' in line for line in logs))
+with open(os.path.join(_lt_run, 'qemu.log'), 'w') as f:
+    f.write('all quiet here\n')
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('errors-only with no error lines says so',
+      m.tail_qemu_log(errors_only=True)
+      == 'QEMU log: no error lines in the last 128 KiB')
+open(os.path.join(_lt_run, 'qemu.log'), 'w').close()
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('an empty qemu.log is reported as empty',
+      m.tail_qemu_log() == 'QEMU log is empty')
+with open(os.path.join(_lt_run, 'qemu.log'), 'w') as f:
+    f.write(''.join('x' * 60 + '%04d\n' % i for i in range(3000)))
+m, fake, logs = model(rundir=_lt_run, outdir=_lt_out)
+check('a 195 KiB log still tails 50 lines without reading it all',
+      m.tail_qemu_log() == 'QEMU log: 50 line(s) from qemu.log'
+      and logs[-1] == 'x' * 60 + '2999')
+
+# 49b. The QEMU log buttons in the window: tail into the pane, and
+# Errors only narrows it. Needs a display; skipped headless.
+try:
+    import tkinter  # noqa: F401
+    _lt_win_dir = tempfile.mkdtemp()
+    with open(os.path.join(_lt_win_dir, 'qemu.log'), 'w') as f:
+        f.write('guest booting\n'
+                'panic(cpu 0 caller 0xffff): kernel panic\n'
+                'SpringBoard started\n')
+    _lt_model = ui.RunnerModel(run=FakeRun(), log=lambda l: None,
+                               rundir=_lt_win_dir, outdir=_lt_win_dir)
+    _lt_root = ui.build_window(_lt_model)
+    _lt_root.update()
+    _lt_bar = _lt_root.winfo_children()[0]
+    _lt_texts = [w.cget('text') for w in _lt_bar.winfo_children()]
+    check('window has QEMU log and Serial log buttons',
+          'QEMU log' in _lt_texts and 'Serial log' in _lt_texts)
+    _lt_pane = None
+    _lt_stack = list(_lt_root.winfo_children())
+    while _lt_stack and _lt_pane is None:
+        _lt_w = _lt_stack.pop()
+        if _lt_w.winfo_class() == 'Text':
+            _lt_pane = _lt_w
+        else:
+            _lt_stack += list(_lt_w.winfo_children())
+    check('window has a text log pane to tail into', _lt_pane is not None)
+
+    def _lt_pane_text():
+        return _lt_pane.get('1.0', 'end')
+
+    _lt_qbtn = [w for w in _lt_bar.winfo_children()
+                if w.cget('text') == 'QEMU log'][0]
+    _lt_qbtn.invoke()
+    _lt_root.update()
+    check('QEMU log button tails the log into the pane',
+          'guest booting' in _lt_pane_text()
+          and 'kernel panic' in _lt_pane_text())
+    _lt_err = [w for w in _lt_bar.winfo_children()
+               if w.winfo_class() == 'Checkbutton'
+               and w.cget('text') == 'Errors only'][0]
+    _lt_err.invoke()
+    _lt_qbtn.invoke()
+    _lt_root.update()
+    check('Errors only narrows the pane to the panic line',
+          'kernel panic' in _lt_pane_text()
+          and _lt_pane_text().count('SpringBoard started') == 1)
+    _lt_root.destroy()
+except Exception as e:
+    print('SKIP - QEMU log tail window test (no display):',
+          type(e).__name__, e)
+
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
 sys.exit(1 if failed else 0)
