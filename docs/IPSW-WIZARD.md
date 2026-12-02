@@ -9,11 +9,13 @@ on the main window. The decisions below are what the wizard
 implements, in this order, and the stop rules say when it must refuse
 instead of guessing.
 
-Two steps have no standalone tool yet, so the wizard reports them as
-"no tool yet" instead of running them: the dmg extract and the DSC
-patch are both inline Python in rootfs.yml — extracting them into
-`tools/sweet-dmgs.py` and `tools/sweet-dsc-patch.py` is the next
-piece, and until then path A stops at the dmgs step. The WSL2
+One step still has no standalone tool yet, so the wizard reports it
+as "no tool yet" instead of running it: the DSC patch is inline
+Python in rootfs.yml — extracting it into
+`tools/sweet-dsc-patch.py` is the next piece, and until then path A
+stops at the DSC step. The dmg extract is done:
+`tools/sweet-dmgs.py`, wired into the wizard, so path A now runs
+past the dmgs step. The WSL2
 prerequisite check is implemented but still unverified on the user's
 machine (it only runs on Windows), and the `--wsl-tools` checkout
 path must be set before any path-A step runs.
@@ -70,7 +72,8 @@ This is the CI `rootfs.yml` flow, run under WSL2, step for step:
    --device iPhone10,3 --build 20H392`). The IPSW stays on the user's
    machine and is cached, so a rebuild never re-downloads it.
 2. **Extract the three OS dmgs** from `BuildManifest.plist`
-   (OS / SystemOS / AppOS) — the same selection rootfs.yml does.
+   (OS / SystemOS / AppOS) — `tools/sweet-dmgs.py IPSW --out dmgs`,
+   the same selection rootfs.yml does.
 3. **Build the root** — `tools/mkiosroot.sh OS.dmg SystemOS.dmg
    AppOS.dmg rootfs.img 15G`. This is a Linux flow: `apfs-fuse`
    (built from source, pinned to `66b86bd` in CI), `hfsprogs`,
@@ -180,6 +183,7 @@ for this note.
    WinUI 3 for v1.0) over the steps above.~~ Done in the prototype
    (`tools/sweet-runner-ui.py`, "Wizard" button, 158 checks in
    `tools/test_sweet_runner_ui.py`); WinUI 3 for v1.0 still open.
-   Two steps (dmg extract, DSC patch) report "no tool yet" until
-   `tools/sweet-dmgs.py` and `tools/sweet-dsc-patch.py` exist.
+   One step (DSC patch) still reports "no tool yet" until
+   `tools/sweet-dsc-patch.py` exists; the dmg extract is wired to
+   `tools/sweet-dmgs.py`.
 4. Decide whether image paths belong in `sweet-settings.py`.
