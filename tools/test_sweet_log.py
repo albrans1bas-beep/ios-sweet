@@ -34,6 +34,14 @@ area. These checks pin the rules that matter:
     Windows stdout spelling: the first fails on the old tool, and
     the second pins the OUT.txt bytes (it fails on the old tool
     under a non-UTF-8 locale, i.e. on Windows itself).
+  * the suite's own verdict lines print on a cp1252 console too:
+    check() escapes non-ASCII in its diagnostics, so a U+FFFD in
+    a detail never aborts the run the way it did at check 8
+    (issue #15);
+  * OUT.txt holds the same bytes stdout gets: the tool opens it
+    with newline='\n', and the last check runs it under emulated
+    Windows newline translation to prove the file still has LF
+    only (issue #15).
 
 Run: python tools/test_sweet_log.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -53,7 +61,14 @@ results = []
 
 def check(name, ok, detail=''):
     results.append((name, ok))
-    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+    line = (f'{"PASS" if ok else "FAIL"} - {name}'
+            + (f'  [{detail}]' if detail else ''))
+    # A detail can hold the U+FFFD the decoder emits for invalid UTF-8,
+    # and on Windows this suite's own stdout is cp1252, which cannot
+    # encode it: printing the raw line aborted the whole run at check 8
+    # (issue #15). Escape non-ASCII so every verdict prints, on any
+    # code page, with the evidence still readable as \ufffd.
+    print(line.encode('ascii', 'backslashreplace').decode('ascii'))
 
 
 def area_bytes(ring, total, version=1, seq=1):
@@ -244,6 +259,37 @@ def main():
     check('OUT.txt mode writes UTF-8 bytes under a cp1252 stdout',
           r.returncode == 0 and r.stdout == ''
           and file_bytes.decode('utf-8') == 'ok \ufffd\ufffd end\n',
+          f'rc={r.returncode} file={file_bytes!r}')
+
+    # 21. OUT.txt keeps LF even where the platform translates newlines.
+    # Windows text mode turns '\n' into '\r\n' on write; the tool pins
+    # newline='\n' so the file bytes match stdout byte for byte. This
+    # runs the tool under a sitecustomize that forces '\r\n' translation
+    # on any text-mode open that does not pass an explicit newline - the
+    # Windows behaviour, emulated on Linux - so the old tool fails here
+    # and the fixed one passes.
+    tmp = tempfile.mkdtemp()
+    shim = os.path.join(tmp, 'sitecustomize.py')
+    with open(shim, 'w') as f:
+        f.write(
+            'import builtins\n'
+            '_real_open = builtins.open\n'
+            'def _open(file, mode="r", *args, **kwargs):\n'
+            '    if "w" in mode and "b" not in mode and kwargs.get("newline") is None:\n'
+            '        kwargs["newline"] = "\\r\\n"\n'
+            '    return _real_open(file, mode, *args, **kwargs)\n'
+            'builtins.open = _open\n')
+    path = os.path.join(tmp, 'area.bin')
+    with open(path, 'wb') as f:
+        f.write(area_bytes(b'line1\nline2\n', 12))
+    out_path = os.path.join(tmp, 'out.txt')
+    run_env = dict(os.environ, PYTHONPATH=tmp)
+    r = subprocess.run([sys.executable, TOOL, path, out_path],
+                       capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=run_env)
+    file_bytes = open(out_path, 'rb').read() if os.path.exists(out_path) else b''
+    check('OUT.txt keeps LF under Windows-style newline translation',
+          r.returncode == 0 and file_bytes == b'line1\nline2\n',
           f'rc={r.returncode} file={file_bytes!r}')
 
     ok = sum(1 for _, p in results if p)
