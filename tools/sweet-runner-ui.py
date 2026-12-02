@@ -102,11 +102,11 @@ extracted to a temporary name, then renamed into place). Path A
 second: the six CI rootfs.yml build steps, run one at a time inside
 WSL2 from the repo checkout (`--wsl-tools`, the checkout root as
 WSL2 sees it), each skippable when its output already exists, each
-failure naming the step and its fix. Two steps have no standalone
-tool yet — dmg extract and DSC patch are inline Python in rootfs.yml
-— so the wizard reports them as "no tool yet" instead of guessing;
-the follow-up is to extract them into tools/sweet-dmgs.py and
-tools/sweet-dsc-patch.py. The wizard checks the budget (≥ 20 GB free,
+failure naming the step and its fix. One step still has no standalone
+tool yet — the DSC patch is inline Python in rootfs.yml — so the
+wizard reports it as "no tool yet" instead of guessing; the
+follow-up is to extract it into tools/sweet-dsc-patch.py. The dmg
+extract is wired to tools/sweet-dmgs.py. The wizard checks the budget (≥ 20 GB free,
 build well over an hour, first cold boot ~38 min), the pinned QEMU
 (11.1.0) and the WSL2 prerequisites (hfsplus, FUSE, loop mounts,
 sudo) before promising path A; when the three files exist, the
@@ -142,10 +142,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # the run is dispatched with `keep_image: true`), path A second (build
 # under WSL2, the CI rootfs.yml flow step for step). The wizard never
 # re-implements a step: every path-A step shells out to the repo tool
-# (ipswbin, mkiosroot.sh, sweet-root-tweaks.py, mkadt.py, mkpayload.py)
-# inside WSL2, and a step with no standalone tool yet (dmg extract,
-# DSC patch — both inline Python in rootfs.yml) is reported as such
-# instead of guessed. The IPSW and the built image never leave the
+# (ipswbin, sweet-dmgs.py, mkiosroot.sh, sweet-root-tweaks.py,
+# mkadt.py, mkpayload.py)
+# inside WSL2, and a step with no standalone tool yet (the DSC patch
+# — inline Python in rootfs.yml) is reported as such instead of
+# guessed. The IPSW and the built image never leave the
 # user's machine; the only network traffic is the IPSW download from
 # Apple and the `gh` fetch of the user's own CI artifacts.
 WIZARD_REPO = 'albrans1bas-beep/ios-sweet'
@@ -183,10 +184,11 @@ WIZARD_STEPS = (
             'the IPSW stays cached, so a retry resumes here'},
     {'key': 'dmgs', 'name': 'Extract the three OS dmgs',
      'output': 'dmgs/OS.dmg', 'marker': None, 'needs': ('ipsw',),
-     'tool': False,
-     'fix': 'no standalone tool yet — rootfs.yml extracts the dmgs with '
-            'inline Python (BuildManifest.plist → OS / SystemOS / AppOS); '
-            'extract it into tools/sweet-dmgs.py first'},
+     'tool': True,
+     'fix': 'sweet-dmgs.py needs a complete IPSW — exit 1 means a dmg '
+            'is missing from BuildManifest.plist, exit 2 means the '
+            'IPSW is not a readable zip/plist; re-run the download '
+            'step'},
     {'key': 'root', 'name': 'Build the HFS+ root',
      'output': 'rootfs.img', 'marker': None, 'needs': ('dmgs',),
      'tool': True,
@@ -911,9 +913,9 @@ class RunnerModel:
 
     def wizard_step_cmd(self, key):
         """The WSL2 command for one path-A step, or None when the step
-        has no standalone tool (dmgs, dsc) or the WSL2 checkout is not
-        set. Every command is the CI rootfs.yml step, run from the
-        checkout root inside WSL2 with the image dir mapped to
+        has no standalone tool (the DSC patch) or the WSL2 checkout
+        is not set. Every command is the CI rootfs.yml step, run from
+        the checkout root inside WSL2 with the image dir mapped to
         /mnt/<drive>/...."""
         step = self._wizard_step(key)
         if step is None or not step['tool'] or not self.wsl_tools:
@@ -939,6 +941,13 @@ class RunnerModel:
                 f'"{img}/ipsw-dl" && mv "{img}"/ipsw-dl/*.ipsw '
                 f'"{img}/ipsw.ipsw" && rm -rf "{img}/ipsw-dl" '
                 'ipsw_*_linux_x86_64.tar.gz manpages LICENSE README.md')
+        if key == 'dmgs':
+            # CI-verbatim: the rootfs.yml inline Python, extracted as
+            # tools/sweet-dmgs.py — same BuildManifest.plist selection,
+            # same three outputs under dmgs/.
+            return wsl(
+                f'cd "{tools}" && python3 tools/sweet-dmgs.py '
+                f'"{img}/ipsw.ipsw" --out "{img}/dmgs"')
         if key == 'root':
             return wsl(
                 f'cd "{tools}" && sudo ./tools/mkiosroot.sh '
