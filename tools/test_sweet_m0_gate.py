@@ -42,9 +42,13 @@ the checks they break, so a check that cannot fail cannot ship.
 Run: python3 tools/test_sweet_m0_gate.py
 Exit status is 0 when every check passes. No guest, no QEMU, no network:
 the workflow is read from the checkout and the launcher runs against
-fakes. The fake QEMU is a shebang script, so this suite is Linux-only
-by construction (same as the launcher suite); the Windows workflow file
-is the user's, so this suite is wired into host-tools.yml only.
+fakes. The fake QEMU is a shebang script, which Windows cannot execute
+through the launcher's native CreateProcess (WinError 193), so the
+launcher half is probed first and skipped with a SKIP line where the
+fake cannot start — the static wiring checks still run everywhere, and
+the suite stays green on the Windows sweep instead of failing the
+launcher half for a harness limitation. The suite is wired into
+host-tools.yml only (the Windows workflow file is the user's).
 """
 import json
 import os
@@ -218,6 +222,25 @@ class FakeBin:
         return [json.loads(ln) for ln in lines]
 
 
+def _probe_runs(exe, env):
+    """True when the program at exe starts and exits 0 here.
+
+    The probe is how the launcher half decides whether to run: the fake
+    QEMU is a shebang script, and on Windows the launcher's native
+    CreateProcess cannot start it at all (WinError 193), so probing once
+    keeps the suite from failing every launcher check for a harness
+    limitation. stdin is closed: a bare interpreter with no script
+    would otherwise wait on it.
+    """
+    try:
+        r = subprocess.run([exe], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, env=env,
+                           timeout=10)
+    except OSError:
+        return False
+    return r.returncode == 0
+
+
 def run_resume(tmp, fake, snapshots='resume1'):
     """Run the real launcher with --overlay --resume on a placed overlay.
 
@@ -279,32 +302,49 @@ def main():
               broken in got and not got[broken] and not others,
               f'broken={got.get(broken)} other-failures={others!r}')
 
-    # The launcher half, against the real qemu-sweet.py.
+    # The probe must bite both ways: a program that starts is runnable
+    # and a missing one is not (the Windows case, where the shebang fake
+    # cannot start at all).
+    check('probe: an executable program is detected as runnable',
+          _probe_runs(sys.executable, dict(os.environ)))
+    check('probe: a missing program is detected as unrunnable',
+          not _probe_runs(os.path.join(HERE, 'no-such-program'),
+                          dict(os.environ)))
+
+    # The launcher half, against the real qemu-sweet.py — only where the
+    # fake QEMU can actually start. On Windows the shebang fake cannot,
+    # so the half is skipped instead of failing every check at
+    # find_qemu() for a harness limitation (issue #9).
     with tempfile.TemporaryDirectory() as tmp:
         fake = FakeBin(tmp)
-        r, after, sentinel, argv, img_calls = run_resume(tmp, fake)
-        check('--resume keeps the pre-placed overlay byte-identical',
-              after == sentinel,
-              f'{len(after)} bytes, sentinel={after == sentinel}')
-        check('--resume never recreates the overlay (no qemu-img create)',
-              not any(c[1:] == ['create'] for c in img_calls),
-              f'img-calls={img_calls!r}')
-        loadvm = [argv[i + 1] for i, a in enumerate(argv)
-                  if a == '-loadvm' and i + 1 < len(argv)]
-        drive = [argv[i + 1] for i, a in enumerate(argv)
-                 if a == '-drive' and i + 1 < len(argv)]
-        check('--resume passes -loadvm with the newest snapshot',
-              loadvm == ['resume1'], f'loadvm={loadvm!r}')
-        check('--resume boots the overlay file as the disk',
-              any(d.startswith('file=' + os.path.join(tmp, 'gate-out',
-                                                       'rootfs-overlay.qcow2'))
-                  for d in drive),
-              f'drive={drive!r}')
+        if not _probe_runs(os.path.join(fake.bindir, 'qemu-system-aarch64'),
+                           fake.env):
+            print('SKIP - launcher-half checks: the fake QEMU cannot start '
+                  'on this host (shebang script, no native executable)')
+        else:
+            r, after, sentinel, argv, img_calls = run_resume(tmp, fake)
+            check('--resume keeps the pre-placed overlay byte-identical',
+                  after == sentinel,
+                  f'{len(after)} bytes, sentinel={after == sentinel}')
+            check('--resume never recreates the overlay (no qemu-img create)',
+                  not any(c[1:] == ['create'] for c in img_calls),
+                  f'img-calls={img_calls!r}')
+            loadvm = [argv[i + 1] for i, a in enumerate(argv)
+                      if a == '-loadvm' and i + 1 < len(argv)]
+            drive = [argv[i + 1] for i, a in enumerate(argv)
+                     if a == '-drive' and i + 1 < len(argv)]
+            check('--resume passes -loadvm with the newest snapshot',
+                  loadvm == ['resume1'], f'loadvm={loadvm!r}')
+            check('--resume boots the overlay file as the disk',
+                  any(d.startswith('file=' + os.path.join(tmp, 'gate-out',
+                                                           'rootfs-overlay.qcow2'))
+                      for d in drive),
+                  f'drive={drive!r}')
 
-        r2, _, _, _, _ = run_resume(tmp, fake, snapshots='')
-        check('--resume on an overlay with no snapshot refuses (exit 2)',
-              r2.returncode == 2 and 'holds no snapshot' in r2.stderr,
-              f'rc={r2.returncode} stderr={r2.stderr.strip()[:120]!r}')
+            r2, _, _, _, _ = run_resume(tmp, fake, snapshots='')
+            check('--resume on an overlay with no snapshot refuses (exit 2)',
+                  r2.returncode == 2 and 'holds no snapshot' in r2.stderr,
+                  f'rc={r2.returncode} stderr={r2.stderr.strip()[:120]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
