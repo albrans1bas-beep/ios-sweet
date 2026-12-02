@@ -122,6 +122,9 @@ def run(item, bt, cdirs):
 
 
 def main():
+    if len(sys.argv) < 3:
+        print('usage: xnu-cc.py LOG BUILDTREE [FILTER ...]', file=sys.stderr)
+        return 2
     log, bt = sys.argv[1], os.path.abspath(sys.argv[2])
     per_file = '--per-file' in sys.argv
     filters = [a for a in sys.argv[3:] if a != '--per-file']
