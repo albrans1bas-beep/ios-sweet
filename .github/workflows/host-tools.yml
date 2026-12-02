@@ -316,13 +316,13 @@ jobs:
         run: python3 tools/test_sweet_dmgs.py
       - name: DSC patch tests (29 checks)
         run: python3 tools/test_sweet_dsc_patch.py
-      - name: Launcher settings tests (31 checks)
+      - name: Launcher settings tests (39 checks)
         run: python3 tools/test_qemu_settings.py
       - name: Runner UI tests (236 checks, window tests under xvfb)
         run: xvfb-run -a python3 tools/test_sweet_runner_ui.py
-      - name: Guest bridge tests (45 checks, incl. real sweetbridge.c build)
+      - name: Guest bridge tests (66 checks, incl. real sweetbridge.c build)
         run: python3 tools/test_sweetctl_bridge.py
-      - name: IDL generator tests (71 checks, incl. compile + run of generated stubs)
+      - name: IDL generator tests (73 checks, incl. compile + run of generated stubs)
         run: python3 tools/test_sweet_idl.py
       - name: Artifact prune tests (38 checks, fake GitHub API, no token)
         run: python3 tools/test_sweet_artifact_prune.py
@@ -332,13 +332,13 @@ jobs:
         run: python3 tools/test_sweet_keys.py
       - name: Input tests (24 checks, stubbed QMP session, no guest)
         run: python3 tools/test_sweet_input.py
-      - name: Watchdog tests (33 checks, fake run dirs, no guest)
+      - name: Watchdog tests (43 checks, fake run dirs, no guest)
         run: python3 tools/test_sweet_watchdog.py
-      - name: Metric gate tests (6 checks, issue #8 safety rule, no guest)
+      - name: Metric gate tests (8 checks, issue #8 safety rule, no guest)
         run: python3 tools/test_sweet_metric_gate.py
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
-      - name: Boot report tests (33 checks, fake logs, no guest)
+      - name: Boot report tests (37 checks, fake logs, no guest)
         run: python3 tools/test_sweet_boot_report.py
       - name: App-exec gate tests (25 checks, fake logs, no guest)
         run: python3 tools/test_sweet_app_check.py
@@ -362,7 +362,7 @@ jobs:
         run: python3 tools/test_sweet_runner.py
       - name: Crash symbolication tests (21 checks, fake ipsw, no guest)
         run: python3 tools/test_sweet_crash.py
-      - name: Progress tool tests (29 checks, fake PROGRESS.md files, no guest)
+      - name: Progress tool tests (49 checks, fake PROGRESS.md files, no guest)
         run: python3 tools/test_sweet_progress.py
       - name: Rollback tests (24 checks, fake qemu-img, no guest)
         run: python3 tools/test_sweet_rollback.py
@@ -372,7 +372,7 @@ jobs:
         run: python3 tools/test_sweet_root_tweaks.py
       - name: Payload packer tests (33 checks, fake Mach-O + ADT, no guest)
         run: python3 tools/test_sweet_mkpayload.py
-      - name: Launcher tests (11 checks, fake QEMU on PATH, no guest)
+      - name: Launcher tests (14 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_sweet_qemu.py
       - name: Ring extract tests (21 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
