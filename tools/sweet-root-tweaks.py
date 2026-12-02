@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply the SWEET bring-up changes to an iOS root made by tools/mkiosroot.sh.
 
-  sudo sweet-root-tweaks.py MOUNTED_ROOT
+  sudo sweet-root-tweaks.py [--ls-preseed] MOUNTED_ROOT
 
 MOUNTED_ROOT is the HFS+ image mounted read-write (Linux: run
 `fsck.hfsplus -fy` on the image, then `mount -t hfsplus -o loop,force`).
@@ -33,11 +33,26 @@ screen (image versions v8-v14 in NOTES.md):
                   Settings > Accessibility. Not yet measured in QEMU —
                   measure tap_latency_ms / app_launch_s before and after
                   with tools/sweet-metrics.py + tools/sweet-metric-gate.py.
+  ls-preseed      M0/W3 (PLAN-V2 docs/LS-PRESEED.md approach B, opt-in with
+                  --ls-preseed): pre-create the four kept apps' Data
+                  containers (metadata plist with MCMMetadataIdentifier)
+                  so lsd / containermanagerd may skip creating them on
+                  first boot. Unmeasured in a booted guest — if the daemon
+                  ignores or rebuilds them, drop the flag.
 """
 import glob, os, plistlib, shutil, sys
 
 BUILD, VERSION = '20H392', '16.7.16'
 MOBILE = 501
+
+# The four apps mkiosroot.sh keeps for first boot (docs/LS-PRESEED.md):
+# (app directory in the image, known CFBundleIdentifier fallback).
+KEPT_APPS = [
+    ('Applications/Preferences.app', 'com.apple.Preferences'),
+    ('Applications/Setup.app', 'com.apple.purplebuddy'),
+    ('Applications/MobileSafari.app', 'com.apple.mobilesafari'),
+    ('Applications/PosterBoard.app', 'com.apple.PosterBoard'),
+]
 
 
 def load(path):
@@ -170,6 +185,55 @@ def reduce_motion(root):
                {'reduceMotion': True, 'reduceTransparency': True})
 
 
+def ls_preseed(root):
+    """M0/W3, docs/LS-PRESEED.md approach B (opt-in, --ls-preseed only).
+
+    Pre-create the four kept apps' Data containers under
+    private/var/containers/Data/<bundle-id>/, each holding a
+    .com.apple.mobile_container_manager.metadata.plist with
+    MCMMetadataIdentifier = <bundle-id> — the same metadata
+    find_container() already reads. The hope is that
+    containermanagerd accepts the pre-created container instead of
+    creating it through a synchronous XPC on first boot, which is
+    what lsd pays ~7 s per bundle for under TCG.
+
+    Whether the daemon accepts them is UNKNOWN until a booted guest
+    is measured (compare boot_to_home / tap_latency_ms with and
+    without, via tools/sweet-metrics.py + the metric gate). If it
+    ignores or rebuilds them, drop this step. That is why it is
+    behind a flag and off by default: never let an unmeasured
+    pre-seed into a shipped image.
+
+    Bundle ids come from each app's Info.plist when present, falling
+    back to the known ids for the four kept apps. An app that is not
+    in the image at all is warned about and skipped, and a container
+    the guest already created (find_container finds one) is left
+    alone, so the step is idempotent.
+    """
+    for rel, fallback in KEPT_APPS:
+        app = os.path.join(root, rel)
+        if not os.path.isdir(app):
+            print('warning: missing', rel, '; no container pre-seeded for it')
+            continue
+        info = os.path.join(app, 'Info.plist')
+        bundle_id = fallback
+        if os.path.exists(info):
+            bundle_id = load(info).get('CFBundleIdentifier', fallback)
+        else:
+            print('warning: missing', os.path.join(rel, 'Info.plist'),
+                  '; using known bundle id', fallback)
+        if find_container(root, 'Data', bundle_id) is not None:
+            print('ls-preseed: container already exists for', bundle_id)
+            continue
+        d = os.path.join(root, 'private/var/containers/Data', bundle_id)
+        os.makedirs(d, exist_ok=True)
+        os.chown(d, MOBILE, MOBILE)
+        os.chmod(d, 0o755)
+        save(os.path.join(d, '.com.apple.mobile_container_manager.metadata.plist'),
+             {'MCMMetadataIdentifier': bundle_id}, MOBILE, MOBILE, 0o600)
+        print('ls-preseed: container', os.path.relpath(d, root))
+
+
 def saved_state(root):
     """Drop SpringBoard's UIKit saved-application state.
 
@@ -190,11 +254,15 @@ def saved_state(root):
 
 
 def main():
-    if len(sys.argv) != 2 or not os.path.isdir(os.path.join(sys.argv[1], 'System/Library/xpc')):
+    args = [a for a in sys.argv[1:] if a != '--ls-preseed']
+    ls_preseed_flag = len(args) != len(sys.argv[1:])
+    if len(args) != 1 or not os.path.isdir(os.path.join(args[0], 'System/Library/xpc')):
         sys.exit(__doc__)
-    root = sys.argv[1]
+    root = args[0]
     launchd(root)
     containers(root)
+    if ls_preseed_flag:
+        ls_preseed(root)
     activation(root)
     audio(root)
     motion_usage(root)
