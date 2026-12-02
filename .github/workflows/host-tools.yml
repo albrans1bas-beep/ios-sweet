@@ -24,7 +24,7 @@ name: host-tools
 # test_sweet_xnu_cc.py, test_sweet_check_exports.py,
 # test_sweet_extract_os_dmgs.py,
 # test_sweet_unpack_bootv2.py,
-# test_sweet_patch_ios_dsc.py) only ever ran on the
+# test_sweet_patch_ios_dsc.py, test_sweetctl.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -218,6 +218,14 @@ name: host-tools
 # mapping and a patch that would run past the file both failing
 # cleanly, and the usage errors — against fake dyld caches in a temp
 # dir only, so it runs on Windows too.
+# The sweetctl CLI suite pins the entry point the bridge suite does
+# not cover: the tcp-only endpoint parsing, bridge.txt resolution,
+# guest destination dirs, the sha256/zip helpers, the frame split
+# against brace-laden binary payloads, and every passthrough dispatch
+# reaching the right sibling tool with the right argv (and a failing
+# sibling's exit code coming back) — against fake siblings that record
+# their argv and a TCP loopback bridge in a temp dir only, so it runs
+# on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -332,3 +340,5 @@ jobs:
         run: python3 tools/test_sweet_unpack_bootv2.py
       - name: Patch iOS DSC tests (39 checks, fake dyld caches, no guest)
         run: python3 tools/test_sweet_patch_ios_dsc.py
+      - name: sweetctl CLI tests (77 checks, fake siblings + TCP loopback bridge, no guest)
+        run: python3 tools/test_sweetctl.py
