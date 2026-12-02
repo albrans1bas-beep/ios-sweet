@@ -324,8 +324,13 @@ jobs:
       - name: QEMU smoke test
         if: ${{ !inputs.skip_smoke }}
         run: |
+          # sweetpanel= must match the ADT built just above (mkadt.py
+          # --qemu defaults to 1125x2436) and the launcher --panel
+          # default: patch 0097 reads it to size the touch mapper, and
+          # until now no tool ever put it in the baked cmdline, so the
+          # parser only fired when the arg was passed by hand.
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
-            "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1"
+            "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
           mkdir -p qemu-out
           # #1: --overlay so the boot writes through a qcow2 overlay:
           # savevm needs qcow2 (a raw disk cannot hold an internal
