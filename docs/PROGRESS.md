@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Quick start doc published)
-**Overall:** 26% (21 of 82 tasks done, 30 in progress)
+**Last updated:** 2026-12-02 (Display path design prepared; restored rows lost to a parallel push)
+**Overall:** 26% (21 of 82 tasks done, 31 in progress)
 
 ## Recent results
 
@@ -59,6 +59,9 @@
 | 2026-12-02 | On-screen keyboard design prepared (W5): `docs/ONSCREEN-KEYBOARD.md` — host-side panel emitting key names on the `sweet-keys.py --stdin` protocol (no new QMP call, no guest driver); QWERTY + latching shift, 123/#+= symbol pages, arrows, hold-to-repeat, Hide sends a tap outside the field; tapping the guest's own software keyboard rejected as fragile; build order is standalone panel, then fold into the runner window so it shares the runner's QMP session | commit `99a14c06` |
 | 2026-12-02 | PGO root cause found (S1): run `46790676872` (head `8f639939`) failed in stage 1 on the plugin `.so` links — `-no-pie` also applies to `-shared` links (`crt1.o` / undefined reference to `main`), reproduced locally. Root cause: stage 2's configure probes PIE with `-Werror -fPIE -DPIE`; with `-fprofile-use` and no `.gcda` for the probe, `-Wmissing-profile` becomes an error and configure disables PIE, so stage 2 builds non-PIE objects while the link defaults to PIE. Verified locally: probe fails with `-Werror` + `-fprofile-use`, passes with `-Wno-error=missing-profile`. Fix: revert `--disable-pie`/`-no-pie`, add `-Wno-error=missing-profile` to the stage-2 flags; re-run triggered | commit `861b57cd` |
 | 2026-12-02 | Quick start doc prepared (W10/M3): `docs/QUICKSTART.md` — the QEMU Sweet Runner recipe as steps (kernel + root image from CI, pack the payload, boot with `--overlay` + `--display egl-headless --gpu`, watch, unlock swipe, type, screenshot, resume/snapshot control); every command verified against the repo tools before push. Also restores rows and checkbox states lost when a parallel PROGRESS.md push overwrote a newer base (sweet-shot, on-screen keyboard, PGO root cause) | commit `cb213dbe` |
+| 2026-12-02 | PGO build green (S1): run `46793928673` (head `861b57cd`) SUCCESS — first green PGO build after four failures; stage 1, training, stage 2, smoke check and measure all passed, confirming the `-Wno-error=missing-profile` root-cause fix | run `46793928673` |
+| 2026-12-02 | Artifact storage quota fixed (W9): repo held 42.61 GiB, seven ~5.9 GiB `ios-rootfs` images from Nov 29; the rootfs-logs upload failed silently (`continue-on-error: true`), so runs `46771187791` / `46771389383` produced no screenshots or metrics. New `tools/sweet-artifact-prune.py` (dry-run default, keeps the newest image, prunes `rootfs-logs` older than 7 d, never touches xnu-kernel/buildtree) deleted the 6 superseded images, freeing 34.80 GiB; storage now 7.82 GiB. If the next rootfs run still uploads no logs, prune xnu-kernel/buildtree next | tool `7d7ddefc`; deleted artifacts `15332053946`, `15330176341`, `15328136074`, `15325216839`, `15322744555`, `15321264126` |
+| 2026-12-02 | Display path design prepared (W4): `docs/DISPLAY-PATH.md` — the guest draws into a fixed RAM framebuffer at `0x9c000000` (1125x2436 BGRA, ~11 MB/frame), so QEMU's own display cannot show it until a QEMU-side RAM-framebuffer console exists in the `ios-sweet-qemu` fork; recommended route is that console, guest virtio-gpu driver deferred to S3-adjacent work, mitigations (750x1334 panel, RGB565, 30 fps cap) meanwhile; the display console must stay because QMP pointer input routes through it | commit `dba20c2b` |
 
 ---
 
@@ -164,7 +167,7 @@
 - [x] Framebuffer panel + host viewer
 - [~] QEMU TCG tuning (`tb-size`)
 - [ ] 750×1334 default profile
-- [ ] Display path without per-frame copies
+- [~] Display path without per-frame copies
 - [ ] S2 mixed-mode libs
 - [ ] S3 dynarmic accel
 - [~] GPU research spike (`reims-vgpu` / `metal2vulkan`)
@@ -226,10 +229,10 @@
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
 | W3 Services | 1 | 1 | 5 | 20% |
-| W4 Graphics & performance | 1 | 2 | 7 | 14% |
+| W4 Graphics & performance | 1 | 3 | 7 | 14% |
 | W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 21 | 30 | 82 | **26%** |
+| **TOTAL** | 21 | 31 | 82 | **26%** |
 <!-- progress:end -->
