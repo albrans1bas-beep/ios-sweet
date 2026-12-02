@@ -8,7 +8,7 @@ name: host-tools
 # test_sweet_keys.py, test_sweet_watchdog.py, test_sweet_input.py,
 # test_sweet_metric_gate.py, test_sweet_snap.py,
 # test_sweet_boot_report.py, test_sweet_app_check.py,
-# test_sweet_metrics.py) only ever ran on the
+# test_sweet_metrics.py, test_sweet_soak_report.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -39,6 +39,11 @@ name: host-tools
 # merging, and the four subcommands against stubbed frames, plus a CLI
 # `watch` end to end against a fake QMP server over TCP, so it runs on
 # Windows too.
+# The soak-report suite pins the tool the nightly soak stands or falls
+# on: the R8 verdict rules (panic / HFS+ damage fail, a repaired volume
+# only warns, the 5-per-service and 20-total daemon-spiral limits, the
+# 3600 s coverage rule in both metrics shapes), exit codes and --json,
+# against fake logs only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -95,3 +100,5 @@ jobs:
         run: python3 tools/test_sweet_app_check.py
       - name: Metrics tests (24 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_metrics.py
+      - name: Soak report tests (16 checks, fake logs, no guest)
+        run: python3 tools/test_sweet_soak_report.py
