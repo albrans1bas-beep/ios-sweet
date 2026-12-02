@@ -1,0 +1,107 @@
+# Windows smoke test (W9).
+#
+# Proves the Windows host path works — QEMU install, launcher --help,
+# settings CLI — WITHOUT booting a guest. No kernel/rootfs/IPSW, no
+# 38-minute boot, no artifact upload (repo storage quota lesson: logs
+# only, keep output small). A full Windows boot test is separate work:
+# it needs the payload from the ios-sweet CI and is not this job.
+#
+# Cost: one run is a few minutes of Windows runner time (private repo,
+# Free plan). Timeout 20 min keeps a hung installer from eating the
+# month's allowance.
+#
+# QEMU source (verified 2026-12-02, not guessed): Stefan Weil's 64-bit
+# Windows installer, linked from https://www.qemu.org/download/ .
+# Latest on https://qemu.weilnetz.de/w64/ is qemu-w64-setup-20261201.exe
+# (196 MB, master-based, post-11.1.0); its SHA-512 is pinned below and
+# checked after download. The job prints `qemu-system-aarch64 --version`
+# so the log shows the exact QEMU version that ran.
+
+name: Windows smoke
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/windows-smoke.yml
+      - tools/qemu-sweet.py
+      - tools/sweet-settings.py
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      QEMU_INSTALLER: qemu-w64-setup-20261201.exe
+      QEMU_SHA512: ff4f511e5807c0d6ea4138f0c2b1299506ab40f8bf4cb77dd80b3afa7dd603e24aed97a34639b610ae340d60bddeb0257462695d83e76a8abeb253662485111f
+      QEMU_DIR: 'C:\Program Files\qemu'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install QEMU for Windows
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\$env:QEMU_INSTALLER"
+          Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/$env:QEMU_INSTALLER" -OutFile $installer
+          $hash = (Get-FileHash -Algorithm SHA512 $installer).Hash.ToLower()
+          if ($hash -ne $env:QEMU_SHA512) { throw "SHA-512 mismatch for $env:QEMU_INSTALLER" }
+          # NSIS silent install; default dir is C:\Program Files\qemu.
+          Start-Process -FilePath $installer -ArgumentList '/S' -Wait
+          $qemu = Join-Path $env:QEMU_DIR 'qemu-system-aarch64.exe'
+          if (-not (Test-Path $qemu)) { throw "qemu-system-aarch64.exe not found at $qemu after silent install" }
+          Add-Content $env:GITHUB_PATH $env:QEMU_DIR
+          # How tools/qemu-sweet.py finds QEMU on Windows (find_qemu):
+          # QEMU_SYSTEM_AARCH64 first, then PATH.
+          Add-Content $env:GITHUB_ENV "QEMU_SYSTEM_AARCH64=$qemu"
+
+      - name: QEMU and Python versions
+        shell: pwsh
+        run: |
+          python --version
+          qemu-system-aarch64 --version
+
+      - name: Launcher and settings compile on Windows Python
+        shell: pwsh
+        run: python -m py_compile tools/qemu-sweet.py tools/sweet-settings.py
+
+      - name: Launcher help (flags exist on Windows)
+        shell: pwsh
+        run: |
+          $help = python tools/qemu-sweet.py --help
+          if ($LASTEXITCODE -ne 0) { throw "qemu-sweet.py --help exited $LASTEXITCODE" }
+          foreach ($flag in '--settings', '--bridge', '--watchdog') {
+            if ($help -notmatch [regex]::Escape($flag)) { throw "qemu-sweet.py --help is missing $flag" }
+          }
+
+      - name: Settings CLI on a temp file (valid + invalid)
+        shell: pwsh
+        run: |
+          # Valid file: validate exits 0 and qemu-args prints the flags
+          # qemu-sweet.py accepts. The file lives in RUNNER_TEMP, not in
+          # the checkout, so this never writes into the repo.
+          $good = Join-Path $env:RUNNER_TEMP 'sweet-settings.json'
+          '{"smp": 2, "panel": "750x1334", "tb_size": 2048, "cpu": "cortex-a76", "input": "both", "display": "sdl", "gpu": false, "ram_gib": 4, "scale": 1.0}' | Out-File -Encoding utf8 $good
+          python tools/sweet-settings.py --file $good validate
+          if ($LASTEXITCODE -ne 0) { throw "validate rejected a valid settings file" }
+          $args = python tools/sweet-settings.py --file $good qemu-args
+          if ($LASTEXITCODE -ne 0) { throw "qemu-args exited $LASTEXITCODE" }
+          if (-not ($args -match '--smp')) { throw "qemu-args output is missing --smp" }
+          # Invalid file: validate must refuse it (exit 1), not accept it.
+          $bad = Join-Path $env:RUNNER_TEMP 'sweet-settings-bad.json'
+          '{"smp": 99, "panel": "750x1334"}' | Out-File -Encoding utf8 $bad
+          python tools/sweet-settings.py --file $bad validate
+          if ($LASTEXITCODE -eq 0) { throw "validate accepted an out-of-range smp" }
+          # Launcher refuses a missing settings file instead of silently
+          # booting with defaults (same guard as on POSIX).
+          python tools/qemu-sweet.py --settings "$env:RUNNER_TEMP\does-not-exist.json" dummy.bin outdir
+          if ($LASTEXITCODE -ne 2) { throw "qemu-sweet.py --settings with a missing file exited $LASTEXITCODE, expected 2" }
+          # These steps intentionally run commands that fail; end clean so
+          # the step reports the assertions above, not a stale exit code.
+          exit 0
