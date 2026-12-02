@@ -69,10 +69,15 @@ The launcher gains a `--bridge` switch (on by default once the guest
 helper ships, off until then) that adds:
 
 ```text
--chardev tcp,id=sweetbridge,host=127.0.0.1,port=<free port>,server=on,wait=off
+-chardev socket,id=sweetbridge,host=127.0.0.1,port=<free port>,server=on,wait=off
 -device virtio-serial-device
 -device virtserialport,chardev=sweetbridge,name=org.sweet.bridge
 ```
+
+(QEMU has no `tcp` chardev backend — `-chardev tcp,...` is refused with
+"'tcp' is not a valid char driver name", which killed rootfs run
+46870937857 in the smoke test. The TCP listener is a `socket` chardev;
+only the endpoint sweetctl connects to stays spelled `tcp:`.)
 
 and writes the endpoint (`tcp:127.0.0.1:<port>`) to `OUTDIR/bridge.txt`
 next to `mon.txt`, so `sweetctl` keeps finding it through `--outdir`
@@ -270,8 +275,9 @@ when the helper is installed and answering in a booted guest.
 TCP loopback only, decided Dec 2, 2026 (issue #6): `sweetctl.py`
 parses `tcp:host:port` and nothing else — `--bridge` takes the
 endpoint, or it is read from `OUTDIR/bridge.txt` — and `qemu-sweet.py
---bridge` attaches a `tcp` chardev on Linux too, so there is no
-`os.name` branch and no `bridge.sock` left anywhere. The
+--bridge` attaches a `socket` chardev listening on TCP loopback on
+Linux too, so there is no `os.name` branch and no `bridge.sock` left
+anywhere. The
 `sweetbridge.c` host-test build listens on the same TCP endpoint, and
 `tools/test_sweetctl_bridge.py` binds its fake servers to TCP
 loopback, so the whole suite runs on Windows instead of crashing on
