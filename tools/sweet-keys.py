@@ -37,6 +37,7 @@ KEYMAP = {
     'tab': 'tab', 'esc': 'esc', 'escape': 'esc',
     'home': 'home', 'end': 'end',
     'pageup': 'pgup', 'pgup': 'pgup', 'pagedown': 'pgdn', 'pgdn': 'pgdn',
+    'delete': 'delete', 'del': 'delete',
     'space': 'space', 'shift': 'shift', 'ctrl': 'ctrl', 'alt': 'alt',
     'meta': 'meta_l', 'cmd': 'meta_l',
     'minus': 'minus', 'dash': 'minus', 'equal': 'equal', 'equals': 'equal',
