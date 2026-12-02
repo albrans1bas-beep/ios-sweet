@@ -32,8 +32,13 @@ mount, no sudo: the script under test is a byte-identical copy run
 against dummy dmg files in a temp dir. The tool itself needs loop
 mounts and hfsplus, so only the guards are pinned here; the suite
 runs in host-tools.yml on ubuntu-latest and in the Windows sweep in
-host-tools-windows.yml, where it must not depend on bash opening an
-absolute Windows path (see run_script).
+host-tools-windows.yml. On Windows the suite resolves bash itself
+(see find_bash): a bare 'bash' reaches the WSL launcher in System32
+(CreateProcess searches System32 before PATH) and the script never
+runs at all - the sweep showed every guard check failing with rc=1
+and no output, for both an absolute script path and the bare name
+(runs 46969104436, 46971060100, 46971790701), while the usbnet suite
+calling 'sh' works, because Git's sh.exe is not in System32.
 """
 import os
 import subprocess
@@ -52,22 +57,64 @@ def check(name, ok, detail=''):
           + (f'  [{detail}]' if detail else ''))
 
 
+def find_bash(path=None):
+    """First bash on PATH that is not the WSL launcher.
+
+    A bare 'bash' under Python's subprocess on Windows resolves
+    through CreateProcess, which looks in System32 BEFORE PATH - so
+    it finds C:\\Windows\\System32\\bash.exe, the WSL launcher,
+    instead of Git's bash. The launcher never runs the script: the
+    Windows sweep showed every guard check failing with rc=1 and no
+    output at all, whether the script was named by absolute path or
+    by bare name (runs 46969104436, 46971060100, 46971790701). The
+    sweep puts Git's bin first on PATH, so scanning PATH in order and
+    skipping any System32 directory lands on Git's bash. Returns the
+    full path, or None when no usable bash is on PATH.
+    """
+    if path is None:
+        path = os.environ.get('PATH', '')
+    names = ('bash.exe', 'bash') if os.name == 'nt' else ('bash',)
+    for directory in path.split(os.pathsep):
+        if not directory:
+            continue
+        # The WSL launcher lives in System32. Skip it on every
+        # platform: no real PATH on Linux has a System32 entry, and
+        # skipping it there keeps this check identical everywhere.
+        if 'system32' in directory.lower():
+            continue
+        for name in names:
+            candidate = os.path.join(directory, name)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
+def detail(rc, err):
+    """Check detail: the exit code plus the script's first stderr line.
+
+    The suite used to print only the rc, so two Windows sweeps failed
+    every guard check with rc=1 and nobody could see why - the
+    script's stderr (a launcher error, or a guard message) was
+    swallowed. A failing check now names what the script said.
+    """
+    first = err.strip().splitlines()[0][:160] if err.strip() else ''
+    return f'rc={rc}' + (f' err={first}' if first else '')
+
+
 def run_script(script, args, cwd):
     """Run the script with stdin closed (sudo must never prompt).
 
-    The script is run by its bare name from its own directory: on
-    Windows, bash cannot be relied on to open a script handed to it
-    as an absolute drive-letter path - the Windows sweep showed all
-    eleven guard checks failing that way (run 46969104436, still
-    failing after Git's bash was put first on PATH), while the same
-    invocation works when the script is named relatively. The caller
-    already runs with cwd set to the script's directory, so the bare
-    name resolves there on every platform; the dmg arguments stay
+    The script is run by its bare name from its own directory (the
+    caller already runs with cwd set to the script's directory, so
+    the bare name resolves there on every platform) with the bash
+    find_bash() resolves - Git's bash on Windows, never the WSL
+    launcher in System32 (see find_bash). The dmg arguments stay
     absolute, which the script's own file tests handle.
     """
+    bash = find_bash() or 'bash'
     try:
         proc = subprocess.run(
-            ['bash', os.path.basename(script)] + args, cwd=cwd,
+            [bash, os.path.basename(script)] + args, cwd=cwd,
             stdin=subprocess.DEVNULL, capture_output=True,
             text=True, timeout=30)
         return proc.returncode, proc.stdout, proc.stderr
@@ -89,6 +136,29 @@ def main():
         check('script under test is byte-identical to tools/mkiosroot.sh',
               real == open(script, 'rb').read())
 
+        # Bash resolution (see find_bash): pin it with a fake PATH
+        # before any guard check runs the script. A System32 dir
+        # holding a bash must lose to a later Git-style dir, and with
+        # only the System32 bash present the resolver must say None
+        # instead of handing back the WSL launcher.
+        fakebin = os.path.join(tmp, 'fakebin')
+        sys32 = os.path.join(fakebin, 'System32')
+        gitbin = os.path.join(fakebin, 'Git', 'bin')
+        for d in (sys32, gitbin):
+            os.makedirs(d)
+            for name in ('bash', 'bash.exe'):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write('fake bash')
+        want = os.path.join(gitbin,
+                            'bash.exe' if os.name == 'nt' else 'bash')
+        check('bash resolution skips a System32 bash for a later one',
+              find_bash(os.pathsep.join([sys32, gitbin])) == want)
+        check('bash resolution says None with only a System32 bash',
+              find_bash(sys32) is None)
+        check('bash resolution finds a real bash on this host',
+              find_bash() is not None
+              and os.path.basename(find_bash()).startswith('bash'))
+
         os_dmg = os.path.join(case, 'OS.dmg')
         sys_dmg = os.path.join(case, 'SystemOS.dmg')
         app_dmg = os.path.join(case, 'AppOS.dmg')
@@ -101,34 +171,34 @@ def main():
         rc, out_txt, err = run_script(script, [], case)
         check('no arguments exits 2 with a usage line naming the inputs',
               rc == 2 and 'OS.dmg SYSTEMOS.dmg APPOS.dmg OUT.img' in out_txt,
-              f'rc={rc}')
+              detail(rc, err))
 
-        rc, _, _ = run_script(script, [os_dmg], case)
-        check('one argument exits 2', rc == 2, f'rc={rc}')
+        rc, _, err = run_script(script, [os_dmg], case)
+        check('one argument exits 2', rc == 2, detail(rc, err))
 
-        rc, _, _ = run_script(script, [os_dmg, sys_dmg], case)
-        check('two arguments exit 2', rc == 2, f'rc={rc}')
+        rc, _, err = run_script(script, [os_dmg, sys_dmg], case)
+        check('two arguments exit 2', rc == 2, detail(rc, err))
 
-        rc, _, _ = run_script(script, [os_dmg, sys_dmg, app_dmg], case)
-        check('three arguments exit 2', rc == 2, f'rc={rc}')
+        rc, _, err = run_script(script, [os_dmg, sys_dmg, app_dmg], case)
+        check('three arguments exit 2', rc == 2, detail(rc, err))
 
         missing = os.path.join(case, 'gone-OS.dmg')
         rc, _, err = run_script(script, [missing, sys_dmg, app_dmg, out], case)
         check('missing OS dmg exits 2 naming the file and its role',
               rc == 2 and 'OS image not found' in err
-              and 'gone-OS.dmg' in err, f'rc={rc}')
+              and 'gone-OS.dmg' in err, detail(rc, err))
 
         missing = os.path.join(case, 'gone-SystemOS.dmg')
         rc, _, err = run_script(script, [os_dmg, missing, app_dmg, out], case)
         check('missing SystemOS dmg exits 2 naming the file and its role',
               rc == 2 and 'SystemOS image not found' in err
-              and 'gone-SystemOS.dmg' in err, f'rc={rc}')
+              and 'gone-SystemOS.dmg' in err, detail(rc, err))
 
         missing = os.path.join(case, 'gone-AppOS.dmg')
         rc, _, err = run_script(script, [os_dmg, sys_dmg, missing, out], case)
         check('missing AppOS dmg exits 2 naming the file and its role',
               rc == 2 and 'AppOS image not found' in err
-              and 'gone-AppOS.dmg' in err, f'rc={rc}')
+              and 'gone-AppOS.dmg' in err, detail(rc, err))
 
         with open(out, 'wb') as f:
             f.write(b'previous image')
@@ -136,25 +206,25 @@ def main():
         rc, _, err = run_script(script, [missing, sys_dmg, app_dmg, out], case)
         check('a missing dmg beats an existing OUT file',
               rc == 2 and 'OS image not found' in err
-              and 'refusing to overwrite' not in err, f'rc={rc}')
+              and 'refusing to overwrite' not in err, detail(rc, err))
 
         rc, _, err = run_script(script, good, case)
         check('an existing OUT file exits 1 refusing to overwrite',
-              rc == 1 and 'refusing to overwrite' in err, f'rc={rc}')
+              rc == 1 and 'refusing to overwrite' in err, detail(rc, err))
         os.unlink(out)
 
         rc, _, err = run_script(script, good + ['abc'], case)
         check('a bad SIZE exits 2 naming it',
-              rc == 2 and 'bad size' in err and 'abc' in err, f'rc={rc}')
+              rc == 2 and 'bad size' in err and 'abc' in err, detail(rc, err))
 
         rc, _, err = run_script(script, good + ['16X'], case)
         check('a SIZE with an unknown unit exits 2',
-              rc == 2 and 'bad size' in err and '16X' in err, f'rc={rc}')
+              rc == 2 and 'bad size' in err and '16X' in err, detail(rc, err))
 
         rc, _, err = run_script(script, good + ['16G'], case)
         check('valid arguments get past the guards and fail downstream',
               rc != 0 and rc != 2 and 'mkiosroot: ' not in err,
-              f'rc={rc}')
+              detail(rc, err))
 
     failed = [name for name, ok in results if not ok]
     print(f'\n{len(results) - len(failed)}/{len(results)} checks passed')
