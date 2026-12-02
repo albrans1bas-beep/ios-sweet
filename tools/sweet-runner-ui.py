@@ -4,10 +4,11 @@
   sweet-runner-ui.py [--mon tcp:127.0.0.1:PORT] [--outdir DIR] [--rundir DIR]
                      [--settings FILE] [--dry-run]
 
-This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2 and 4
-from docs/LAUNCHER-UI.md: a window shell + transport bar over the
-existing tools, a Settings panel over `sweet-settings.py`, and a
-one-click log bundle export. It is a host-side prototype in Tkinter
+This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2, 3
+and 4 from docs/LAUNCHER-UI.md: a window shell + transport bar over
+the existing tools, a Settings panel over `sweet-settings.py`, a
+Snapshots panel over `sweet-runner.py snapshot-*`, and a one-click
+log bundle export. It is a host-side prototype in Tkinter
 (the same approach as tools/sweet-osk.py); the v1.0 Windows window is
 WinUI 3, but the button-to-tool mapping, the status line and the log
 pane are the same either way, so this prototype proves them without a
@@ -46,11 +47,22 @@ shows the `qemu-args` line the next boot will use. Changing RAM,
 vCPUs or panel needs a restart; the panel says so and re-booting stays
 a `qemu-sweet.py` step, as with Reset.
 
-The Snapshots and Files areas from the design note are build-order
-steps 3 and 6 and are not in this skeleton; the buttons for them are
-absent rather than dead, so nothing promises what is not built. The
-on-screen keyboard (step 5) stays the standalone tools/sweet-osk.py
-panel until the window can share one QMP session.
+Snapshots panel (docs/LAUNCHER-UI.md build-order step 3): a
+"Snapshots" button opens a panel listing `sweet-runner.py
+snapshot-list` output, with Save (name typed in the panel), Load,
+Delete and Rollback. Save/load pause the guest first — the tool
+already does that — so the panel never offers a save while paused
+twice. Rollback loads the newest snapshot, which the panel labels
+"last known good" automatically. Load, Delete and Rollback ask first:
+loading replaces the guest's current state, and deleting a snapshot
+cannot be undone. Snapshot names are single tokens (no spaces); the
+panel refuses a bad name without calling the tool.
+
+The Files area from the design note is build-order step 6 and is not
+in this skeleton; the button for it is absent rather than dead, so
+nothing promises what is not built. The on-screen keyboard (step 5)
+stays the standalone tools/sweet-osk.py panel until the window can
+share one QMP session.
 
 --dry-run prints the command each button would run instead of running
 it, for testing the wiring without a guest. No display is needed for
@@ -87,8 +99,9 @@ class RunnerModel:
     """The window's state machine. Pure logic, no tkinter, so the tests
     can drive it without a display. `run` receives a command list and
     returns (returncode, stdout, stderr); `log` receives each line for
-    the log pane. `confirm` is called before the destructive Reset and
-    must return True to proceed."""
+    the log pane. `confirm` is called before the destructive Reset,
+    snapshot Load, Delete and Rollback, and must return True to
+    proceed."""
 
     def __init__(self, run=None, log=None, confirm=None, mon=None,
                  outdir=r'D:\ios\run\out', rundir=None,
@@ -104,6 +117,8 @@ class RunnerModel:
         self.paused = False
         self.last_shot = None
         self.last_bundle = None
+        self.snapshots = []
+        self.last_known_good = None
 
     def _run(self, cmd):
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -246,6 +261,110 @@ class RunnerModel:
                            'settings reset')
         return ok
 
+    @staticmethod
+    def _parse_snapshot_list(text):
+        """Snapshot names from `info snapshots` output, oldest first.
+
+        QEMU prints a header line starting with `ID` and then one row
+        per snapshot, the TAG in the second column; IDs rise with
+        creation, so the newest snapshot is last. No snapshots prints
+        `There is no snapshot available.` (or the tool's own
+        `(no snapshots)`)."""
+        names = []
+        rows = False
+        for line in text.splitlines():
+            if not rows:
+                if line.startswith('ID'):
+                    rows = True
+                continue
+            fields = line.split()
+            if len(fields) >= 2:
+                names.append(fields[1])
+        return names
+
+    def snapshots_list(self):
+        """Refresh the snapshot list via the tool. Returns the names,
+        oldest first, [] when there are none, or None when the tool
+        fails (the failure is in the log pane)."""
+        ok, text = self._call(self._base('sweet-runner.py')
+                              + ['snapshot-list'], 'snapshot list')
+        if not ok:
+            self.snapshots = []
+            self.last_known_good = None
+            return None
+        self.snapshots = self._parse_snapshot_list(text)
+        self.last_known_good = self.snapshots[-1] if self.snapshots else None
+        return self.snapshots
+
+    def snapshot_save(self, name):
+        """Save a snapshot. Returns the status line. A blank name or
+        one with spaces never reaches the tool — QEMU snapshot names
+        are single tokens."""
+        name = (name or '').strip()
+        if not name or any(c.isspace() for c in name):
+            self.log('snapshot save refused: name must be one word, '
+                     'no spaces')
+            return 'snapshot name must be one word, no spaces'
+        ok, _ = self._call(self._base('sweet-runner.py')
+                           + ['snapshot-save', name], 'snapshot save')
+        if not ok:
+            return 'snapshot save failed — see the log pane'
+        self.snapshots_list()
+        return f'snapshot saved: {name}'
+
+    def _snapshot_load(self, name):
+        """Load a snapshot via the tool (no confirmation here — the
+        callers ask first). Returns the status line."""
+        ok, _ = self._call(self._base('sweet-runner.py')
+                           + ['snapshot-load', name], 'snapshot load')
+        if not ok:
+            return 'snapshot load failed — see the log pane'
+        # The tool pauses the guest to load, then resumes it.
+        self.paused = False
+        return f'snapshot loaded: {name}'
+
+    def snapshot_load(self, name):
+        """Load a snapshot. Asks first: the guest's current state is
+        replaced. Returns the status line."""
+        if not self.confirm(
+                f'Load snapshot {name}? The guest\'s current state is '
+                'replaced — save a snapshot first if you need it.\n\n'
+                'Load now?'):
+            self.log('snapshot load cancelled')
+            return 'snapshot load cancelled'
+        return self._snapshot_load(name)
+
+    def snapshot_delete(self, name):
+        """Delete a snapshot. Asks first: it cannot be undone.
+        Returns the status line."""
+        if not self.confirm(
+                f'Delete snapshot {name}? This cannot be undone.\n\n'
+                'Delete now?'):
+            self.log('snapshot delete cancelled')
+            return 'snapshot delete cancelled'
+        ok, _ = self._call(self._base('sweet-runner.py')
+                           + ['snapshot-delete', name], 'snapshot delete')
+        if not ok:
+            return 'snapshot delete failed — see the log pane'
+        self.snapshots_list()
+        return f'snapshot deleted: {name}'
+
+    def snapshot_rollback(self):
+        """Roll back to the newest snapshot — the panel's "last known
+        good". Asks first, like Load. Returns the status line."""
+        if not self.snapshots:
+            self.snapshots_list()
+        if not self.last_known_good:
+            return 'no snapshots to roll back to'
+        name = self.last_known_good
+        if not self.confirm(
+                f'Roll back to the last known good snapshot {name}? '
+                'The guest\'s current state is replaced — save a '
+                'snapshot first if you need it.\n\nRoll back now?'):
+            self.log('rollback cancelled')
+            return 'rollback cancelled'
+        return self._snapshot_load(name)
+
 
 def build_window(model):
     """Tkinter window over a RunnerModel. Imported lazily so the model
@@ -264,7 +383,7 @@ def build_window(model):
         pane.configure(state='disabled')
 
     model.log = log_line
-    model.confirm = lambda msg: messagebox.askyesno('Reset to clean', msg)
+    model.confirm = lambda msg: messagebox.askyesno('Sweet Runner', msg)
 
     bar = tk.Frame(root)
     bar.pack(fill='x', padx=8, pady=8)
@@ -286,6 +405,87 @@ def build_window(model):
 
     def do_bundle():
         status_var.set(model.log_bundle())
+
+    def do_snapshots():
+        names = model.snapshots_list()
+        if names is None:
+            status_var.set('snapshots failed — see the log pane')
+            return
+        win = tk.Toplevel(root)
+        win.title('Snapshots')
+        tk.Label(win, text='Newest snapshot is the last known good. '
+                 'Load / Rollback replace the guest\'s current state.',
+                 anchor='w').pack(fill='x', padx=8, pady=(8, 4))
+        listbox = tk.Listbox(win, height=8, width=48)
+        listbox.pack(fill='x', padx=8, pady=4)
+
+        def refresh_list():
+            listbox.delete(0, 'end')
+            for name in model.snapshots:
+                label = name
+                if name == model.last_known_good:
+                    label += ' (last known good)'
+                listbox.insert('end', label)
+
+        def selected():
+            sel = listbox.curselection()
+            if not sel:
+                return None
+            return listbox.get(sel[0]).replace(
+                ' (last known good)', '')
+
+        def do_refresh():
+            model.snapshots_list()
+            refresh_list()
+            status_var.set(f'{len(model.snapshots)} snapshot(s)')
+
+        def do_save():
+            name = name_var.get().strip()
+            status_var.set(model.snapshot_save(name))
+            refresh_list()
+
+        def do_load():
+            name = selected()
+            if name is None:
+                status_var.set('pick a snapshot to load')
+                return
+            status_var.set(model.snapshot_load(name))
+            play_btn.configure(text='Play' if model.paused else 'Pause')
+            refresh_list()
+
+        def do_delete():
+            name = selected()
+            if name is None:
+                status_var.set('pick a snapshot to delete')
+                return
+            status_var.set(model.snapshot_delete(name))
+            refresh_list()
+
+        def do_rollback():
+            status_var.set(model.snapshot_rollback())
+            play_btn.configure(text='Play' if model.paused else 'Pause')
+            refresh_list()
+
+        refresh_list()
+        save_row = tk.Frame(win)
+        save_row.pack(fill='x', padx=8, pady=4)
+        tk.Label(save_row, text='New snapshot:', anchor='w').pack(
+            side='left')
+        name_var = tk.StringVar()
+        tk.Entry(save_row, textvariable=name_var, width=20).pack(
+            side='left', padx=4)
+        tk.Button(save_row, text='Save', width=8,
+                  command=do_save).pack(side='left', padx=2)
+        btns = tk.Frame(win)
+        btns.pack(fill='x', padx=8, pady=(4, 8))
+        tk.Button(btns, text='Load', width=8,
+                  command=do_load).pack(side='left', padx=2)
+        tk.Button(btns, text='Delete', width=8,
+                  command=do_delete).pack(side='left', padx=2)
+        tk.Button(btns, text='Rollback to last known good', width=26,
+                  command=do_rollback).pack(side='left', padx=2)
+        tk.Button(btns, text='Refresh', width=8,
+                  command=do_refresh).pack(side='left', padx=2)
 
     def do_settings():
         settings = model.settings_show()
@@ -379,6 +579,7 @@ def build_window(model):
     tk.Button(bar, text='Screenshot', width=10, command=do_shot).pack(side='left', padx=2)
     tk.Button(bar, text='Status', width=8, command=do_status).pack(side='left', padx=2)
     tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
+    tk.Button(bar, text='Snapshots', width=10, command=do_snapshots).pack(side='left', padx=2)
     tk.Button(bar, text='Settings', width=8, command=do_settings).pack(side='left', padx=2)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
@@ -387,9 +588,10 @@ def build_window(model):
     pane.pack(fill='both', expand=True, padx=8, pady=(0, 8))
     log_line('Sweet Runner — transport bar over sweet-runner.py, '
              'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
-    log_line('Settings panel over sweet-settings.py; Snapshots / Files '
-             'are later build-order steps; this skeleton only promises '
-             'the buttons it shows.')
+    log_line('Settings panel over sweet-settings.py; Snapshots panel '
+             'over sweet-runner.py snapshot-*; Files is a later '
+             'build-order step; this skeleton only promises the '
+             'buttons it shows.')
     return root
 
 
@@ -420,6 +622,7 @@ def main():
         print('status ->', model.status())
         print('screenshot ->', model.screenshot())
         print('log bundle ->', model.log_bundle())
+        print('snapshots list ->', model.snapshots_list())
         print('settings show ->', model.settings_show())
         print('settings qemu-args ->', model.settings_qemu_args())
         print('reset ->', model.reset())
