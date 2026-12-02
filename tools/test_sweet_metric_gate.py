@@ -80,6 +80,27 @@ def main():
     check('the gate prints ASCII only (Windows console)', not bad,
           f'non-ASCII: {[hex(ord(c)) for c in bad]}' if bad else 'ascii')
 
+    # 7. an unmeasured SAFETY metric fails but is NOT called a regression:
+    # run 46870937857 died at startup (bad -chardev), sweetlog.txt never
+    # existed, so hfs_errors was unmeasured - and the gate printed
+    # "regressed > 20% vs baseline: hfs_errors", which no one measured.
+    # The summary must say "not measured", never "regressed", for it.
+    rc, out = run_gate({'panic_count': 0})
+    summary = [l for l in out.splitlines() if l.startswith('metric-gate: FAIL')]
+    check('an unmeasured safety metric is reported as not measured, not a regression',
+          rc != 0 and summary and 'not measured' in summary[0]
+          and 'regressed' not in ' '.join(summary),
+          f'rc={rc} - summary: {summary}')
+
+    # 8. a real regression is still called a regression (check 7 must not
+    # have softened the summary for a measured count above baseline)
+    rc, out = run_gate(dict(same, hfs_errors=3))
+    summary = [l for l in out.splitlines() if l.startswith('metric-gate: FAIL')]
+    check('a measured safety count above baseline is still called a regression',
+          rc != 0 and summary and 'regressed' in summary[0]
+          and 'hfs_errors' in summary[0],
+          f'rc={rc} - summary: {summary}')
+
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1
