@@ -191,6 +191,13 @@ jobs:
             echo 'no sweetbridge binary -- skipping the bridge install'
             sudo python3 tools/sweet-root-tweaks.py /mnt/iosroot
           fi
+          # Issue #5: does this kernel collection ship any USB-Ethernet
+          # driver at all? A kext (AppleUSBEthernet family) or a DEXT
+          # decides whether the usb-net test can ever bind. Logged only:
+          # no driver here is a finding, not a build failure.
+          echo '--- ethernet drivers in the staged rootfs (issue #5) ---'
+          sudo ls /mnt/iosroot/System/Library/Extensions/ | grep -i -E 'ethernet|usb.*net' || echo 'no ethernet kext in /System/Library/Extensions'
+          sudo grep -r -l -i 'USBEthernet' /mnt/iosroot/System/Library/DriverExtensions/ 2>/dev/null || echo 'no USBEthernet in /System/Library/DriverExtensions'
           sudo umount /mnt/iosroot
           rm -rf "$BIG"/dmgs
           df -h "$BIG"
