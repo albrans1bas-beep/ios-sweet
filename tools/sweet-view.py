@@ -53,9 +53,14 @@ def grab(qs, holder, raw_path):
         raise OSError('no QMP session')
     try:
         sess[1]('stop')
-        sess[1]('pmemsave', val=qs.FB_BASE, size=qs.FB_STRIDE * qs.FB_H,
-                filename=raw_path)
-        sess[1]('cont')
+        try:
+            sess[1]('pmemsave', val=qs.FB_BASE, size=qs.FB_STRIDE * qs.FB_H,
+                    filename=raw_path)
+        finally:
+            # the guest must never be left stopped: a failed pmemsave
+            # used to freeze it until the next tick's grab happened to
+            # succeed (sweet-shot.py already resumes on error)
+            sess[1]('cont')
     finally:
         try:
             sess[0].close()
@@ -119,11 +124,11 @@ class Input:
             events.append({'type': 'btn', 'data': {'down': down, 'button': 'left'}})
         # device=: QMP needs the graphics device that owns a QemuConsole
         # (qemu-sweet.py --gpu); naming the tablet is rejected.
-        self.call('input-send-event', events=events, device='sweetgpu')
+        return self.call('input-send-event', events=events, device='sweetgpu')
 
     def key(self, qcode):
-        self.call('send-key', keys=[{'type': 'qcode', 'data': qcode}],
-                  **{'hold-time': 100})
+        return self.call('send-key', keys=[{'type': 'qcode', 'data': qcode}],
+                         **{'hold-time': 100})
 
     def close(self):
         pass
