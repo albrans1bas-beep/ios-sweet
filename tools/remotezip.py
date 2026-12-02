@@ -8,14 +8,32 @@ Members are streamed to disk in chunks (multi-GB DMGs never sit in RAM), a
 partial download resumes from where it stopped, and the zip CRC-32 is
 checked before the file gets its final name.
 """
-import os, struct, subprocess, sys, zlib
+import os, shutil, struct, subprocess, sys, zlib
+
+
+def _windows_batch(argv):
+    """On Windows, route a helper that resolves to a .bat/.cmd through cmd /c.
+
+    CreateProcess cannot execute a .bat at all, and it finds
+    System32\\curl.exe before PATH, so a fake `curl` installed as curl.bat
+    on PATH is never called (the host-tools-windows sweep showed the CLI
+    list checks failing with empty output). cmd resolves the helper the
+    way a Windows user expects: PATH order with PATHEXT. A real .exe
+    helper comes back unchanged, so production behaviour is identical.
+    """
+    found = shutil.which(argv[0])
+    if found and found.lower().endswith(('.bat', '.cmd')):
+        return ['cmd', '/c', found] + argv[1:]
+    return argv
 
 
 # curl rather than urllib: urllib hangs on this host's broken IPv6 route to
 # Apple's CDN, curl falls back to IPv4.
 def curl(*args):
-    return subprocess.run(['curl', '-sfL', '--max-time', '300', *args],
-                          check=True, capture_output=True).stdout
+    argv = ['curl', '-sfL', '--max-time', '300', *args]
+    if os.name == 'nt':
+        argv = _windows_batch(argv)
+    return subprocess.run(argv, check=True, capture_output=True).stdout
 
 
 def get(url, start, end):
