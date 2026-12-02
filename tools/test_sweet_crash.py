@@ -26,7 +26,12 @@ the rules that matter:
     are all left alone, and non-CRASH lines pass through unchanged;
   * the report comes from stdin or from the file named as the third
     argument, with the same output either way; a normal run exits 0,
-    no arguments and a missing report file both exit nonzero.
+    no arguments and a missing report file both exit nonzero;
+  * on Windows the `ipsw` helper goes through cmd /c when it resolves
+    to a .bat/.cmd - CreateProcess cannot execute a .bat at all, which
+    is why every a2s check failed on the windows-latest sweep (the tool
+    died with FileNotFoundError and the fake was never called); a real
+    .exe helper is left alone, and a2s() itself takes the Windows branch.
 
 Run: python tools/test_sweet_crash.py
 Exit status is 0 when every check passes. No guest, no QEMU - a fake
@@ -34,6 +39,7 @@ Exit status is 0 when every check passes. No guest, no QEMU - a fake
 fake ships as both a POSIX script and an ipsw.bat).
 """
 import ast
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -42,6 +48,10 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-crash.py')
+
+_spec = importlib.util.spec_from_file_location('sweet_crash', TOOL)
+sweet_crash = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sweet_crash)
 
 CACHE = '/nonexistent/dyld_shared_cache_arm64'
 ROOT = '/nonexistent/root'
@@ -295,6 +305,57 @@ def main():
                            capture_output=True, text=True, env=fake.env)
         check('missing report file exits nonzero', r.returncode != 0,
               f'rc={r.returncode}')
+
+        # 22-25. On Windows the `ipsw` helper must go through cmd /c when
+        # it resolves to a .bat/.cmd: CreateProcess cannot execute a .bat
+        # at all, so the fake ipsw.bat on PATH was never called (the
+        # host-tools-windows sweep showed every a2s check failing with
+        # calls=[] and the tool dying with FileNotFoundError).
+        batch = getattr(sweet_crash, '_windows_batch', None)
+        real_which = shutil.which
+        try:
+            shutil.which = lambda name: 'C:\\fake\\ipsw.bat'
+            check('_windows_batch routes a .bat helper through cmd /c',
+                  batch is not None and batch(['ipsw', 'dyld', 'a2s', 'c', '0x1']) ==
+                  ['cmd', '/c', 'C:\\fake\\ipsw.bat', 'dyld', 'a2s', 'c', '0x1'])
+            shutil.which = lambda name: 'C:\\tools\\ipsw.exe'
+            check('_windows_batch leaves a real .exe helper alone',
+                  batch is not None and batch(['ipsw', 'dyld', 'a2s', 'c', '0x1']) ==
+                  ['ipsw', 'dyld', 'a2s', 'c', '0x1'])
+            shutil.which = lambda name: None
+            check('_windows_batch leaves argv alone when no helper is found',
+                  batch is not None and batch(['ipsw', 'dyld', 'a2s', 'c', '0x1']) ==
+                  ['ipsw', 'dyld', 'a2s', 'c', '0x1'])
+        finally:
+            shutil.which = real_which
+        # Wiring: a2s() itself takes the Windows branch.
+        old_name, old_run = os.name, sweet_crash.subprocess.run
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen['argv'] = argv
+
+            class R:
+                stdout = '0x180000100: sym_0x180000100\n'
+            return R()
+
+        try:
+            os.name = 'nt'
+            shutil.which = lambda name: 'C:\\fake\\ipsw.bat'
+            sweet_crash.subprocess.run = fake_run
+            try:
+                sym = sweet_crash.a2s(CACHE, 0x180000100)
+                wired = (seen.get('argv') ==
+                         ['cmd', '/c', 'C:\\fake\\ipsw.bat', 'dyld', 'a2s',
+                          CACHE, '0x180000100'] and sym == 'sym_0x180000100')
+            except Exception:
+                wired = False
+            check('a2s() on Windows routes a .bat helper through cmd /c',
+                  wired, repr(seen.get('argv')))
+        finally:
+            os.name = old_name
+            sweet_crash.subprocess.run = old_run
+            shutil.which = real_which
     finally:
         fake.cleanup()
 
