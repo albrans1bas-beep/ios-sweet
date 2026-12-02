@@ -15,13 +15,32 @@ with `ipsw dyld a2s`; addresses in the main binary are shown as offsets
 from its Mach-O header (address - mh + 0x100000000, the binary's own
 vmaddr) for llvm-objdump of ROOT's executable.
 """
-import re, subprocess, sys
+import os, re, shutil, subprocess, sys
 
 CACHE_LO, CACHE_HI = 0x180000000, 0x300000000
 
 
+def _windows_batch(argv):
+    """On Windows, route a helper that resolves to a .bat/.cmd through cmd /c.
+
+    CreateProcess cannot execute a .bat at all, so a fake `ipsw` installed
+    as ipsw.bat on PATH is never called - the host-tools-windows sweep
+    showed every a2s check failing with calls=[] and the tool dying with
+    FileNotFoundError. cmd resolves the helper the way a Windows user
+    expects: PATH order with PATHEXT. A real .exe helper comes back
+    unchanged, so production behaviour is identical.
+    """
+    found = shutil.which(argv[0])
+    if found and found.lower().endswith(('.bat', '.cmd')):
+        return ['cmd', '/c', found] + argv[1:]
+    return argv
+
+
 def a2s(cache, addr):
-    r = subprocess.run(['ipsw', 'dyld', 'a2s', cache, hex(addr)], capture_output=True, text=True)
+    argv = ['ipsw', 'dyld', 'a2s', cache, hex(addr)]
+    if os.name == 'nt':
+        argv = _windows_batch(argv)
+    r = subprocess.run(argv, capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith('0x')]
     return lines[-1].split(': ', 1)[1] if lines else '?'
 
