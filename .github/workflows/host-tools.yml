@@ -10,7 +10,7 @@ name: host-tools
 # test_sweet_boot_report.py, test_sweet_app_check.py,
 # test_sweet_metrics.py, test_sweet_soak_report.py,
 # test_sweet_sandbox_review.py, test_sweet_latency.py,
-# test_sweet_log.py, test_sweet_osk.py) only ever ran on the
+# test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -67,6 +67,12 @@ name: host-tools
 # pipe (dry-run, a real send, restart after the child dies) and the
 # Hide tap command with no display at all, plus the panel buttons
 # under xvfb, like the runner UI window test.
+# The log-bundle suite pins the W7 bundle tool the same way: which
+# extensions are collected and which are left out (the two ring .bin
+# files are the only .bin exception), the 64 MiB cap with its exact
+# boundary, the manifest's sizes/sha256s and missing-file list, the
+# zip contents byte for byte, and the 0/1/2 exit codes, against fake
+# run dirs only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -133,3 +139,5 @@ jobs:
         run: python3 tools/test_sweet_log.py
       - name: On-screen keyboard tests (61 checks, xvfb panel, no guest)
         run: xvfb-run -a python3 tools/test_sweet_osk.py
+      - name: Log bundle tests (21 checks, fake run dirs, no guest)
+        run: python3 tools/test_sweet_log_bundle.py
