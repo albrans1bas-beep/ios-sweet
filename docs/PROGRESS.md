@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (app-exec check tool prepared)
+**Last updated:** 2026-12-02 (app-exec check wired into the rootfs smoke gate)
 **Overall:** 26% (22 of 86 tasks done, 33 in progress)
 
 ## Recent results
@@ -66,6 +66,7 @@
 | 2026-12-02 | Licensing & packaging design prepared (W11): `docs/LICENSING.md` — component licence table (QEMU fork + apfs-fuse GPLv2, dynarmic BSD-0, lzfse BSD-3, our code unlicensed — no LICENSE file in the repo yet, verified 404), GPLv2 written-offer mechanism via the separate `ios-sweet-qemu` repo, Apple-bits hard line (user IPSW only, never redistributed), checksums + signed artifacts, and a release audit checklist that gates any release; owner decisions open: licence for our code, signing key holder | commit `2f9791c7` |
 | 2026-12-02 | Toolchain bridge entry point prepared (W8): `tools/sweetctl.py` — one command for the running guest (status, pause/resume, snapshots, shot, tap/swipe/long-press/back, type/key, logs, reset, settings) delegating to the sibling tools and propagating their exit codes; `launch` / `install` speak the JSON-line guest-bridge protocol over OUTDIR/bridge.sock and exit 2 until the guest-side helper (rung 2) exists. Tested locally with stubbed siblings (all 17 subcommands) and a fake bridge server | tool `f2ef9566` |
 | 2026-12-02 | App-exec check prepared (W9): `tools/sweet-app-check.py` — asserts the unlock → tap → app-exec chain from captured smoke logs (input reached: `SWEET INPUT: touch down`; app launched: `exec <App>`, default Preferences; framebuffer live: `SWEET FB: swap` as a warning); --json, --metrics reports app_launch_s, --app picks the app, stdin supported; exit 0 pass / 1 fail / 2 input error. Tested locally on stubbed logs (clean pass, missing exec/input fail correctly, wrong app fails, missing file and bad metrics JSON exit 2). Next step is wiring it into the rootfs.yml smoke as a gate | tool `7769780f` |
+| 2026-12-02 | App-exec check wired into the smoke as the M0 gate (W9): the rootfs.yml smoke step now runs `tools/sweet-app-check.py sweetlog.txt --app Preferences` instead of only grepping for `exec Preferences`; on a full run (secs ≥ 2400, where the tap drive runs) a missing touch or exec fails the build, on a short smoke it only reports. Tested locally (YAML parses; extracted gate snippet exits 0 with the chain, 1 without it on a full run, 0 on a short run) | workflow `1aedf3f3` |
 
 ---
 
@@ -77,7 +78,7 @@
 - [x] Unlock → tap Settings → **`exec Preferences` and the Settings UI drawn** (live7, 2026-12-01)
 - [ ] Pre-seed LaunchServices records ("warm image")
 - [ ] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc`
-- [~] CI gate: unlock → tap → assert `exec <App>` (input now reaches CI guests; the unlock gesture is the slow 60-step drag; checker tool ready: `tools/sweet-app-check.py`, CI wiring next)
+- [~] CI gate: unlock → tap → assert `exec <App>` (wired into rootfs.yml: `tools/sweet-app-check.py` fails a full run when the touch or exec is missing, reports only on short smokes; awaiting a full run to prove it green)
 - [ ] Boot-to-UI ≤ 12 min measured on x86
 
 ## S1 — free wins (milestone)
