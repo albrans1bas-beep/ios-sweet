@@ -118,6 +118,11 @@ def main():
                     help='the ring accumulates history, so a stale `exec App` can satisfy '
                          'a presence check. This requires one MORE exec after the tap than '
                          'before it (use it when the state is known, e.g. a fresh snapshot)')
+    ap.add_argument('--home-band', default='20:45', metavar='LO:HI',
+                    help='lit%% range that counts as the home screen. The snapshot the gate '
+                         'resumes from must be in this band (unlocked, no app drawing); '
+                         'otherwise "cold launch" means nothing - see issue #1. Empty string '
+                         'disables the check.')
     ap.add_argument('--unlock-timeout', type=float, default=90.0)
     ap.add_argument('--tap-timeout', type=float, default=60.0)
     ap.add_argument('--outdir', default=r'D:\ios\run\m0test')
@@ -141,6 +146,15 @@ def main():
         return summarise(fails)
     check('panel has content before the gesture (not a black screen)',
           sig0[1] > 1.0, f'{sig0[1]:.1f}% lit')
+    if a.home_band:
+        lo, hi = (float(v) for v in a.home_band.split(':'))
+        in_band = lo <= sig0[1] <= hi
+        check(f'the starting state looks like the home screen ({a.home_band})',
+              in_band,
+              f'{sig0[1]:.1f}% lit' + ('' if in_band else
+              ' - the snapshot must be unlocked, on the home screen, with the target '
+              'app never launched (issue #1: a warm state makes a cold-launch '\
+              'assertion meaningless)'))
 
     # 2. unlock / home gesture
     tx, ty = (int(v) for v in a.tap.split(','))
