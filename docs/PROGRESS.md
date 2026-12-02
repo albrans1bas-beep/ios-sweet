@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5)
 **Overall:** 30% (27 of 89 tasks done, 40 in progress)
 
 ## Recent results
@@ -89,6 +89,7 @@
 | 2026-12-02 | CI smoke bridge ping gate prepared (W8 rung 2, checklist item 5, report-only stage): rootfs.yml smoke now attaches `--bridge`, pings with `sweetctl ping` while QEMU is alive (before `wait $QPID`), writes `qemu-out/bridge-ping.txt` (`answered` / `no-answer` / `no-channel`) and never fails the build; the Metric gate step records `bridge_ping` in `metrics.json` (a string value, so the gate skips it). Tested locally (14 checks: no channel, a fake framed bridge answering, a listener that never answers — the 10 s ping timeout bounds the wait — plus the real Metric-gate block and the gate itself). Promote to a failing gate once the helper is installed and answering in a booted guest | workflow (rootfs.yml) + doc `docs/GUEST-BRIDGE.md` |
 | 2026-12-02 | Per-track performance expectations prepared (W10): `docs/PERFORMANCE-EXPECTATIONS.md` — targets vs measured per track (A/S1–S4, B, H) from the PLAN-V2 §5 ladder, the measured baseline (boot 2280 s, tap 9700 ms, app launch 18.9 s), and honest limits (no GPU on x86, no pinch, no B/C numbers until a boot test runs). Every number verified against PLAN-V2, `docs/PERFORMANCE.md` and `docs/metrics-baseline.json` before push; targets are labelled targets per the §7 no-projections rule | doc `561ce1a8` |
 | 2026-12-02 | Legal notice prepared (W10): `docs/LEGAL-NOTICE.md` — the short user-facing notice for the runner's About box and installer (not affiliated with Apple; no Apple software shipped, image built from the user's own IPSW; our code proprietary, all rights reserved; QEMU fork GPLv2 with written source offer; dynarmic BSD-0, lzfse BSD-3, apfs-fuse GPLv2; signed releases, key fingerprint 9A433AEE78EDD38218A5C6B843142DDDF524E033; no warranty; honest limits — no GPU on x86, no pinch, scroll/resume unmeasured, track B/C unmeasured). Every claim verified against `docs/LICENSING.md`, `docs/PERFORMANCE-EXPECTATIONS.md` and PLAN-V2 §2 before push; full licensing design stays in `docs/LICENSING.md` | doc `1a09c3b0` |
+| 2026-12-02 | On-screen keyboard panel prepared (W5): `tools/sweet-osk.py` — standalone Tkinter panel (QWERTY, latching shift / double-tap caps lock, 123 + #+= symbol pages, arrows, hold-to-repeat on backspace/arrows, Hide taps outside the field via `sweet-input.py`) piping key names into `sweet-keys.py --stdin`; `sweet-keys.py --stdin` now holds shift inside one send-key call for capitals (`A`) and shifted symbols (`!`) and accepts explicit combos (`shift+a`) — before, a capital via --stdin silently typed lowercase and `!` was rejected. Tested locally (20 checks: model state machine, stubbed QMP session, real subprocess pipe, Tk panel under xvfb; the tests caught 3 real bugs: KEYMAP shadowing capitals, `+` split on itself, stale button after a page rebuild). Still unproven in a booted guest: typing into Notes / Settings search, Hide tap position | tool `b1d484a5`; keys `0009b38a` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -204,7 +205,7 @@
 
 - [x] Viewer mouse → guest touch (fixed 2026-12-01)
 - [x] Swipe unlock, taps, home/power/volume keys
-- [~] On-screen keyboard
+- [~] On-screen keyboard (standalone panel `tools/sweet-osk.py` done — QWERTY + latching shift/caps, 123 + #+= pages, arrows, hold-to-repeat, Hide tap; pipes key names into `sweet-keys.py --stdin`; still unproven in a booted guest)
 - [~] Host keyboard passthrough
 - [~] Clipboard + drag-and-drop (host `clip-set` / `clip-get` and `file-put FILE [--name NAME]` in `sweetctl.py` over the framed bridge, tested against the real `sweetbridge.c` host-test build; guest side unproven in a booted guest — whether a root daemon can write `UIPasteboard` / `/var/mobile/Media`)
 - [~] Gesture polish (edge-back, long-press, pinch)
