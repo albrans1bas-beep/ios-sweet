@@ -226,7 +226,18 @@ a real bug, in-place NUL-termination of the header overwrote the
 first payload byte, fixed by copying the header). Still unproven in
 a booted guest: the Apple-only code (objc launch/clipboard) has not
 compiled yet — no macOS runner here — and the virtio-console `/dev`
-node is still unknown. Items 4–5 open.
+node is still unknown. Item 4 done: `tools/sweet-root-tweaks.py
+--install-bridge` (commit `62abac7f`) installs the compiled helper
+at `/usr/local/bin/sweetbridge` (0755, root) plus the LaunchDaemon
+plist `/Library/LaunchDaemons/com.sweet.bridge.plist` and the matching
+entry in the compiled launchd cache, keyed by the exact plist path
+like the mgprobe jobs; RunAtLoad only, no KeepAlive (the helper
+retries its device open internally); a missing binary or a cache with
+no LaunchDaemons parent fails the run instead of shipping a
+half-installed bridge; off by default, idempotent, tested on a fake
+root (28 checks). Whether launchd picks up a `/Library` job from the
+cache is still untested — the mgprobe repurpose pattern is the
+fallback. Item 5 (CI smoke ping gate) open.
 
 ## Verify in a booted guest (first test)
 
