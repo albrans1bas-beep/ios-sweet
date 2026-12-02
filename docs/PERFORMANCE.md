@@ -26,8 +26,11 @@ Expected: 15–40 % overall if the distro build is as unhealthy as Linaro's.
 
 ## 2. TCG knobs that cost nothing
 
-- `-accel tcg,thread=multi,tb-size=4096` (we run 2048 today; the laptop has
-  the RAM for 4 GiB of translation cache).
+- `-accel tcg,thread=multi,tb-size=4096` — requested 4096, but QEMU 11.1.3
+  silently clamps the code-gen buffer to 2048 MiB on x86-64 hosts, so we
+  run 2048 today; the full 4 GiB only takes effect on ARM64 hosts
+  (see `docs/TCG-TUNING.md` §3; the launcher passes the effective size
+  and says so on one line).
 - Never enable `-icount` (it forces single-threaded TCG).
 - `-accel tcg,split-wx=off` on Windows if the build supports it (single RWX
   mapping, fewer mprotect flushes).
