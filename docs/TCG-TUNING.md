@@ -57,14 +57,32 @@ of host RAM on top of guest RAM, which the target laptop can afford; on a
 smaller host `--tb-size` turns it down. The A/B in §5 is what confirms or
 revises it.
 
-**Open question — the 2 GiB ceiling.** The same launcher comment says
-"2 GiB is x86-64's maximum", yet the launcher passes 4096. Before
-trusting the number, verify what QEMU actually allocates: read the
-effective size from the QEMU build we ship (`qemu-build.yml`, QEMU
-11.1.3) — either from its source (`accel/tcg/` code-gen buffer sizing)
-or from a running QEMU's log — and record whether 4096 is honoured or
-silently clamped to 2048. If it is clamped, the A/B in §5 must test
-2048 vs 1024, not 4096 vs 2048, and the comment must be fixed to say so.
+**Verified 2026-12-02 — the 2 GiB ceiling is real, and the clamp is
+silent.** Read from the QEMU source we ship (`qemu-build.yml`, QEMU
+11.1.3):
+
+- `tcg/x86_64/tcg-target.h:57`: `#define MAX_CODE_GEN_BUFFER_SIZE
+  (2 * GiB)` on x86-64. The cap exists because the buffer must fit in
+  the range of the host's direct branches, as used by TCG's `goto_tb`
+  (`tcg/region.c:890-897`).
+- `tcg/region.c:1445-1449` (`tcg_region_init`): if the requested size
+  exceeds the cap, it is clamped to the cap — **with no warning**,
+  so nothing in the QEMU log reveals it. `tcg_set_tb_size`
+  (`accel/tcg/tcg-all.c:408-430`) stores the requested value
+  unvalidated; the clamp happens later, at init.
+- `tcg/aarch64/tcg-target.h:30`: `#define MAX_CODE_GEN_BUFFER_SIZE
+  ((size_t)-1)` — effectively unlimited. On an ARM64 host (tracks B/H)
+  the full 4096 MiB is honoured.
+
+So on the x86-64 Windows laptop the launcher has been requesting 4096
+and QEMU has been running 2048 all along — which is why
+`docs/PERFORMANCE.md` §2 says "we run 2048 today". The launcher now
+passes the effective size itself (`tools/qemu-sweet.py`:
+`effective_tb_size()`) and prints one line when it clamps, so the
+command line is honest and the user is told. `sweet-settings.py`
+still accepts up to 16384 MiB; values above 2048 are clamped the same
+way on x86-64. The A/B in §5 now tests 2048 vs 1024 on x86-64 — 4096
+vs 2048 would have compared 2048 against itself.
 
 ## 4. The other knobs
 
@@ -100,7 +118,7 @@ exist:
 
 | Knob to vary | Values | Metric to watch |
 | --- | --- | --- |
-| `tb-size` | 1024 / 2048 / 4096 / 8192 | `boot_to_home`, `tap_latency_ms`, `app_launch_s` |
+| `tb-size` | 1024 / 2048 on x86-64 (4096 / 8192 only differ on aarch64 hosts, where there is no 2 GiB cap — §3) | `boot_to_home`, `tap_latency_ms`, `app_launch_s` |
 | `--smp` (+ guest `cpus=N`) | 1 / 2 | `boot_to_home`, `scroll_fps` |
 | `thread=` | default / `multi` (explicit) | no change expected; confirms the default |
 | `split-wx` (Windows) | on / off | `boot_to_home` |
@@ -138,5 +156,10 @@ exist:
 - `docs/metrics-baseline.json` (S1 baseline numbers)
 - `docs/QEMU-FORK.md` (vphone TCG work in the fork)
 - QEMU `qemu-options.hx` (`tb-size`, `thread=single|multi`)
+- QEMU 11.1.3 source: `tcg/x86_64/tcg-target.h:57`
+  (`MAX_CODE_GEN_BUFFER_SIZE (2 * GiB)`), `tcg/aarch64/tcg-target.h:30`
+  (unlimited), `tcg/region.c:1445-1449` (silent clamp in
+  `tcg_region_init`), `accel/tcg/tcg-all.c:408-430` (`tcg_set_tb_size`
+  stores the value unvalidated)
 - QEMU commit `600e17b26` ("accel/tcg: increase default code gen buffer
   size for 64 bit", QEMU 5.0)
