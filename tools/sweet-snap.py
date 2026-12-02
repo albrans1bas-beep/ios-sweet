@@ -18,8 +18,12 @@ cold boot.  The snapshot lives in OUTDIR/rootfs-overlay.qcow2: keep that file
 import argparse
 import json
 import os
+import re
 import socket
 import sys
+
+
+NAME_RE = re.compile(r'^[A-Za-z0-9._-]{1,63}$')
 
 
 def parse_ep(s):
@@ -79,6 +83,12 @@ def main():
 
     if a.action != 'list' and not a.name:
         sys.exit('a snapshot name is required')
+    if a.name is not None and not NAME_RE.match(a.name):
+        # The name goes into an HMP command line, so whitespace and separators
+        # are not merely ugly: QEMU answers "extraneous characters at the end of
+        # line" and the user sees a monitor error for what is a naming mistake.
+        sys.exit(f'sweet-snap: invalid snapshot name {a.name!r}: use letters, digits, '
+                 'dot, dash and underscore (max 63 chars)')
     sock, cmd = session(parse_ep(a.mon or '.'))
     try:
         if a.action == 'list':

@@ -47,6 +47,10 @@ jobs:
         shell: pwsh
         run: python tools/test_sweet_metric_gate.py
 
+      - name: snapshot suite (issue #1 - savevm is on the gate's critical path)
+        shell: pwsh
+        run: python tools/test_sweet_snap.py
+
       - name: upload the suite log
         if: always()
         uses: actions/upload-artifact@v4
