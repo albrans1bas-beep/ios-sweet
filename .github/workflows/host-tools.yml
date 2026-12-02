@@ -25,7 +25,8 @@ name: host-tools
 # test_sweet_extract_os_dmgs.py,
 # test_sweet_unpack_bootv2.py,
 # test_sweet_patch_ios_dsc.py, test_sweetctl.py,
-# test_sweet_ringprobe.py, test_sweet_gen_patches.py) only ever ran on the
+# test_sweet_ringprobe.py, test_sweet_gen_patches.py,
+# test_sweet_usbnet.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -237,6 +238,17 @@ name: host-tools
 # a panel default that is not 1125, a missing define or vin_scale, a
 # missing source file) all exiting 1 with one line and no traceback —
 # against fake sources in a temp dir only, so it runs on Windows too.
+# The usbnet suite pins the host side of the phone's USB Ethernet the
+# same way: the wait for the CDC-ECM interface (a late interface costs
+# one `sleep 1` per poll, an interface already there costs none), the
+# ifname from the matching `ip -o link` line (@if2 cut off, other
+# interfaces and an uppercase MAC not confusing it), the bring-up
+# (`nmcli dev set ... managed no`, then `sudo ip addr replace
+# 192.168.7.1/24` and `sudo ip link set ... up`, in order), the stderr
+# report, and the log stream (`nc -ukl 5140` to stdout, appended to
+# LOGFILE when given, an unwritable log file failing loudly) — against
+# fake `ip` / `nmcli` / `sudo` / `nc` / `sleep` on PATH. The tool is
+# Linux-only, so this suite runs on ubuntu-latest here, not on Windows.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -357,3 +369,5 @@ jobs:
         run: python3 tools/test_sweetctl.py
       - name: Patch generator tests (25 checks, fake xnu files, no guest)
         run: python3 tools/test_sweet_gen_patches.py
+      - name: USB Ethernet tests (18 checks, fake ip/nmcli/sudo/nc, no guest)
+        run: python3 tools/test_sweet_usbnet.py
