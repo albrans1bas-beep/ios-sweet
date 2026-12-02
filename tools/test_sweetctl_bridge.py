@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Test sweetctl.py bridge framing against a fake framed bridge server.
 
+The bridge is TCP loopback only (issue #6): the fake servers bind
+127.0.0.1 on a free port and sweetctl gets tcp:host:port, the same
+wire a Windows box uses — no Unix socket anywhere in this file, so
+the suite runs on Windows instead of crashing on AF_UNIX.
+
 Covers GUEST-BRIDGE.md checklist item 2 (length-prefixed frames):
   1. ping round-trip returns the version, exit 0
   2. launch pings first, then launches, exit 0
   3. install of a small file: one chunk, bytes reassemble, exit 0
   4. install of a 150 KiB file: 3 chunks, per-chunk sha256 verified, exit 0
   5. install of a directory: zipped, valid zip with the dir's files, exit 0
-  6. missing socket: exit 2 (bridge not installed yet)
+  6. no listener: exit 2 (bridge not installed yet)
   7. old JSON-line server (no length prefix): exit 2 (framing mismatch)
   8. helper error on launch: exit 1
   9. helper error on a chunk ack: install exits 1
@@ -20,7 +25,9 @@ Covers GUEST-BRIDGE.md checklist item 2 (length-prefixed frames):
  14. file-put missing file / directory / bad --name: exit 1, nothing sent
  15. file-put helper chunk error / wrong whole-file sha256 in the final
      ack: exit 1
- 16. file-put against the REAL sweetbridge.c host-test build: a .txt lands
+ 16. no AF_UNIX in sweetctl.py (issue #6 acceptance 4, enforced here)
+ 17. --bridge with a non-tcp value is refused, exit 2
+ 18. file-put against the REAL sweetbridge.c host-test build: a .txt lands
      in Media/Downloads and a .jpg in Media, both byte-identical
 Run: python3 test_sweetctl_bridge.py
 """
@@ -67,9 +74,8 @@ class FakeBridge(threading.Thread):
     """A framed bridge server. mode: 'ok' | 'launch-error' | 'chunk-error'
     | 'bad-final-sha'."""
 
-    def __init__(self, sock_path, mode='ok'):
+    def __init__(self, mode='ok'):
         super().__init__(daemon=True)
-        self.sock_path = sock_path
         self.mode = mode
         self.commands = []          # cmds seen, in order
         self.received = b''         # reassembled install payload
@@ -78,10 +84,16 @@ class FakeBridge(threading.Thread):
         self.fileput_name = None
         self.fileput_path = None
         self.stop = False
+        # TCP loopback on a free port (issue #6): the same wire a
+        # Windows box uses. Bound here so the endpoint is known
+        # before the thread starts.
+        self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._srv.bind(('127.0.0.1', 0))
+        self.port = self._srv.getsockname()[1]
+        self.endpoint = f'tcp:127.0.0.1:{self.port}'
 
     def run(self):
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        srv.bind(self.sock_path)
+        srv = self._srv
         srv.listen(5)
         srv.settimeout(0.5)
         while not self.stop:
@@ -158,14 +170,16 @@ class FakeBridge(threading.Thread):
 class JsonLineBridge(threading.Thread):
     """An old-style server: answers with a bare JSON line, no framing."""
 
-    def __init__(self, sock_path):
+    def __init__(self):
         super().__init__(daemon=True)
-        self.sock_path = sock_path
         self.stop = False
+        self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._srv.bind(('127.0.0.1', 0))
+        self.port = self._srv.getsockname()[1]
+        self.endpoint = f'tcp:127.0.0.1:{self.port}'
 
     def run(self):
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        srv.bind(self.sock_path)
+        srv = self._srv
         srv.listen(5)
         srv.settimeout(0.5)
         while not self.stop:
@@ -189,15 +203,23 @@ def run_ctl(tmp, *args, bridge=None):
 def main():
     tmp = tempfile.mkdtemp(prefix='sweetctl-test-')
     try:
-        sock = os.path.join(tmp, 'bridge.sock')
-        fake = FakeBridge(sock)
+        fake = FakeBridge()
         fake.start()
 
-        r = run_ctl(tmp, 'ping', bridge=sock)
+        # Acceptance 4 (issue #6): no unix-socket reference left in the
+        # product path — grep-able, enforced by the suite itself.
+        with open(SWEETCTL, encoding='utf-8') as f:
+            ctl_src = f.read()
+        check('no AF_UNIX in sweetctl.py', 'AF_UNIX' not in ctl_src)
+        check('sweetctl.py takes a tcp endpoint',
+              'tcp:host:port' in ctl_src and 'bridge.txt' in ctl_src)
+
+        r = run_ctl(tmp, 'ping', bridge=fake.endpoint)
         check('ping exit 0 + version', r.returncode == 0 and 'version 1' in r.stdout, r.stdout.strip())
 
         fake.commands.clear()
-        r = run_ctl(tmp, 'launch', 'com.apple.Preferences', bridge=sock)
+        r = run_ctl(tmp, 'launch', 'com.apple.Preferences',
+                    bridge=fake.endpoint)
         check('launch exit 0', r.returncode == 0 and 'launched com.apple.Preferences' in r.stdout, r.stdout.strip())
         check('launch pinged first', fake.commands[:2] == ['ping', 'launch'], str(fake.commands))
 
@@ -206,7 +228,7 @@ def main():
             f.write(b'hello sweet\n')
         fake.commands.clear()
         fake.received = b''
-        r = run_ctl(tmp, 'install', small, bridge=sock)
+        r = run_ctl(tmp, 'install', small, bridge=fake.endpoint)
         check('install small file exit 0', r.returncode == 0, r.stdout.strip() + r.stderr.strip())
         check('install small file bytes reassembled', fake.received == b'hello sweet\n')
         check('install small file name', fake.install_name == 'hello.txt', str(fake.install_name))
@@ -218,7 +240,7 @@ def main():
             f.write(big_data)
         fake.commands.clear()
         fake.received = b''
-        r = run_ctl(tmp, 'install', big, bridge=sock)
+        r = run_ctl(tmp, 'install', big, bridge=fake.endpoint)
         check('install 150 KiB file exit 0', r.returncode == 0, r.stdout.strip() + r.stderr.strip())
         check('install 150 KiB bytes reassembled', fake.received == big_data)
         n_install_frames = [c for c in fake.commands if c == 'install']
@@ -233,7 +255,7 @@ def main():
             f.write('binary')
         fake.commands.clear()
         fake.received = b''
-        r = run_ctl(tmp, 'install', appdir, bridge=sock)
+        r = run_ctl(tmp, 'install', appdir, bridge=fake.endpoint)
         check('install directory exit 0', r.returncode == 0, r.stdout.strip() + r.stderr.strip())
         check('install directory name is zip', fake.install_name == 'Foo.app.zip',
               str(fake.install_name))
@@ -246,39 +268,52 @@ def main():
         fake.stop = True
         fake.join(timeout=2)
 
-        r = run_ctl(tmp, 'ping', bridge=os.path.join(tmp, 'nope.sock'))
-        check('missing socket exit 2', r.returncode == 2, f'exit={r.returncode}')
+        # A free port with nothing listening on it: connection refused.
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.bind(('127.0.0.1', 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        r = run_ctl(tmp, 'ping', bridge=f'tcp:127.0.0.1:{dead_port}')
+        check('no listener exit 2', r.returncode == 2, f'exit={r.returncode}')
 
-        lsock = os.path.join(tmp, 'old.sock')
-        old = JsonLineBridge(lsock)
+        # No bridge.txt either: plain `ping` with no --bridge exits 2
+        # with the rung-2 note instead of inventing a socket path.
+        r = run_ctl(tmp, 'ping')
+        check('no endpoint exit 2', r.returncode == 2
+              and 'bridge.txt' in r.stderr, f'exit={r.returncode}')
+
+        # A unix value is refused, not silently reinterpreted.
+        r = run_ctl(tmp, 'ping', bridge='unix:/tmp/bridge.sock')
+        check('unix --bridge refused, exit 2', r.returncode == 2
+              and 'tcp:host:port' in r.stderr, f'exit={r.returncode}')
+
+        old = JsonLineBridge()
         old.start()
-        r = run_ctl(tmp, 'ping', bridge=lsock)
+        r = run_ctl(tmp, 'ping', bridge=old.endpoint)
         check('JSON-line server rejected, exit 2', r.returncode == 2, f'exit={r.returncode}')
         old.stop = True
         old.join(timeout=2)
 
-        esock = os.path.join(tmp, 'err.sock')
-        err = FakeBridge(esock, mode='launch-error')
+        err = FakeBridge(mode='launch-error')
         err.start()
-        r = run_ctl(tmp, 'launch', 'com.example.Nope', bridge=esock)
+        r = run_ctl(tmp, 'launch', 'com.example.Nope', bridge=err.endpoint)
         check('helper launch error exit 1', r.returncode == 1 and 'no such app' in r.stderr,
               f'exit={r.returncode} err={r.stderr.strip()}')
         err.stop = True
         err.join(timeout=2)
 
-        csock = os.path.join(tmp, 'chunk.sock')
-        cerr = FakeBridge(csock, mode='chunk-error')
+        cerr = FakeBridge(mode='chunk-error')
         cerr.start()
-        r = run_ctl(tmp, 'install', small, bridge=csock)
+        r = run_ctl(tmp, 'install', small, bridge=cerr.endpoint)
         check('helper chunk error exit 1', r.returncode == 1 and 'disk full' in r.stderr,
               f'exit={r.returncode} err={r.stderr.strip()}')
         cerr.stop = True
         cerr.join(timeout=2)
 
         # --- file-put (W5 drag-and-drop host side) ---
-        fake2 = FakeBridge(os.path.join(tmp, 'fp.sock'))
+        fake2 = FakeBridge()
         fake2.start()
-        fpsock = os.path.join(tmp, 'fp.sock')
+        fpsock = fake2.endpoint
         fake2.commands.clear()
         fake2.fileput_received = b''
         r = run_ctl(tmp, 'file-put', small, bridge=fpsock)
@@ -352,20 +387,18 @@ def main():
         check('file-put slash --name exit 1', r.returncode == 1,
               f'exit={r.returncode}')
 
-        fsock = os.path.join(tmp, 'fp-chunk.sock')
-        ferr = FakeBridge(fsock, mode='chunk-error')
+        ferr = FakeBridge(mode='chunk-error')
         ferr.start()
-        r = run_ctl(tmp, 'file-put', small, bridge=fsock)
+        r = run_ctl(tmp, 'file-put', small, bridge=ferr.endpoint)
         check('file-put helper chunk error exit 1',
               r.returncode == 1 and 'disk full' in r.stderr,
               f'exit={r.returncode} err={r.stderr.strip()}')
         ferr.stop = True
         ferr.join(timeout=2)
 
-        bsock = os.path.join(tmp, 'fp-badsha.sock')
-        bsha = FakeBridge(bsock, mode='bad-final-sha')
+        bsha = FakeBridge(mode='bad-final-sha')
         bsha.start()
-        r = run_ctl(tmp, 'file-put', small, bridge=bsock)
+        r = run_ctl(tmp, 'file-put', small, bridge=bsha.endpoint)
         check('file-put wrong whole-file sha256 exit 1',
               r.returncode == 1 and 'sha256' in r.stderr,
               f'exit={r.returncode} err={r.stderr.strip()}')
@@ -390,17 +423,26 @@ def main():
             if build.returncode == 0:
                 root = os.path.join(tmp, 'sb-root')
                 os.makedirs(root, exist_ok=True)
-                rsock = os.path.join(tmp, 'sb.sock')
+                # The host-test helper listens on TCP loopback now
+                # (issue #6), same as the fake servers above.
+                probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                probe.bind(('127.0.0.1', 0))
+                sb_port = probe.getsockname()[1]
+                probe.close()
+                sb_endpoint = f'tcp:127.0.0.1:{sb_port}'
                 env = dict(os.environ, SWEETBRIDGE_TEST_ROOT=root)
                 srv = subprocess.Popen(
-                    [sb_bin, rsock], env=env,
+                    [sb_bin, sb_endpoint], env=env,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 try:
                     for _ in range(50):
-                        if os.path.exists(rsock):
-                            break
-                        time.sleep(0.1)
-                    r = run_ctl(tmp, 'file-put', small, bridge=rsock)
+                        try:
+                            with socket.create_connection(
+                                    ('127.0.0.1', sb_port), timeout=0.2):
+                                break
+                        except OSError:
+                            time.sleep(0.1)
+                    r = run_ctl(tmp, 'file-put', small, bridge=sb_endpoint)
                     check('real helper file-put .txt exit 0',
                           r.returncode == 0, r.stdout.strip() + r.stderr.strip())
                     landed = os.path.join(
@@ -413,7 +455,7 @@ def main():
                             got = f.read()
                         check('real helper .txt byte-identical',
                               got == b'hello sweet\n')
-                    r = run_ctl(tmp, 'file-put', photo, bridge=rsock)
+                    r = run_ctl(tmp, 'file-put', photo, bridge=sb_endpoint)
                     check('real helper file-put .jpg exit 0',
                           r.returncode == 0, r.stdout.strip() + r.stderr.strip())
                     landed_jpg = os.path.join(
