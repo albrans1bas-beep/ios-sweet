@@ -23,7 +23,8 @@ name: host-tools
 # test_sweet_check_windows_baseline.py,
 # test_sweet_xnu_cc.py, test_sweet_check_exports.py,
 # test_sweet_extract_os_dmgs.py,
-# test_sweet_unpack_bootv2.py) only ever ran on the
+# test_sweet_unpack_bootv2.py,
+# test_sweet_patch_ios_dsc.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -209,6 +210,14 @@ name: host-tools
 # a missing file, bad magic, a short header, page_size 0 and a
 # truncated part — against fake boot images in a temp dir only, so it
 # runs on Windows too.
+# The patch-ios-dsc suite pins the original UIScreen DSC patcher the
+# same way: the stp and pacibsp prologues patching, the rerun and the
+# ret-first-word already-patched cases, junk files skipped and a
+# directory entry ignored, the vaddr found in the second subcache
+# file, the unknown-prologue refusal writing nothing, an invalid
+# mapping and a patch that would run past the file both failing
+# cleanly, and the usage errors — against fake dyld caches in a temp
+# dir only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -321,3 +330,5 @@ jobs:
         run: python3 tools/test_sweet_extract_os_dmgs.py
       - name: Unpack boot image tests (49 checks, fake boot images, no guest)
         run: python3 tools/test_sweet_unpack_bootv2.py
+      - name: Patch iOS DSC tests (39 checks, fake dyld caches, no guest)
+        run: python3 tools/test_sweet_patch_ios_dsc.py
