@@ -10,7 +10,8 @@ name: host-tools
 # test_sweet_boot_report.py, test_sweet_app_check.py,
 # test_sweet_metrics.py, test_sweet_soak_report.py,
 # test_sweet_sandbox_review.py, test_sweet_latency.py,
-# test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py) only ever ran on the
+# test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py,
+# test_sweet_reset.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -73,6 +74,13 @@ name: host-tools
 # boundary, the manifest's sizes/sha256s and missing-file list, the
 # zip contents byte for byte, and the 0/1/2 exit codes, against fake
 # run dirs only, so it runs on Windows too.
+# The reset suite pins the W7 reset-to-clean tool the same way: the
+# dry-run / --force contract, the collection rules (overlay name,
+# fb- / metrics-fb / sweetlog / qemu- prefixes, .png / .ppm / .bin
+# extensions), the run-dir guard and the 0/1/2 exit codes, against
+# fake run dirs only, so it runs on Windows too. It also pins that
+# payload.bin is never deleted - the .bin rule used to eat it, which
+# the tool's own docstring forbids.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -141,3 +149,5 @@ jobs:
         run: xvfb-run -a python3 tools/test_sweet_osk.py
       - name: Log bundle tests (21 checks, fake run dirs, no guest)
         run: python3 tools/test_sweet_log_bundle.py
+      - name: Reset tests (24 checks, fake run dirs, no guest)
+        run: python3 tools/test_sweet_reset.py
