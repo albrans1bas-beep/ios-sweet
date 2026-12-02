@@ -71,6 +71,10 @@ jobs:
         shell: pwsh
         run: python tools/test_sweet_input.py
 
+      - name: watchdog suite (W1 - the guest-hang watchdog, Python sleeper so it runs on Windows)
+        shell: pwsh
+        run: python tools/test_sweet_watchdog.py
+
       - name: upload the suite log
         if: always()
         uses: actions/upload-artifact@v4
