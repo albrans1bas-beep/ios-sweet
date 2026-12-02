@@ -20,8 +20,16 @@ def main():
     ap.add_argument('--block', type=int, default=4096)
     a = ap.parse_args()
     bs = a.block
-    size = os.path.getsize(a.new)
-    if os.path.getsize(a.old) != size or size % bs:
+    if bs <= 0:
+        print('--block must be positive', file=sys.stderr)
+        sys.exit(2)
+    try:
+        size = os.path.getsize(a.new)
+        old_size = os.path.getsize(a.old)
+    except OSError as e:
+        print(f'cannot read {e.filename}: {e.strerror}', file=sys.stderr)
+        sys.exit(2)
+    if old_size != size or size % bs:
         sys.exit('images must have the same size, a multiple of the block size')
     nblocks = size // bs
 
