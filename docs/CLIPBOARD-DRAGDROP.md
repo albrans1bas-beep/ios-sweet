@@ -45,6 +45,21 @@ the framed bridge, instead of a second tool over the same channel.
   them first). Tested locally (45 checks: fake framed bridge + the real
   `sweetbridge.c` host-test build — a `.txt` lands in Downloads and a
   `.jpg` in Media, both byte-identical).
+- Runner front end done (M3, LAUNCHER-UI.md build-order step 6): the
+  "Files" panel in `tools/sweet-runner-ui.py` (commit `4d750366`) is the
+  window over the same three `sweetctl` commands — file picker + "Send
+  to guest", clipboard entry + "Copy to guest" / "Paste from guest" —
+  on the runner's own `--mon` / `--outdir`, so it shares the one QMP
+  session and never opens a second monitor client. Every action pings
+  first: while the helper does not answer, the panel says "guest helper
+  not installed yet" and the buttons stay disabled. Tested locally
+  (113 checks in `tools/test_sweet_runner_ui.py`, commit `8338cd96`,
+  under xvfb — including a fake framed bridge end-to-end run against
+  the real `sweetctl.py`: a 70 KiB photo arrives byte-identical in
+  Media, a `.txt` in Downloads, clipboard round-trips text with a
+  newline). `clip-get` prints the text, so a paste loses
+  leading/trailing whitespace — the exact-bytes form stays `sweetctl
+  clip-get --out FILE`.
 - Still open, needs a booted guest: the helper itself is not yet running
   in a guest, so whether a root daemon can write `UIPasteboard` and
   `/var/mobile/Media` is unproven, and the verify steps below (paste in
