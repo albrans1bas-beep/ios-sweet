@@ -12,7 +12,7 @@ name: host-tools
 # test_sweet_sandbox_review.py, test_sweet_latency.py,
 # test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py,
 # test_sweet_reset.py, test_sweet_runner.py,
-# test_sweet_crash.py) only ever ran on the
+# test_sweet_crash.py, test_sweet_progress.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -82,6 +82,13 @@ name: host-tools
 # fake run dirs only, so it runs on Windows too. It also pins that
 # payload.bin is never deleted - the .bin rule used to eat it, which
 # the tool's own docstring forbids.
+# The progress suite pins the tool the percentages themselves stand or fall
+# on: counting, the skipped-heading rule (list items under Recent /
+# Summary / How headings must not leak into the section above), rounding,
+# the TOTAL row, and the --check / --update CLI round-trip, against fake
+# PROGRESS.md files only, so it runs on Windows too. It also runs --check
+# against the real docs/PROGRESS.md, so a stale summary fails here as
+# well as in progress.yml.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -156,3 +163,5 @@ jobs:
         run: python3 tools/test_sweet_runner.py
       - name: Crash symbolication tests (21 checks, fake ipsw, no guest)
         run: python3 tools/test_sweet_crash.py
+      - name: Progress tool tests (29 checks, fake PROGRESS.md files, no guest)
+        run: python3 tools/test_sweet_progress.py
