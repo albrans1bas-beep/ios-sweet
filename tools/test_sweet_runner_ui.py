@@ -1334,10 +1334,15 @@ try:
     os.makedirs(_rb_rundir)
     open(os.path.join(_rb_rundir, 'rootfs-overlay.qcow2'), 'w').close()
     _rb_marker = os.path.join(_rb_dir, 'rollback-called.txt')
-    _rb_fake_img = os.path.join(_rb_bin, 'qemu-img')
-    with open(_rb_fake_img, 'w') as f:
-        f.write('#!/usr/bin/env python3\n'
-                'import sys\n'
+    # The fake qemu-img has to be executable by the OS running the
+    # suite. A POSIX shebang script cannot run under Windows
+    # CreateProcess (issue #2), so on Windows the fake is a .bat that
+    # calls the same Python body through sys.executable: shutil.which
+    # finds qemu-img.bat via PATHEXT and subprocess runs .bat files
+    # through cmd.exe. A user-provided .bat wrapper is a legitimate
+    # install anyway, so this also exercises the resolution path
+    # sweet-rollback.py uses for real.
+    _rb_body = ('import sys\n'
                 'if sys.argv[1:3] == ["snapshot", "-l"]:\n'
                 '    print("Snapshot list:")\n'
                 '    print("ID TAG VM SIZE DATE TIME VM CLOCK")\n'
@@ -1346,7 +1351,19 @@ try:
                 '    open(%r, "w").write(" ".join(sys.argv) + "\\n")\n'
                 'else:\n'
                 '    sys.exit(1)\n' % _rb_marker)
-    os.chmod(_rb_fake_img, 0o755)
+    if os.name == 'nt':
+        _rb_fake_py = os.path.join(_rb_bin, 'qemu-img-fake.py')
+        with open(_rb_fake_py, 'w') as f:
+            f.write(_rb_body)
+        _rb_fake_img = os.path.join(_rb_bin, 'qemu-img.bat')
+        with open(_rb_fake_img, 'w') as f:
+            f.write('@echo off\r\n"%s" "%s" %%*\r\n'
+                    % (sys.executable, _rb_fake_py))
+    else:
+        _rb_fake_img = os.path.join(_rb_bin, 'qemu-img')
+        with open(_rb_fake_img, 'w') as f:
+            f.write('#!/usr/bin/env python3\n' + _rb_body)
+        os.chmod(_rb_fake_img, 0o755)
     _rb_old_path = os.environ.get('PATH', '')
     os.environ['PATH'] = _rb_bin + os.pathsep + _rb_old_path
     try:
