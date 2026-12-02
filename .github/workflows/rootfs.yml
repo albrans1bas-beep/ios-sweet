@@ -851,6 +851,14 @@ jobs:
             fi
             gzip -1 "$BIG"/rootfs.img 2>/dev/null || true
           fi
+          cp qemu-out/metrics.json stage-logs/ 2>/dev/null || true
+          # One-file log bundle (W7): zip the staged logs, screenshots
+          # and metrics with a MANIFEST.txt, so a failed run can be
+          # diagnosed from a single download instead of the whole
+          # stage-logs directory. The bundle rides inside the existing
+          # rootfs-logs artifact; it never fails the build.
+          python3 tools/sweet-log-bundle.py --rundir stage-logs --out stage-logs/log-bundle.zip || echo "log bundle not written (no log files staged)"
+          ls -la stage-logs/log-bundle.zip 2>/dev/null || true
           ls -la "$BIG"/rootfs.img.gz stage-logs 2>/dev/null || ls -la stage-logs
 
       - uses: actions/upload-artifact@v4
