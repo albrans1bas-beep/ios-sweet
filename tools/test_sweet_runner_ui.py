@@ -1377,6 +1377,66 @@ except Exception as e:
     print('SKIP - QEMU log tail window test (no display):',
           type(e).__name__, e)
 
+# 50. Limits (PLAN-V2 R11): the model states what is not supported
+# yet — the four R11 items from docs/LEGAL-NOTICE.md. No tool call.
+m, fake, logs = model()
+_limits = m.limits()
+check('limits lists four unsupported items', len(_limits) == 4)
+check('limits states no GPU acceleration on x86',
+      any('No GPU acceleration on x86' in item for item in _limits))
+check('limits states no pinch gesture',
+      any('No pinch gesture' in item for item in _limits))
+check('limits states the unmeasured scroll/resume baselines',
+      any('Scroll fps and resume time' in item for item in _limits))
+check('limits states the ARM tracks have no numbers yet',
+      any('ARM64 Windows' in item for item in _limits))
+check('limits text joins the items with the doc pointer',
+      m.limits_text().startswith('What this build cannot do yet')
+      and 'docs/PERFORMANCE-EXPECTATIONS.md' in m.limits_text())
+
+# 50b. Limits panel in the window: opens with the four limits as
+# read-only text. Needs a display; skipped headless.
+try:
+    import tkinter  # noqa: F401
+    _lm_model = ui.RunnerModel(run=FakeRun(), log=lambda l: None)
+    _lm_root = ui.build_window(_lm_model)
+    _lm_root.update()
+    _lm_bar = _lm_root.winfo_children()[0]
+    check('window has a Limits button', 'Limits' in
+          [w.cget('text') for w in _lm_bar.winfo_children()])
+    _lm_btn = [w for w in _lm_bar.winfo_children()
+               if w.cget('text') == 'Limits'][0]
+    _lm_btn.invoke()
+    _lm_root.update()
+    _lm_tops = [w for w in _lm_root.winfo_children()
+                if w.winfo_class() == 'Toplevel']
+
+    def _lm_label_texts(widget):
+        out = []
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'Label':
+                out.append(child.cget('text'))
+            out += _lm_label_texts(child)
+        return out
+
+    check('Limits button opens one panel',
+          len(_lm_tops) == 1
+          and _lm_tops[0].title() == 'What is not supported yet')
+    _lm_texts = _lm_label_texts(_lm_tops[0]) if _lm_tops else []
+    check('Limits panel states no GPU acceleration on x86',
+          any('No GPU acceleration on x86' in t for t in _lm_texts))
+    check('Limits panel states no pinch gesture',
+          any('No pinch gesture' in t for t in _lm_texts))
+    check('Limits panel states the unmeasured baselines',
+          any('Scroll fps and resume time' in t for t in _lm_texts))
+    check('Limits panel points at the expectations doc',
+          any('docs/PERFORMANCE-EXPECTATIONS.md' in t
+              for t in _lm_texts))
+    _lm_root.destroy()
+except Exception as e:
+    print('SKIP - Limits panel window test (no display):',
+          type(e).__name__, e)
+
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
 sys.exit(1 if failed else 0)
