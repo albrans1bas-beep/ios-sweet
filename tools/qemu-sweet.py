@@ -19,6 +19,12 @@ framebuffer using its iso_font into fb.txt and write result.json. This is a
 snapshot of the circular screen, not a complete boot log. --fail-on-panic
 returns 2 when a panic is visible; absence of a panic does not prove boot.
 An undecodable or blank screen returns 3 with --fail-on-panic.
+With --watchdog SECS, a run whose outputs (serial.txt, qemu.log, framebuffer
+dumps, metrics.json) stop changing for SECS seconds is stopped early: the
+guest is hung (PLAN-V2 R9), result.json records status watchdog_hung and the
+exit code is 4. Same rule as tools/sweet-watchdog.py, wired into the
+launcher so a hung boot does not burn the whole --secs. 0 disables it.
+Does not apply with --gdb.
 With --net, attach a USB CDC-Ethernet adapter on QEMU user NAT (guest
 10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md.
 With --bridge, attach the virtio-console channel the guest bridge
@@ -269,6 +275,26 @@ def find_qemu_img():
 
 
 
+def newest_progress_mtime(outdir):
+    """Newest mtime of the run outputs that prove the guest is progressing.
+
+    Same watch set as tools/sweet-watchdog.py (serial.txt, qemu.log,
+    metrics.json, mon.txt, fb-*.png, *.png/*.ppm); that tool owns the rule,
+    this mirrors it so the launcher can check without a subprocess every
+    0.2 s. None when no progress file exists yet."""
+    names = ('serial.txt', 'qemu.log', 'metrics.json', 'mon.txt')
+    newest = None
+    for name in os.listdir(outdir):
+        path = os.path.join(outdir, name)
+        if not os.path.isfile(path):
+            continue
+        if name in names or name.startswith('fb-') or name.endswith(('.png', '.ppm')):
+            mtime = os.path.getmtime(path)
+            if newest is None or mtime > newest:
+                newest = mtime
+    return newest
+
+
 def newest_snapshot(image):
     """Return the name of the last snapshot in a qcow2 image, or None.
 
@@ -340,7 +366,17 @@ def main():
     ap.add_argument('--fail-on-panic', action='store_true', help='exit 2 for a visible panic, 3 for incomplete/blank decoding; requires --kernel')
     ap.add_argument('--snap-every', type=float, default=0, metavar='SECS',
                     help='save fb-NNNs.png every SECS seconds of guest time (0 = only the final one)')
+    ap.add_argument('--watchdog', type=float, default=0, metavar='SECS',
+                    help='stop QEMU early when no run output (serial.txt, '
+                         'qemu.log, framebuffer dumps, metrics.json) has '
+                         'changed for SECS seconds — the guest-hang watchdog '
+                         '(tools/sweet-watchdog.py, same rule) wired into '
+                         'the launcher; exit 4 with status watchdog_hung in '
+                         'result.json; 0 disables (default); does not apply '
+                         'with --gdb')
     a = ap.parse_args()
+    if a.watchdog < 0:
+        ap.error('--watchdog needs SECS >= 0')
     if a.fail_on_panic and not a.kernel:
         ap.error('--fail-on-panic requires --kernel')
     if a.dump_symbol and not a.kernel:
@@ -542,8 +578,25 @@ def main():
         return
     t0 = time.time()
     next_snap = a.snap_every if a.snap_every > 0 else None
+    hung, idle_s = False, 0.0
+    last_progress, last_watch = t0, 0.0
     while p.poll() is None and time.time() - t0 < a.secs:
         time.sleep(0.2)
+        if a.watchdog and time.time() - last_watch >= 2:
+            # Throttle the directory scan: a hung guest is found within
+            # 2 s of the deadline, and a stat storm on a slow Windows
+            # disk is not worth sub-second precision.
+            last_watch = time.time()
+            newest = newest_progress_mtime(out)
+            if newest is not None and newest > last_progress:
+                last_progress = newest
+            idle_s = time.time() - last_progress
+            if idle_s > a.watchdog:
+                print(f'watchdog: hung — no output for {idle_s:.0f}s '
+                      f'(timeout {a.watchdog:.0f}s); stopping QEMU',
+                      file=sys.stderr)
+                hung = True
+                break
         if next_snap is not None and time.time() - t0 >= next_snap:
             buf = f'{out}/fb-snap.raw'
             # Dump the kernel log ring with every snapshot: a run that is killed
@@ -581,9 +634,16 @@ def main():
         print(f'qemu exited early: {p.returncode}', file=sys.stderr)
     for f in ('ram.bin',):
         os.unlink(f'{out}/{f}')
+    if hung:
+        # The stop/dump/decode above still ran, so fb.png + regs.txt exist
+        # for diagnosis; only the verdict changes.
+        result['status'] = 'watchdog_hung'
+        result['watchdog_idle_s'] = round(idle_s, 1)
     open(f'{out}/result.json', 'w').write(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result), file=sys.stderr)
     print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
+    if hung:
+        return 4
     if a.fail_on_panic and result['status'] == 'panic':
         return 2
     if result['status'] == 'qemu_exited':
