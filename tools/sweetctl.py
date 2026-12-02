@@ -11,36 +11,77 @@
               logs --rundir DIR --out FILE
               reset [--rundir DIR] [--force]
               settings <sweet-settings.py args...>
+              ping
               launch BUNDLE_ID
               install APP_PATH
 
 Rung 1 of the W8 bridge: this is the host-side entry point. Everything
-except `launch` / `install` is a thin passthrough to the tool that
-already does the job (sweet-runner, sweet-shot, sweet-input,
+except `ping` / `launch` / `install` is a thin passthrough to the tool
+that already does the job (sweet-runner, sweet-shot, sweet-input,
 sweet-keys, sweet-log-bundle, sweet-reset, sweet-settings), so there is
 exactly one command to remember and one `--mon`/`--outdir` to pass.
 The child exit code is propagated, so `sweetctl` is safe in CI gates.
 
-`launch` / `install` speak the guest bridge: one JSON object per line
-over the virtio-console socket (default OUTDIR/bridge.sock, override
-with --bridge), e.g. {"cmd": "launch", "bundle_id": "com.apple.Preferences"}
-and the guest helper answers {"ok": true} or {"ok": false, "error": ...}.
-The guest-side helper does not exist yet (W8 rung 2), so until it does
-both commands exit 2 with a plain message instead of pretending to
-work. `install` still stages the file under OUTDIR/stage/ first, so the
-payload is ready when the bridge lands.
+`ping` / `launch` / `install` speak the guest bridge over the
+virtio-console socket (default OUTDIR/bridge.sock, override with
+--bridge), using the length-prefixed framing decided in
+`docs/GUEST-BRIDGE.md` — the same framing the W5 clipboard/file
+channel (`docs/CLIPBOARD-DRAGDROP.md`) uses, so the future
+`sweetbridge` helper and the future `sweet-share.py` share one wire:
+
+  frame = 4-byte big-endian length N, then N bytes:
+          UTF-8 JSON header, then the binary payload (if any).
+  The header is a JSON object; the payload starts right after it
+  (a byte scan finds the closing brace, so binary payload bytes can
+  never break the split). The header of a
+  payload command carries `size` (total payload bytes) so the helper
+  can check the transfer is complete.
+  Every command gets one framed acknowledgement,
+  `{"ok": true, ...}` or `{"ok": false, "error": "..."}`.
+  A payload command (`install`) is sent as one frame per 64 KiB chunk,
+  each chunk header carrying `seq`, `chunks` and the chunk's `sha256`;
+  the helper acks each chunk but the last with a progress ack
+  `{"ok": true, "seq": i}`, and the final ack after the last chunk is
+  the command's answer. Timeouts are per-operation idle timeouts:
+  10 s for `ping` / `launch`, 120 s for `install`.
+
+  `ping`    {"cmd": "ping"}            -> {"ok": true, "version": "1"}
+  `launch`  {"cmd": "launch",
+             "bundle_id": "..."}       -> {"ok": true} or error
+  `install` {"cmd": "install",
+             "name": "Foo.app[.zip]", "size": N,
+             "seq": i, "chunks": K,
+             "sha256": "<chunk hex>"}  -> {"ok": true} or error
+
+An `.app` directory is zipped (stdlib `zipfile`, same archive choice
+as `sweet-log-bundle.py`) and streamed as `<Name>.app.zip`; a single
+file is streamed as-is under its own basename. The helper (W8 rung 3,
+`tools/sweetbridge.c`) unzips a `.zip` name and installs from it.
+
+`launch` / `install` first send `ping`: they exit 2 only while the
+bridge does not answer it. The guest-side helper does not exist yet
+(W8 rung 2), so until it does both commands exit 2 with a plain
+message instead of pretending to work. `install` still stages the
+file under OUTDIR/stage/ first, so the payload is ready when the
+bridge lands.
 
 Without --mon the QMP endpoint is read from OUTDIR/mon.txt (default
 D:\\ios\\run\\out), the same convention every sibling tool uses.
 `reset` is a dry run unless --force is given (sweet-reset.py's rule).
 
-Exit codes: 0 ok; 1 usage error or a delegated tool failed (its code is
-propagated when it is not 0); 2 guest bridge unavailable (launch/install).
+Exit codes: 0 ok; 1 usage error, a delegated tool failed (its code is
+propagated when it is not 0), or the helper answered an error; 2 guest
+bridge unavailable (no socket, or no answer to `ping`).
 """
-import argparse, json, os, shutil, socket, subprocess, sys
+import argparse, hashlib, json, math, os, shutil, socket, struct, subprocess, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_OUTDIR = r'D:\ios\run\out'
+
+CHUNK_SIZE = 65536          # one frame per 64 KiB of payload (GUEST-BRIDGE)
+MAX_FRAME = 64 * 1024 * 1024  # guard: a corrupt length prefix must not OOM us
+BRIDGE_TIMEOUT = 10.0       # idle timeout for ping / launch (GUEST-BRIDGE)
+UPLOAD_TIMEOUT = 120.0      # idle timeout for install / file-put (GUEST-BRIDGE)
 
 
 def run_tool(name, argv):
@@ -53,31 +94,152 @@ def run_tool(name, argv):
     return r.returncode
 
 
-def bridge_call(sock_path, request, timeout=10.0):
-    """One JSON-line request/response over the guest bridge socket.
+def send_frame(conn, header, payload=b''):
+    """Send one length-prefixed frame: header JSON + payload bytes."""
+    body = json.dumps(header).encode() + payload
+    conn.sendall(struct.pack('>I', len(body)) + body)
 
-    Returns the decoded response dict, or None when the bridge is not
-    there (socket missing / connection refused / timeout).
+
+def _recv_exact(conn, n):
+    """Read exactly n bytes, or None on EOF / error."""
+    buf = b''
+    try:
+        while len(buf) < n:
+            chunk = conn.recv(n - len(buf))
+            if not chunk:
+                return None
+            buf += chunk
+    except OSError:
+        return None
+    return buf
+
+
+def _json_object_end(body):
+    """Byte offset just past the first complete JSON object in body.
+
+    Scans bytes (not text) so a binary payload after the header can
+    never break the split: UTF-8 continuation bytes never equal the
+    ASCII braces, quote or backslash this tracks. Returns None when
+    the object never closes.
+    """
+    depth = 0
+    in_str = False
+    esc = False
+    for i, b in enumerate(body):
+        if in_str:
+            if esc:
+                esc = False
+            elif b == 0x5c:  # backslash
+                esc = True
+            elif b == 0x22:  # quote
+                in_str = False
+        else:
+            if b == 0x22:
+                in_str = True
+            elif b == 0x7b:  # {
+                depth += 1
+            elif b == 0x7d:  # }
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+    return None
+
+
+def split_frame(body):
+    """Split one frame body into (header dict, payload bytes).
+
+    The header is the first complete JSON object in the body; the
+    payload is everything after it. Returns None on a bad frame.
+    """
+    if not body or body[0:1] != b'{':
+        return None
+    end = _json_object_end(body)
+    if end is None:
+        return None
+    try:
+        header = json.loads(body[:end])
+    except ValueError:
+        return None
+    if not isinstance(header, dict):
+        return None
+    return header, body[end:]
+
+
+def recv_frame(conn):
+    """Read one length-prefixed frame; (header, payload) or None."""
+    raw = _recv_exact(conn, 4)
+    if raw is None:
+        return None
+    (n,) = struct.unpack('>I', raw)
+    if n == 0 or n > MAX_FRAME:
+        return None
+    body = _recv_exact(conn, n)
+    if body is None:
+        return None
+    return split_frame(body)
+
+
+def bridge_call(sock_path, request, timeout=BRIDGE_TIMEOUT):
+    """One framed request/response over the guest bridge socket.
+
+    Returns the decoded response header dict, or None when the bridge
+    is not there (socket missing / connection refused / timeout /
+    unparseable frame).
     """
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(timeout)
         s.connect(sock_path)
         try:
-            s.sendall((json.dumps(request) + '\n').encode())
-            buf = b''
-            while b'\n' not in buf:
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-            if not buf:
+            send_frame(s, request)
+            frame = recv_frame(s)
+            if frame is None:
                 return None
-            return json.loads(buf.decode().splitlines()[0])
+            return frame[0]
         finally:
             s.close()
-    except (OSError, ValueError, json.JSONDecodeError):
+    except OSError:
         return None
+
+
+def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT):
+    """Stream a file to the helper as chunked install/file frames.
+
+    header_base carries the command, name and total size; each chunk
+    frame adds seq / chunks / sha256 of that chunk. The helper acks
+    every chunk but the last (progress ack); the ack after the last
+    chunk is the command's answer. Returns that final ack dict, or
+    None on a transport failure.
+    """
+    total = os.path.getsize(path)
+    chunks = max(1, math.ceil(total / CHUNK_SIZE))
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(sock_path)
+        try:
+            with open(path, 'rb') as f:
+                for i in range(chunks):
+                    data = f.read(CHUNK_SIZE)
+                    header = dict(header_base)
+                    header.update({'seq': i, 'chunks': chunks,
+                                   'sha256': hashlib.sha256(data).hexdigest()})
+                    send_frame(s, header, data)
+                    frame = recv_frame(s)
+                    if frame is None:
+                        return None
+                    ack = frame[0]
+                    if i < chunks - 1:
+                        # Progress ack: must be ok and for this chunk.
+                        if not ack.get('ok') or ack.get('seq') != i:
+                            return ack
+                    else:
+                        return ack
+        finally:
+            s.close()
+    except OSError:
+        return None
+    return None
 
 
 def bridge_or_die(a):
@@ -93,6 +255,32 @@ def bridge_or_die(a):
     return sock
 
 
+def bridge_ready(a):
+    """Socket exists and answers ping; the socket path, or None.
+
+    `launch` / `install` exit 2 while the bridge does not answer
+    `ping` (GUEST-BRIDGE checklist item 2); a missing socket is the
+    same exit-2 case with the rung-2 note.
+    """
+    sock = bridge_or_die(a)
+    if sock is None:
+        return None
+    resp = bridge_call(sock, {'cmd': 'ping'})
+    if resp is None or not resp.get('ok'):
+        print('guest bridge did not answer ping', file=sys.stderr)
+        return None
+    return sock
+
+
+def zip_dir(src_dir, zip_path):
+    """Zip a directory (files only, relative paths) for streaming."""
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for root, _dirs, files in os.walk(src_dir):
+            for name in sorted(files):
+                full = os.path.join(root, name)
+                zf.write(full, os.path.relpath(full, src_dir))
+
+
 def main():
     ap = argparse.ArgumentParser(description='SWEET guest control (W8)')
     ap.add_argument('--mon', help='QMP endpoint (default: OUTDIR/mon.txt)')
@@ -102,7 +290,8 @@ def main():
                     help='guest bridge socket (default: OUTDIR/bridge.sock)')
     sub = ap.add_subparsers(dest='cmd', required=True)
 
-    for name in ('status', 'pause', 'resume', 'shutdown', 'snapshot-list'):
+    for name in ('status', 'pause', 'resume', 'shutdown', 'snapshot-list',
+                 'ping'):
         sub.add_parser(name)
     for name in ('snapshot-save', 'snapshot-load', 'snapshot-delete'):
         p = sub.add_parser(name)
@@ -186,8 +375,23 @@ def main():
     if a.cmd == 'settings':
         return run_tool('sweet-settings.py', a.args)
 
-    if a.cmd == 'launch':
+    if a.cmd == 'ping':
         sock = bridge_or_die(a)
+        if sock is None:
+            return 2
+        resp = bridge_call(sock, {'cmd': 'ping'})
+        if resp is None:
+            print('guest bridge did not answer ping', file=sys.stderr)
+            return 2
+        if not resp.get('ok'):
+            print(f"ping failed: {resp.get('error', 'unknown error')}",
+                  file=sys.stderr)
+            return 1
+        print(f"guest bridge ok (version {resp.get('version', '?')})")
+        return 0
+
+    if a.cmd == 'launch':
+        sock = bridge_ready(a)
         if sock is None:
             return 2
         resp = bridge_call(sock, {'cmd': 'launch', 'bundle_id': a.bundle_id})
@@ -215,10 +419,21 @@ def main():
         else:
             shutil.copy2(a.path, staged)
         print(f'staged for install: {staged}')
-        sock = bridge_or_die(a)
+        if os.path.isdir(staged):
+            payload_path = staged + '.zip'
+            zip_dir(staged, payload_path)
+            name = os.path.basename(payload_path)
+            print(f'staged archive for install: {payload_path}')
+        else:
+            payload_path = staged
+            name = os.path.basename(payload_path)
+        sock = bridge_ready(a)
         if sock is None:
             return 2
-        resp = bridge_call(sock, {'cmd': 'install', 'path': staged})
+        resp = bridge_upload(sock,
+                             {'cmd': 'install', 'name': name,
+                              'size': os.path.getsize(payload_path)},
+                             payload_path)
         if resp is None:
             print('guest bridge did not answer', file=sys.stderr)
             return 2
