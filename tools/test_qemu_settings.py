@@ -135,6 +135,38 @@ def main():
     r, _, _ = run(payload, os.path.join(tmp, 'o8'), ['--secs', '1', '--settings', oor])
     check('out-of-range smp: nonzero exit', r.returncode != 0, f'got {r.returncode}')
 
+    # 6. --overlay needs qemu-img: a missing one fails with one line,
+    # not a traceback (issue #1, run 46860894597 died with a
+    # FileNotFoundError from the 'qemu-img create' call because
+    # qemu-utils was installed after the smoke step).
+    disk = os.path.join(tmp, 'disk.img')
+    open(disk, 'wb').write(b'\0' * (1 << 20))
+    # PATH with only this temp dir: no qemu-img anywhere to find.
+    r, _, _ = run(payload, os.path.join(tmp, 'o9'),
+                  ['--secs', '1', '--disk', disk, '--overlay'],
+                  env_extra={'PATH': tmp})
+    check('missing qemu-img: exit 1', r.returncode == 1, f'got {r.returncode}')
+    check('missing qemu-img: one-line error names qemu-img',
+          'qemu-sweet: --overlay needs qemu-img' in r.stderr, r.stderr[-300:])
+    check('missing qemu-img: no traceback', 'Traceback' not in r.stderr, r.stderr[-300:])
+    # Fake qemu-img present: the preflight passes, the overlay is
+    # created through it, and the launcher proceeds to QEMU.
+    fake_img = os.path.join(tmp, 'qemu-img')
+    with open(fake_img, 'w') as f:
+        f.write('#!/bin/sh\necho "$@" >> "$(dirname "$0")/fake-qemu-img.argv"\n'
+                'if [ "$1" = "--version" ]; then echo "qemu-img version 9.0.0"; fi\nexit 0\n')
+    os.chmod(fake_img, 0o755)
+    img_argv_file = os.path.join(tmp, 'fake-qemu-img.argv')
+    r, argv, _ = run(payload, os.path.join(tmp, 'o10'),
+                     ['--secs', '1', '--disk', disk, '--overlay'],
+                     env_extra={'PATH': tmp + os.pathsep + os.environ['PATH']})
+    img_argv = open(img_argv_file).read() if os.path.exists(img_argv_file) else ''
+    check('qemu-img present: exit 1 (stub qemu exited early)', r.returncode == 1, f'got {r.returncode}: {r.stderr[-200:]}')
+    check('qemu-img present: preflight ran --version', '--version' in img_argv, img_argv)
+    check('qemu-img present: overlay created via qemu-img', 'create' in img_argv, img_argv)
+    check('qemu-img present: QEMU drive is the overlay', 'rootfs-overlay.qcow2' in argv, argv)
+    check('qemu-img present: no traceback', 'Traceback' not in r.stderr, r.stderr[-300:])
+
     failed = [c for c in CHECKS if not c[1]]
     print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
     return 1 if failed else 0
