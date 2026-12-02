@@ -137,11 +137,15 @@ def screen_result(screen, unknown):
 def qmp_session(sock_path):
     """Open QMP and negotiate capabilities; returns (socket, call).
 
-    POSIX: unix:... socket at sock_path. Windows has no AF_UNIX bridging in all
-    QEMU builds, so main() picks a free TCP port and stores ';<port>' in
-    sock_path; we then connect to 127.0.0.1:<port>."""
-    if os.name == 'nt' and ';' in sock_path:
-        s = socket.create_connection(('127.0.0.1', int(sock_path.split(';')[1])))
+    POSIX: unix:... socket at sock_path. The 'host;port' spelling is the
+    cross-platform TCP form: main() writes it on Windows (no AF_UNIX in
+    those QEMU builds) and the sibling tools' parse_endpoint() builds it
+    from a --mon tcp:HOST:PORT argument, so it connects over TCP on every
+    platform -- on Linux the old code only tried TCP on Windows and
+    mistook '127.0.0.1;PORT' for a unix socket path (ENOENT)."""
+    if ';' in sock_path:
+        host, port = sock_path.split(';', 1)
+        s = socket.create_connection((host, int(port)))
     else:
         s = socket.socket(socket.AF_UNIX)
         s.connect(sock_path)
