@@ -13,6 +13,12 @@ name: qemu-pgo
 # --disable-pie on both stages: the re-run (46784848842) failed with
 # the same PIE relocation error even without LTO, so force a non-PIE
 # link instead of letting the linker make a PIE out of non-PIE objects.
+# --disable-pie alone was not enough: run 46788275578 failed in
+# stage 1 because the link command carried no -no-pie at all
+# (Ubuntu cc defaults to PIE), so -no-pie is now also in
+# --extra-ldflags on both stages. The compile side was already
+# non-PIE via --disable-pie; the link side is the part that was
+# missing.
 # The training workload is `make check-tcg`, which runs real guest
 # programs under TCG — the same code paths the iOS guest exercises.
 # No artifact upload: the repo's Actions storage quota is full (see
@@ -59,7 +65,7 @@ jobs:
             --disable-docs --disable-werror --disable-pie \
             --extra-cflags="-march=native -O3 -fprofile-generate" \
             --extra-cxxflags="-march=native -O3 -fprofile-generate" \
-            --extra-ldflags="-fprofile-generate"
+            --extra-ldflags="-fprofile-generate -no-pie"
           make -j"$(nproc)"
 
       - name: Train — TCG test suite
@@ -79,7 +85,7 @@ jobs:
             --disable-docs --disable-werror --disable-pie \
             --extra-cflags="-march=native -O3 -fprofile-use -fprofile-correction" \
             --extra-cxxflags="-march=native -O3 -fprofile-use -fprofile-correction" \
-            --extra-ldflags="-fprofile-use"
+            --extra-ldflags="-fprofile-use -no-pie"
           make -j"$(nproc)"
           ls -la build/qemu-system-aarch64
 
