@@ -3,7 +3,8 @@ name: host-tools
 # W9 QA/CI: the host-side Python tools and their committed test suites
 # must stay green on their own. Until this workflow existed the suites
 # (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py,
-# test_qemu_settings.py) only ever ran on the author's host — a regression
+# test_qemu_settings.py, test_sweetctl_bridge.py) only ever ran on the
+# author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
 # xvfb-run; the model tests in the same file need none and are skipped
@@ -26,8 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Tk and a virtual display
-        run: sudo apt-get install -y python3-tk xvfb
+      - name: Install Tk, a virtual display, and zlib headers
+        run: sudo apt-get install -y python3-tk xvfb zlib1g-dev
+        # zlib1g-dev is for the bridge suite: its last checks build the
+        # sweetbridge.c host-test binary, which links -lz.
       - name: Every host tool compiles
         run: python3 -m py_compile tools/*.py
       - name: DMG extract tests (30 checks)
@@ -38,3 +41,5 @@ jobs:
         run: python3 tools/test_qemu_settings.py
       - name: Runner UI tests (211 checks, window tests under xvfb)
         run: xvfb-run -a python3 tools/test_sweet_runner_ui.py
+      - name: Guest bridge tests (45 checks, incl. real sweetbridge.c build)
+        run: python3 tools/test_sweetctl_bridge.py
