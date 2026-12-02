@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Tests for the M0 gate job in .github/workflows/rootfs.yml (W9, issue #1).
+
+The gate is the only thing standing between a snapshot and M0: PASS, and
+it has never run — rootfs.yml is dispatch-only, so no run has exercised
+it yet. A rename in one job but not the other would waste a whole
+dispatched run (the image job takes the better part of an hour) and the
+three-day snapshot it published, and the failure would surface only in
+the gate job's download step, long after the image job finished. These
+checks pin the wiring that has to agree across the two jobs:
+
+  * the image job publishes job outputs snapshot_taken / snapshot_name
+    from the snapkey step, and the gate runs only on snapshot_taken == '1'
+    (and never for the qemu-vphone input: a snapshot saved under one
+    QEMU build cannot be resumed by another);
+  * the snapshot artifact name cannot drift: the snapkey step writes the
+    same SNAP_NAME variable to GITHUB_ENV (which the upload step names
+    the artifact with) and to GITHUB_OUTPUT (which the gate downloads
+    by), so a rename has to change both or neither;
+  * the gate downloads exactly the three artifacts the image job
+    uploads (snapshot by output name, ios-rootfs, rootfs-logs), and the
+    image rides along whenever a snapshot was taken, not only when
+    keep_image is set;
+  * the gate rebases the overlay onto the downloaded image before
+    booting, and refuses to boot when resume1 is not in the downloaded
+    overlay;
+  * the gate copies the overlay to <outdir>/rootfs-overlay.qcow2 and
+    launches the launcher with that outdir plus --overlay --resume;
+  * the verdict runs sweet-app-check.py --app Preferences and prints
+    M0: PASS / M0: FAIL, and the gate installs qemu-utils (rebase needs
+    qemu-img).
+
+The last two checks run the real tools/qemu-sweet.py against a fake
+qemu-img and a fake QEMU: --resume must keep a pre-placed overlay
+(byte-identical, no `qemu-img create` call) and pass -loadvm with the
+newest snapshot, and must refuse an overlay that holds no snapshot —
+the launcher's second layer under the gate's own resume1 check. The
+static checks also run against three mutants of the workflow (a renamed
+download, a dropped rebase, a dropped --resume) and must fail exactly
+the checks they break, so a check that cannot fail cannot ship.
+
+Run: python3 tools/test_sweet_m0_gate.py
+Exit status is 0 when every check passes. No guest, no QEMU, no network:
+the workflow is read from the checkout and the launcher runs against
+fakes. The fake QEMU is a shebang script, so this suite is Linux-only
+by construction (same as the launcher suite); the Windows workflow file
+is the user's, so this suite is wired into host-tools.yml only.
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+WORKFLOW = os.path.join(ROOT, '.github', 'workflows', 'rootfs.yml')
+LAUNCHER = os.path.join(HERE, 'qemu-sweet.py')
+
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}'
+          + (f'  [{detail}]' if detail else ''))
+
+
+def section(text, start, end=None):
+    """The text of one job (from its `  name:` line to the next job)."""
+    i = text.find('\n  ' + start + ':')
+    if i < 0:
+        return ''
+    i += 1
+    if end is None:
+        return text[i:]
+    j = text.find('\n  ' + end + ':', i)
+    return text[i:] if j < 0 else text[i:j]
+
+
+def gate_checks(text):
+    """(name, ok) for every wiring rule, against one workflow text."""
+    out = []
+    rootfs = section(text, 'rootfs', 'm0-gate')
+    gate = section(text, 'm0-gate')
+
+    def has(name, ok, detail=''):
+        out.append((name, ok, detail))
+
+    has('image job publishes snapshot_taken from the snapkey step',
+        "snapshot_taken: ${{ steps.snapkey.outputs.snapshot_taken }}" in rootfs)
+    has('image job publishes snapshot_name from the snapkey step',
+        "snapshot_name: ${{ steps.snapkey.outputs.snapshot_name }}" in rootfs)
+    has('snapkey writes the same SNAP_NAME to env and to outputs',
+        'echo "SNAP_NAME=$SNAP_NAME" >> "$GITHUB_ENV"' in rootfs
+        and 'echo "snapshot_name=$SNAP_NAME" >> "$GITHUB_OUTPUT"' in rootfs)
+    has('snapshot upload is named by env.SNAP_NAME',
+        "name: ${{ env.SNAP_NAME }}" in rootfs)
+    has('snapshot upload runs only with a taken snapshot and a name',
+        "if: always() && env.SNAPSHOT_TAKEN == '1' && env.SNAP_NAME != ''" in rootfs)
+    has('ios-rootfs rides along whenever a snapshot was taken',
+        "if: always() && (inputs.keep_image || env.SNAPSHOT_TAKEN == '1')" in rootfs
+        and 'name: ios-rootfs' in rootfs)
+    has('m0-gate needs the image job',
+        'needs: rootfs' in gate)
+    has('m0-gate runs only on a published snapshot, never for qemu-vphone',
+        "if: always() && needs.rootfs.outputs.snapshot_taken == '1' "
+        "&& !inputs.qemu_vphone" in gate)
+    has('gate downloads the snapshot by the image job output name',
+        'name: ${{ needs.rootfs.outputs.snapshot_name }}' in gate)
+    has('gate downloads the ios-rootfs artifact',
+        'name: ios-rootfs' in gate)
+    has('gate downloads the rootfs-logs artifact (payload.bin)',
+        'name: rootfs-logs' in gate)
+    has('gate rebases the overlay onto the downloaded image',
+        'qemu-img rebase -b "$BIG/rootfs.img" '
+        'gate-in/snapshot/rootfs-overlay.qcow2' in gate)
+    has('gate refuses to boot when resume1 is missing from the overlay',
+        "if ! qemu-img snapshot -l gate-in/snapshot/rootfs-overlay.qcow2 "
+        "| grep -q 'resume1'; then" in gate)
+    has('gate copies the overlay to <outdir>/rootfs-overlay.qcow2',
+        'cp gate-in/snapshot/rootfs-overlay.qcow2 '
+        'gate-out/rootfs-overlay.qcow2' in gate)
+    # The launch is one backslash-continued command; --resume must be
+    # on that command, not merely in a comment above it (the comment
+    # "qemu-sweet.py --resume looks for the overlay at ..." says the
+    # word too, so a whole-section substring check would not bite).
+    start = gate.find('python3 tools/qemu-sweet.py')
+    invocation = ''
+    if start >= 0:
+        lines = gate[start:].splitlines()
+        kept = []
+        for ln in lines:
+            kept.append(ln)
+            if not ln.rstrip().endswith('\\'):
+                break
+        invocation = '\n'.join(kept)
+    has('gate launches the launcher on gate-out with --overlay --resume',
+        'tools/qemu-sweet.py gate-in/logs/payload.bin gate-out' in invocation
+        and '--overlay' in invocation and '--resume' in invocation)
+    has('gate verdict is app-check Preferences with M0: PASS / M0: FAIL',
+        'tools/sweet-app-check.py gate-sweetlog.txt --app Preferences' in gate
+        and 'M0: PASS' in gate and 'M0: FAIL' in gate)
+    has('gate installs qemu-utils (rebase needs qemu-img)',
+        'qemu-system-arm qemu-utils llvm' in gate)
+    return out
+
+
+def fake_payload():
+    """A minimal SWEETXNU payload build_image() accepts (one segment)."""
+    virt_base, entry_va = 0x1000000000, 0x1000001000
+    adt_off, adt_size = 0x1000, 0x1000
+    kernel_end, phys_base, mem_size = 0x1000100000, 0xB0000000, 0x100000000
+    payload = bytearray(0x2000)
+    struct.pack_into('<8sII', payload, 0, b'SWEETXNU', 1, 1)
+    struct.pack_into('<7Q', payload, 0x10, virt_base, entry_va, adt_off,
+                     adt_size, kernel_end, phys_base, mem_size)
+    struct.pack_into('<4Q', payload, 0x2A8, virt_base, 0x2000, adt_off, adt_size)
+    return bytes(payload)
+
+
+FAKE_QEMU = '''#!/usr/bin/env python3
+"""Record argv as JSON, exit at once (the launcher must cope)."""
+import json, os, sys
+log = os.environ['FAKE_QEMU_ARGV_LOG']
+with open(log, 'a') as fh:
+    fh.write(json.dumps(sys.argv) + '\\n')
+sys.exit(0)
+'''
+
+FAKE_QEMU_IMG = '''#!/usr/bin/env python3
+"""Record argv as JSON; answer --version and `snapshot -l` like qemu-img."""
+import json, os, sys
+log = os.environ['FAKE_QEMU_IMG_LOG']
+with open(log, 'a') as fh:
+    fh.write(json.dumps(sys.argv) + '\\n')
+if sys.argv[1:] == ['--version']:
+    print('qemu-img version 9.0.0')
+    sys.exit(0)
+if sys.argv[1:3] == ['snapshot', '-l']:
+    print('List of snapshots present on a guest disk image:')
+    print('ID        TAG               VM SIZE                DATE       VM CLOCK')
+    for name in os.environ.get('FAKE_QEMU_IMG_SNAPSHOTS', '').split(','):
+        if name:
+            print(f'1         {name}       123M 2026-12-02 00:00:00   00:00:00.000')
+    sys.exit(0)
+if sys.argv[1] == 'create':
+    sys.exit(0)
+print('unexpected qemu-img call', file=sys.stderr)
+sys.exit(1)
+'''
+
+
+class FakeBin:
+    """A fake qemu-system-aarch64 and qemu-img on PATH, logging argv."""
+
+    def __init__(self, tmp, snapshots='resume1'):
+        self.bindir = os.path.join(tmp, 'bin')
+        os.makedirs(self.bindir, exist_ok=True)
+        self.qemu_log = os.path.join(tmp, 'qemu-argv.jsonl')
+        self.img_log = os.path.join(tmp, 'qemu-img-argv.jsonl')
+        for name, body in (('qemu-system-aarch64', FAKE_QEMU),
+                           ('qemu-img', FAKE_QEMU_IMG)):
+            path = os.path.join(self.bindir, name)
+            with open(path, 'w') as fh:
+                fh.write(body)
+            os.chmod(path, 0o755)
+        self.env = dict(os.environ)
+        self.env['PATH'] = self.bindir + os.pathsep + self.env.get('PATH', '')
+        self.env['FAKE_QEMU_ARGV_LOG'] = self.qemu_log
+        self.env['FAKE_QEMU_IMG_LOG'] = self.img_log
+        self.env['FAKE_QEMU_IMG_SNAPSHOTS'] = snapshots
+
+    def argv(self, log):
+        with open(log) as fh:
+            lines = [ln for ln in fh.read().splitlines() if ln.strip()]
+        return [json.loads(ln) for ln in lines]
+
+
+def run_resume(tmp, fake, snapshots='resume1'):
+    """Run the real launcher with --overlay --resume on a placed overlay.
+
+    Returns (returncode, stderr, overlay-bytes-after, qemu-argv, img-calls).
+    """
+    payload = os.path.join(tmp, 'payload.bin')
+    with open(payload, 'wb') as fh:
+        fh.write(fake_payload())
+    base = os.path.join(tmp, 'rootfs.img')
+    with open(base, 'wb') as fh:
+        fh.write(b'\0' * 4096)
+    outdir = os.path.join(tmp, 'gate-out')
+    os.makedirs(outdir, exist_ok=True)
+    overlay = os.path.join(outdir, 'rootfs-overlay.qcow2')
+    sentinel = b'SWEET-OVERLAY-SENTINEL' + os.urandom(16)
+    with open(overlay, 'wb') as fh:
+        fh.write(sentinel)
+    fake.env['FAKE_QEMU_IMG_SNAPSHOTS'] = snapshots
+    r = subprocess.run(
+        [sys.executable, LAUNCHER, payload, outdir, '--secs', '1',
+         '--disk', base, '--overlay', '--resume'],
+        capture_output=True, text=True, env=fake.env, timeout=60)
+    with open(overlay, 'rb') as fh:
+        after = fh.read()
+    qemu_argv = fake.argv(fake.qemu_log)[-1] if os.path.exists(fake.qemu_log) \
+        and open(fake.qemu_log).read().strip() else []
+    img_calls = fake.argv(fake.img_log) if os.path.exists(fake.img_log) else []
+    return r, after, sentinel, qemu_argv, img_calls
+
+
+def main():
+    try:
+        with open(WORKFLOW) as fh:
+            text = fh.read()
+    except OSError as e:
+        print(f'cannot read {WORKFLOW}: {e}')
+        return 1
+    for name, ok, detail in gate_checks(text):
+        check(name, ok, detail)
+
+    # The checks must bite: each mutant breaks exactly the rule it touches.
+    mutants = [
+        ('renamed snapshot download',
+         text.replace('name: ${{ needs.rootfs.outputs.snapshot_name }}',
+                      'name: sweet-snapshot-latest'),
+         'gate downloads the snapshot by the image job output name'),
+        ('dropped rebase',
+         text.replace('qemu-img rebase -b "$BIG/rootfs.img" '
+                      'gate-in/snapshot/rootfs-overlay.qcow2\n', ''),
+         'gate rebases the overlay onto the downloaded image'),
+        ('dropped --resume',
+         text.replace('            --resume --dump-symbol', '            --dump-symbol'),
+         'gate launches the launcher on gate-out with --overlay --resume'),
+    ]
+    for label, mutant, broken in mutants:
+        got = {n: ok for n, ok, _ in gate_checks(mutant)}
+        others = [n for n, ok in got.items() if n != broken and not ok]
+        check(f'mutant ({label}) fails exactly the {broken!r} check',
+              broken in got and not got[broken] and not others,
+              f'broken={got.get(broken)} other-failures={others!r}')
+
+    # The launcher half, against the real qemu-sweet.py.
+    with tempfile.TemporaryDirectory() as tmp:
+        fake = FakeBin(tmp)
+        r, after, sentinel, argv, img_calls = run_resume(tmp, fake)
+        check('--resume keeps the pre-placed overlay byte-identical',
+              after == sentinel,
+              f'{len(after)} bytes, sentinel={after == sentinel}')
+        check('--resume never recreates the overlay (no qemu-img create)',
+              not any(c[1:] == ['create'] for c in img_calls),
+              f'img-calls={img_calls!r}')
+        loadvm = [argv[i + 1] for i, a in enumerate(argv)
+                  if a == '-loadvm' and i + 1 < len(argv)]
+        drive = [argv[i + 1] for i, a in enumerate(argv)
+                 if a == '-drive' and i + 1 < len(argv)]
+        check('--resume passes -loadvm with the newest snapshot',
+              loadvm == ['resume1'], f'loadvm={loadvm!r}')
+        check('--resume boots the overlay file as the disk',
+              any(d.startswith('file=' + os.path.join(tmp, 'gate-out',
+                                                       'rootfs-overlay.qcow2'))
+                  for d in drive),
+              f'drive={drive!r}')
+
+        r2, _, _, _, _ = run_resume(tmp, fake, snapshots='')
+        check('--resume on an overlay with no snapshot refuses (exit 2)',
+              r2.returncode == 2 and 'holds no snapshot' in r2.stderr,
+              f'rc={r2.returncode} stderr={r2.stderr.strip()[:120]!r}')
+
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
