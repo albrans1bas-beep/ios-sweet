@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-02 (S1 baseline published)
-**Overall:** 24% (20 of 82 tasks done, 30 in progress)
+**Overall:** 24% (20 of 82 tasks done, 31 in progress)
 
 ## Recent results
 
@@ -55,7 +55,7 @@
 | 2026-12-02 | Measured baseline table published (S1): `docs/PERFORMANCE.md` gained a "Measured baseline" section mirroring `docs/metrics-baseline.json` exactly (boot_to_home 2280 s, tap_latency_ms 9700 ms, app_launch_s 18.9 s, panic/hfs 0) plus the four unmeasured metrics and the >20 % gate rule; values verified against the JSON before push | commit `abf4bda9` |
 | 2026-12-02 | Runner settings CLI prepared (W6): `tools/sweet-settings.py` — JSON settings for RAM, vCPUs, panel, scale, tb-size, GPU, input, display, CPU; `set` validates before an atomic write, `validate` exits 1 on bad JSON/unknown key/out-of-range value, `qemu-args` emits the flags `qemu-sweet.py` accepts. Tested locally (defaults, set/get/reset, qemu-args, invalid values and corrupt JSON all rejected) | commit `85451d3d` |
 | 2026-12-02 | PGO build failed again, this time in stage 1 (S1): run `46788275578` (head `86a83c67`, the `--disable-pie` fix) failed at the stage-1 link with the same PIE relocation error — `--disable-pie` only sets compile flags, the link command carried no `-no-pie`, so Ubuntu cc defaulted to a PIE link. Fix: `-no-pie` added to `--extra-ldflags` on both PGO stages; re-run `46790676872` triggered on the fix | commits `86a83c67`, `8f639939` |
-| 2026-12-02 | One-shot screenshot CLI prepared (W7/M3): `tools/sweet-shot.py` — `stop` + `pmemsave` + `cont` over QMP, same framebuffer read as `sweet-view.py`, writes a PNG via `qemu-sweet.write_png`, prints the lit-pixel fraction, `--panel` overrides the size, `--fail-on-blank` exits 3 on a black frame (for CI gates), `--keep-raw` keeps the BGRA frame. Guest is always resumed even if the grab fails. Tested locally against a stubbed QMP server (lit/blank/panel/error paths, PNG size + first pixel verified) | commit `9227304e` |
+| 2026-12-02 | On-screen keyboard design prepared (W5): `docs/ONSCREEN-KEYBOARD.md` — host-side panel emitting key names on the `sweet-keys.py --stdin` protocol (no new QMP call, no guest driver); QWERTY + latching shift, 123/#+= symbol pages, arrows, hold-to-repeat, Hide sends a tap outside the field; tapping the guest's own software keyboard rejected as fragile; build order is standalone panel, then fold into the runner window so it shares the runner's QMP session | commit `99a14c06` |
 
 ---
 
@@ -172,7 +172,7 @@
 
 - [x] Viewer mouse → guest touch (fixed 2026-12-01)
 - [x] Swipe unlock, taps, home/power/volume keys
-- [ ] On-screen keyboard
+- [~] On-screen keyboard
 - [~] Host keyboard passthrough
 - [ ] Clipboard + drag-and-drop
 - [~] Gesture polish (edge-back, long-press, pinch)
@@ -224,9 +224,9 @@
 | W2 Devices | 2 | 3 | 6 | 33% |
 | W3 Services | 1 | 1 | 5 | 20% |
 | W4 Graphics & performance | 1 | 2 | 7 | 14% |
-| W5 Input & UX | 2 | 2 | 6 | 33% |
+| W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 20 | 30 | 82 | **24%** |
+| **TOTAL** | 20 | 31 | 82 | **24%** |
 <!-- progress:end -->
