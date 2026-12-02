@@ -12,10 +12,15 @@
 #
 # QEMU source (verified 2026-12-02, not guessed): Stefan Weil's 64-bit
 # Windows installer, linked from https://www.qemu.org/download/ .
-# Latest on https://qemu.weilnetz.de/w64/ is qemu-w64-setup-20261201.exe
-# (196 MB, master-based, post-11.1.0); its SHA-512 is pinned below and
-# checked after download. The job prints `qemu-system-aarch64 --version`
-# so the log shows the exact QEMU version that ran.
+# Pinned: qemu-w64-setup-20260811.exe — QEMU 11.1.0 (the site's history
+# confirms the 2026-08-11 installer is 11.1.0), SHA-512 below, checked
+# after download. Do NOT "upgrade" to the latest 20261201 installer:
+# that one is a master snapshot, and its qemu-system-aarch64.exe hangs
+# on --version with no output (run 46822791713: 19.5 min, then the job
+# timeout cancelled the run; Python printed fine, QEMU printed nothing).
+# The job prints `qemu-system-aarch64 --version` so the log shows the
+# exact QEMU version that ran, and runs it under a 60 s timeout so a
+# hang fails fast with diagnostics instead of burning the job timeout.
 
 name: Windows smoke
 
@@ -33,10 +38,10 @@ permissions:
 jobs:
   smoke:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
-      QEMU_INSTALLER: qemu-w64-setup-20261201.exe
-      QEMU_SHA512: ff4f511e5807c0d6ea4138f0c2b1299506ab40f8bf4cb77dd80b3afa7dd603e24aed97a34639b610ae340d60bddeb0257462695d83e76a8abeb253662485111f
+      QEMU_INSTALLER: qemu-w64-setup-20260811.exe
+      QEMU_SHA512: 5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543
       QEMU_DIR: 'C:\Program Files\qemu'
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +70,19 @@ jobs:
         shell: pwsh
         run: |
           python --version
-          qemu-system-aarch64 --version
+          # Run the binary under a 60 s timeout: the 20261201 master
+          # snapshot hung here with no output (run 46822791713), so a
+          # hang must fail fast with diagnostics, not eat the job.
+          $out = "$env:RUNNER_TEMP\qemu-version.txt"
+          $err = "$env:RUNNER_TEMP\qemu-version.err"
+          $p = Start-Process -FilePath $env:QEMU_SYSTEM_AARCH64 -ArgumentList '--version' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $p.WaitForExit(60000)) {
+            Get-Process | Where-Object { $_.ProcessName -match 'qemu|WerFault' } | Format-Table Id, ProcessName, StartTime -AutoSize | Out-String | Write-Host
+            $p | Stop-Process -Force
+            throw "qemu-system-aarch64 --version did not exit in 60s"
+          }
+          if ($p.ExitCode -ne 0) { throw "qemu-system-aarch64 --version exited $($p.ExitCode)" }
+          Get-Content $out
 
       - name: Launcher and settings compile on Windows Python
         shell: pwsh
