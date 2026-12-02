@@ -212,6 +212,22 @@ Do not merge the protocols.
    the run fails if there is no answer — the bridge gets a gate the
    way `sweet-app-check.py` gave the tap chain one.
 
+Status 2026-12-02: items 1–3 done. `tools/sweetbridge.c` (commit
+`0dd126c7`) implements the frame loop, command dispatch, `launch`
+(`LSApplicationWorkspace`, dlopen'd), clipboard (`UIPasteboard`,
+dlopen'd), chunked `install` (stored/deflate unzip via zlib, +x on
+the bundle executable) and `file-put` (photos to Media, the rest to
+Media/Downloads), with per-chunk sha256 and a whole-file sha256 in
+the final ack. Tested on a Linux host against the real `sweetctl.py`
+wire functions (19 checks: ping, clip round-trip, 150 KiB file-put,
+photo routing, install of a real `.app.zip`, bad-sha / out-of-order /
+traversal / non-zip rejections, empty file — all pass; the test caught
+a real bug, in-place NUL-termination of the header overwrote the
+first payload byte, fixed by copying the header). Still unproven in
+a booted guest: the Apple-only code (objc launch/clipboard) has not
+compiled yet — no macOS runner here — and the virtio-console `/dev`
+node is still unknown. Items 4–5 open.
+
 ## Verify in a booted guest (first test)
 
 1. Boot with the bridge device attached; the helper starts and
