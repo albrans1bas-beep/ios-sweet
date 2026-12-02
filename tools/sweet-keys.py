@@ -84,14 +84,45 @@ class Keys:
         if 'error' in r:
             sys.exit(f'send-key {qcodes}: {r["error"]}')
 
+    def resolve_key(self, part):
+        """One key part -> (qcode, needs_shift) or (None, False).
+
+        Resolution order: a single character from TYPEMAP first (so
+        'A' means shift+a and '!' means shift+1, never the lowercase
+        key), then the friendly KEYMAP, then a bare letter/digit.
+        """
+        if len(part) == 1 and part in TYPEMAP:
+            return TYPEMAP[part]
+        q = KEYMAP.get(part.lower())
+        if q is not None:
+            return q, False
+        if re.fullmatch(r'[a-z0-9]', part.lower()):
+            return part.lower(), False
+        return None, False
+
     def press(self, name):
-        q = KEYMAP.get(name.lower())
-        if q is None and re.fullmatch(r'[a-z0-9]', name.lower()):
-            q = name.lower()
-        if q is None:
-            sys.exit(f'unknown key: {name}')
-        self.send([q])
-        print(f'key {name} -> {q}')
+        # One line from --stdin: a single key ('a', 'ret', '!', 'A',
+        # '+'), or an explicit combo ('shift+a', 'ctrl+c'). Every qcode
+        # in the combo goes in ONE send-key call, so shift is held
+        # while the other key is pressed — the same code --type
+        # already uses. (Before this, a capital letter via --stdin
+        # silently typed the lowercase letter, and '!' was rejected
+        # as unknown. '+' must not be split on: it is a key itself.)
+        if len(name) == 1 and name in TYPEMAP:
+            q, shift = TYPEMAP[name]
+            qcodes = ['shift', q] if shift else [q]
+        else:
+            qcodes = []
+            for part in name.split('+'):
+                q, shift = self.resolve_key(part)
+                if q is None:
+                    sys.exit(f'unknown key: {name}')
+                if shift and 'shift' not in qcodes:
+                    qcodes.append('shift')
+                if q not in qcodes:
+                    qcodes.append(q)
+        self.send(qcodes)
+        print(f'key {name} -> {"+".join(qcodes)}')
 
     def type_text(self, text):
         for ch in text:
