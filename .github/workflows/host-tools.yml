@@ -19,7 +19,7 @@ name: host-tools
 # test_sweet_settings.py, test_sweet_view.py,
 # test_sweet_mkadt.py,
 # test_sparsediff.py, test_sweet_patch_launchd_plist.py,
-# test_sweet_mkinit.py) only ever ran on the
+# test_sweet_mkinit.py, test_sweet_remotezip.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -156,6 +156,17 @@ name: host-tools
 # pages), and the CLI failures — no arguments, a missing input and a
 # bad object all exit 2 with one line and no traceback — against fake
 # objects in a temp dir only, so it runs on Windows too.
+# The remotezip suite pins the IPSW member fetcher the same way: the
+# central-directory parsing (stored + deflated members, a member
+# comment, an empty zip, plain and zip64 EOCD with a zip64 extra
+# carrying all three fields or only the size), the extract rules
+# (byte-identical stored and deflated members, nested paths, a
+# directory entry, the already-complete shortcut, resuming a stored
+# member from a partial .part, restarting a deflated one, the CRC-32
+# refusal), and the CLI failures — usage errors exit 2, a missing
+# EOCD, no Content-Length, a CRC mismatch and a failing curl all exit
+# 1 with one line and no traceback — against fake zips served from
+# memory and a fake `curl` on PATH, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -256,3 +267,5 @@ jobs:
         run: python3 tools/test_sweet_patch_launchd_plist.py
       - name: Init-binary wrapper tests (34 checks, fake Mach-O objects, no guest)
         run: python3 tools/test_sweet_mkinit.py
+      - name: Remote zip tests (30 checks, fake zips + fake curl, no guest)
+        run: python3 tools/test_sweet_remotezip.py
