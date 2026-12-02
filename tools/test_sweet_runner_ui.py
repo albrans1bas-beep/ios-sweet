@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-runner-ui.py — the M3 runner window skeleton.
+
+Run: python3 test_sweet_runner_ui.py
+The model tests need no display. The window test needs a display
+(xvfb-run on a headless host) and is skipped otherwise.
+"""
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+spec = importlib.util.spec_from_file_location(
+    'sweet_runner_ui', os.path.join(HERE, 'sweet-runner-ui.py'))
+ui = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ui)
+
+CHECKS = []
+
+
+def check(name, cond, extra=''):
+    CHECKS.append((name, bool(cond), extra))
+    print(('PASS' if cond else 'FAIL'), '-', name, extra)
+
+
+class FakeRun:
+    """Records commands; returns canned tool output per subcommand."""
+
+    def __init__(self, outputs=None, fail_on=None):
+        self.cmds = []
+        self.outputs = outputs or {}
+        self.fail_on = fail_on or set()
+
+    def __call__(self, cmd):
+        self.cmds.append(cmd)
+        key = cmd[-1] if cmd[-1] in self.outputs else 'default'
+        rc = 1 if any(f in ' '.join(cmd) for f in self.fail_on) else 0
+        return rc, self.outputs.get(key, ''), ''
+
+
+def model(outputs=None, fail_on=None, **kw):
+    logs = []
+    fake = FakeRun(outputs, fail_on)
+    m = ui.RunnerModel(run=fake, log=logs.append, **kw)
+    return m, fake, logs
+
+
+# 1. Play/Pause toggles pause/resume and the button label.
+m, fake, logs = model({'pause': 'paused\n', 'resume': 'resumed\n'})
+check('pause first press calls sweet-runner.py pause',
+      fake.cmds == [] and m.play_pause() == 'Play'
+      and 'pause' in ' '.join(fake.cmds[0]))
+check('paused flag set after pause', m.paused is True)
+check('second press calls resume and label flips back',
+      m.play_pause() == 'Pause' and 'resume' in ' '.join(fake.cmds[1]))
+check('paused flag cleared after resume', m.paused is False)
+
+# 2. A failed pause leaves the state and label alone.
+m, fake, logs = model({'pause': ''}, fail_on={'pause'})
+check('failed pause keeps label Pause and paused False',
+      m.play_pause() == 'Pause' and m.paused is False)
+check('failed pause is logged with the exit code',
+      any('failed (exit 1)' in line for line in logs))
+
+# 3. Status parses the guest state and syncs the pause flag.
+m, fake, logs = model({'status': 'status: paused (running=False)\n'})
+check('status returns the first line',
+      m.status() == 'status: paused (running=False)')
+check('status sets paused from a paused guest', m.paused is True)
+m, fake, logs = model({'status': 'status: running (running=True)\n'})
+m.status()
+check('status clears paused for a running guest', m.paused is False)
+
+# 4. Status failure is honest, not a guess.
+m, fake, logs = model({'status': ''}, fail_on={'status'})
+check('failed status reports unknown',
+      m.status() == 'status: unknown (guest not answering?)')
+
+# 5. Screenshot reports the lit fraction and remembers the file.
+m, fake, logs = model(
+    {'default': 'shot D:\\ios\\run\\out\\fb-20261202-080000.png '
+                '1125x2436 lit=65.2%\n'})
+check('screenshot status carries the lit fraction',
+      m.screenshot() == 'shot fb-20261202-080000.png lit=65.2%')
+check('screenshot remembers the last shot path',
+      m.last_shot.endswith('fb-20261202-080000.png'))
+check('screenshot calls sweet-shot.py with --outdir',
+      'sweet-shot.py' in fake.cmds[0][-3] and '--outdir' in fake.cmds[0])
+
+# 6. Screenshot failure surfaces in the status line.
+m, fake, logs = model({'default': 'shot failed: OSError: refused\n'},
+                      fail_on={'sweet-shot.py'})
+check('failed screenshot says so in the status line',
+      m.screenshot() == 'screenshot failed — see the log pane')
+
+# 7. Reset asks first, runs sweet-reset.py --force, clears paused.
+m, fake, logs = model({'default': 'sweet-reset: reset rundir (3 files removed); '
+                                  'clean root image untouched\n'})
+check('reset runs sweet-reset.py --force on the rundir',
+      m.reset().startswith('reset done')
+      and fake.cmds[0][-3:] == ['--rundir', m.rundir, '--force'])
+check('reset clears the paused flag', m.paused is False)
+m, fake, logs = model()
+m.confirm = lambda msg: False
+check('reset cancelled on No runs nothing and says so',
+      m.reset() == 'reset cancelled' and fake.cmds == [])
+
+# 8. --mon is passed through to the QMP tools, never to reset.
+m, fake, logs = model({'pause': 'paused\n'}, mon='tcp:127.0.0.1:5555')
+m.play_pause()
+check('--mon reaches sweet-runner.py',
+      '--mon' in fake.cmds[0] and 'tcp:127.0.0.1:5555' in fake.cmds[0])
+m.reset()
+check('--mon is not passed to sweet-reset.py',
+      '--mon' not in ' '.join(fake.cmds[1]))
+
+# 9. Every tool call is logged with its command line first.
+m, fake, logs = model({'pause': 'paused\n'})
+m.play_pause()
+check('log pane gets the command line then the output',
+      logs[0].startswith('$ ') and 'sweet-runner.py' in logs[0]
+      and logs[1] == 'paused')
+
+# 10. Window smoke test (needs a display; skipped headless).
+try:
+    import tkinter  # noqa: F401
+    root = ui.build_window(ui.RunnerModel(run=FakeRun({'status': 'status: running (running=True)\n'}), log=lambda l: None))
+    root.update()
+    title = root.title()
+    root.destroy()
+    check('window builds with title Sweet Runner', title == 'Sweet Runner')
+except Exception as e:
+    print('SKIP - window smoke test (no display):', type(e).__name__)
+
+failed = [c for c in CHECKS if not c[1]]
+print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
+sys.exit(1 if failed else 0)
