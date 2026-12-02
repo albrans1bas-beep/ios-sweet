@@ -21,6 +21,9 @@ returns 2 when a panic is visible; absence of a panic does not prove boot.
 An undecodable or blank screen returns 3 with --fail-on-panic.
 With --net, attach a USB CDC-Ethernet adapter on QEMU user NAT (guest
 10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md.
+With --bridge, attach the virtio-console channel the guest bridge
+(sweetbridge helper) talks on, at OUTDIR/bridge.sock (OUTDIR/bridge.txt
+holds the endpoint); see docs/GUEST-BRIDGE.md. Off until the helper ships.
 """
 import argparse, json, os, shutil, socket, struct, subprocess, sys, time, zlib
 
@@ -316,6 +319,13 @@ def main():
                          'usb-net) on QEMU user NAT, so iOS binds it as ue0 '
                          '(docs/VIRTIO-NET.md approach 1); guest gets '
                          '10.0.2.15, no host setup')
+    ap.add_argument('--bridge', action='store_true',
+                    help='attach the virtio-console bridge channel '
+                         '(virtio-serial + virtserialport org.sweet.bridge) '
+                         'so sweetctl launch/install can reach the guest '
+                         'helper; socket at OUTDIR/bridge.sock, endpoint in '
+                         'OUTDIR/bridge.txt; off until the helper ships '
+                         '(docs/GUEST-BRIDGE.md rung 2)')
     ap.add_argument('--loadvm', metavar='NAME',
                     help='resume from a QEMU snapshot in the overlay (needs a qcow2 overlay with that snapshot)')
     ap.add_argument('--resume', action='store_true',
@@ -475,6 +485,41 @@ def main():
         cmd += ['-device', 'qemu-xhci,id=xhci',
                 '-device', 'usb-net,netdev=net0',
                 '-netdev', 'user,id=net0']
+    if a.bridge:
+        # W8 (docs/GUEST-BRIDGE.md rung 2, checklist item 1): the guest
+        # bridge is a virtio-console channel, never the serial log port:
+        # QEMU listens on a socket chardev and the sweetbridge helper
+        # opens the org.sweet.bridge port. sweetctl connects to that
+        # socket and speaks length-prefixed JSON frames
+        # (launch/install/clip/file). Off by default until the
+        # guest-side helper ships; then the launcher turns it on and
+        # sweetctl launch/install stop exiting 2. A stale socket from a
+        # killed run must go first, or QEMU's server=on bind fails the
+        # same way mon.sock used to. Windows QEMU has no usable AF_UNIX:
+        # same TCP dodge as the QMP monitor, and the endpoint is written
+        # to bridge.txt (mon.txt's convention) so sweetctl can find it
+        # without a new flag.
+        if os.name == 'nt':
+            probe = socket.socket()
+            probe.bind(('127.0.0.1', 0))
+            bridge_port = probe.getsockname()[1]
+            probe.close()
+            bridge_endpoint = f'tcp:127.0.0.1:{bridge_port}'
+            bridge_chardev = (f'tcp,id=sweetbridge,host=127.0.0.1,'
+                              f'port={bridge_port},server=on,wait=off')
+        else:
+            bridge_sock = f'{q_out}/bridge.sock'
+            if os.path.exists(bridge_sock):
+                os.unlink(bridge_sock)
+            bridge_endpoint = f'unix:{bridge_sock}'
+            bridge_chardev = (f'socket,id=sweetbridge,path={bridge_sock},'
+                              'server=on,wait=off')
+        open(f'{out}/bridge.txt', 'w').write(bridge_endpoint + '\n')
+        print(f'bridge endpoint: {bridge_endpoint}', file=sys.stderr)
+        cmd += ['-chardev', bridge_chardev,
+                '-device', 'virtio-serial-device',
+                '-device', 'virtserialport,chardev=sweetbridge,'
+                           'name=org.sweet.bridge']
     if a.loadvm:
         # QEMU restores RAM and devices from the qcow2 snapshot: the guest
         # continues where savevm was taken (seconds, not a 10 minute boot).
