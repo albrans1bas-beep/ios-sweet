@@ -1,5 +1,5 @@
 # Checks that fail on Windows for a reason that is about the TEST HARNESS or a
-# POSIX-only tool, not a product regression (issue #9). 34 entries from a full
+# POSIX-only tool, not a product regression (issue #9). 31 entries from a full
 # sweep of tools/test_*.py on Windows 11 / CPython 3.11.9, 2026-12-02.
 #
 # Keyed <suite>::<check>; a suite that dies with no verdict is <suite>::EXIT<n>.
@@ -24,9 +24,6 @@ test_sweet_local_build_image::EXIT1
 test_sweet_log_pull::EXIT1
 test_sweet_patch_ios_dsc::EXIT1
 test_sweet_qemu::EXIT1
-test_sweet_remotezip::CLI list prints the deflated member with its size
-test_sweet_remotezip::CLI list prints the stored member with its size
-test_sweet_remotezip::EXIT1
 test_sweet_rollback::EXIT1
 test_sweet_rollback::refused QMP connection lets the rollback proceed
 test_sweet_root_tweaks::EXIT1
