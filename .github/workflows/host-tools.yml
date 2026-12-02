@@ -345,7 +345,7 @@ jobs:
         run: python3 tools/test_sweet_artifact_prune.py
       - name: Shot tests (40 checks, fake QMP server, no guest)
         run: python3 tools/test_sweet_shot.py
-      - name: Keys tests (52 checks, fake QMP server, no guest)
+      - name: Keys tests (53 checks, fake QMP server, no guest)
         run: python3 tools/test_sweet_keys.py
       - name: Input tests (24 checks, stubbed QMP session, no guest)
         run: python3 tools/test_sweet_input.py
