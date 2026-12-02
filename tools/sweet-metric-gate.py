@@ -27,18 +27,24 @@ Note on "previous release": PLAN-V2 says compare vs the previous
 release. docs/metrics-baseline.json is the stand-in for that until
 releases publish metrics.json — it is the first measured baseline
 (2026-12-01, docs/PERFORMANCE.md), not a release artifact yet.
-The full end-to-end path is not wired yet: .github/workflows/rootfs.yml
-has no mention of sweet-metrics.py / metrics.json, so the smoke does
-not emit a metrics file for this gate to check. That wiring is a
-follow-up; this script + the Actions test below check the gate logic.
+The full end-to-end path is wired: .github/workflows/rootfs.yml derives
+metrics.json from the smoke artifacts and runs this gate after it, so a
+run whose guest never booted reaches this script with only the metrics
+the derive step could write (panic_count, soak_s, bridge_ping) — and a
+missing sweetlog.txt means hfs_errors is simply not in the file.
 
 Metric-name aliases from tools/sweet-metrics.py are accepted:
     home_s -> boot_to_home, tap_ms -> tap_latency_ms
 
-A gated metric missing from the current run is a warning, not a
-failure — the harness does not emit app_launch_s yet — so a new
-metric cannot fail a build before it exists. A metric missing from
-the baseline is the same.
+A gated PERFORMANCE metric missing from the current run is skipped, not
+failed — the harness does not emit app_launch_s yet — so a new metric
+cannot fail a build before it exists. A missing SAFETY metric
+(panic_count, hfs_errors) is a failure instead (issue #8): a run that
+panics may write no metrics at all, so "unknown" must not pass. But it
+is reported as not measured, never as a regression — run 46870937857
+died at startup before any guest log existed, and the old summary
+claimed "regressed > 20% vs baseline: hfs_errors" for a count nobody
+measured. A metric missing from the baseline is skipped either way.
 """
 import argparse
 import json
@@ -108,7 +114,8 @@ def main():
 
     print("| metric | baseline | current | change | result |")
     print("| --- | --- | --- | --- | --- |")
-    failures = []
+    regressed = []
+    unmeasured = []
     checked = 0
     for name, lower_is_better in GATED.items():
         if name not in baseline:
@@ -119,8 +126,9 @@ def main():
             if name in SAFETY_METRICS:
                 # "not measured" is not "fine": a run that panics may write no
                 # metrics.json at all, which is exactly what this gate exists to
-                # stop (issue #8).
-                failures.append(name)
+                # stop (issue #8). It is still a failure — but it is reported
+                # as unmeasured, never as a regression: nobody measured it.
+                unmeasured.append(name)
                 print("| %s | %.2f | unknown | - | FAIL: not measured, and a run "
                       "that panics may report nothing |" % (name, baseline[name]))
                 continue
@@ -134,7 +142,7 @@ def main():
             # 0 baseline: any positive count is a regression.
             ok = cur == 0
             if not ok:
-                failures.append(name)
+                regressed.append(name)
             print("| %s | %.2f | %.2f | +inf%% | %s |"
                   % (name, base, cur, "PASS" if ok else "FAIL"))
             continue
@@ -143,13 +151,17 @@ def main():
         regression = change if lower_is_better else -change
         ok = regression <= a.threshold
         if not ok:
-            failures.append(name)
+            regressed.append(name)
         print("| %s | %.2f | %.2f | %+.1f%% | %s |"
               % (name, base, cur, change, "PASS" if ok else "FAIL"))
 
-    if failures:
+    if regressed:
         print("metric-gate: FAIL - regressed > %.1f%% vs baseline: %s"
-              % (a.threshold, ", ".join(failures)))
+              % (a.threshold, ", ".join(regressed)))
+    if unmeasured:
+        print("metric-gate: FAIL - not measured (a run that panics may "
+              "report nothing): %s" % ", ".join(unmeasured))
+    if regressed or unmeasured:
         return 1
     if not checked:
         # Nothing performance-wise was measured. That is only fine when the
