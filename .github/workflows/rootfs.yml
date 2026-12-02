@@ -294,7 +294,7 @@ jobs:
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
-            --gpu --input both --smp 2 --fail-on-panic > qemu-out/smoke.log 2>&1 &
+            --gpu --input both --smp 2 --bridge --fail-on-panic > qemu-out/smoke.log 2>&1 &
           QPID=$!
           # On a full-length run, drive the UI once it should be interactive:
           # unlock, tap the first home-screen icon, then assert the app exec'd
@@ -349,6 +349,34 @@ jobs:
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
             fi
+          fi
+          # W8 rung 2, checklist item 5: probe the guest bridge while
+          # QEMU is still alive (it must run here, before `wait $QPID`,
+          # like the tap drive and live metrics above). `sweetctl ping`
+          # answers 0 only when the sweetbridge helper is installed in
+          # the guest and answering on org.sweet.bridge; until the
+          # helper ships the ping exits 2 and this step only reports --
+          # what it proves today is that the channel is attached
+          # (bridge.txt + bridge.sock exist). The socket is root-owned
+          # (QEMU runs under sudo), so chmod it like the monitor
+          # socket above; the 10 s ping timeout bounds the wait. The
+          # outcome lands in qemu-out/bridge-ping.txt so the Metric
+          # gate step can record it in metrics.json; it is promoted
+          # to a failing gate (like the app-exec check) once the
+          # helper is installed and answering in a booted guest.
+          echo "--- guest bridge ping (tools/sweetctl.py ping) ---"
+          if [ -f qemu-out/bridge.txt ]; then
+            echo "bridge endpoint: $(cat qemu-out/bridge.txt)"
+            [ -S qemu-out/bridge.sock ] && sudo chmod 0666 qemu-out/bridge.sock || true
+            if python3 tools/sweetctl.py --outdir qemu-out ping; then
+              echo 'answered' > qemu-out/bridge-ping.txt
+            else
+              echo 'no-answer' > qemu-out/bridge-ping.txt
+              echo "bridge ping: no answer (helper not installed yet -- expected until rung 2 lands)"
+            fi
+          else
+            echo 'no-channel' > qemu-out/bridge-ping.txt
+            echo "bridge ping: no bridge.txt -- channel not attached"
           fi
           SMOKE_RC=0
           wait $QPID || SMOKE_RC=$?
@@ -447,6 +475,15 @@ jobs:
           # report step below reads it for its coverage check (R8);
           # the metric gate ignores it (not a gated metric).
           put('soak_s', ${{ inputs.secs }}, 's')
+          # bridge_ping: the smoke step's live probe wrote
+          # qemu-out/bridge-ping.txt ('answered' / 'no-answer' /
+          # 'no-channel'). A string value, so the gate's normalise
+          # skips it (not a gated metric) -- it is recorded so the
+          # run's metrics say whether the bridge helper answered.
+          try:
+              put('bridge_ping', open('qemu-out/bridge-ping.txt').read().strip(), '')
+          except Exception:
+              pass
           json.dump(data, open(out, 'w'), indent=2, sort_keys=True)
           print(json.dumps(data, indent=2, sort_keys=True))
           PY
