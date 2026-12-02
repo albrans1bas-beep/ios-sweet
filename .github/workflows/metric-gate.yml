@@ -3,8 +3,10 @@ name: metric-gate
 # Tests the W9 metric gate (PLAN-V2 section 7) without QEMU: the gate
 # logic is checked against synthetic metrics.json fixtures, so this
 # runs in under a minute. The full end-to-end check — rootfs smoke
-# emitting a real metrics.json and then gating it — is not wired yet
-# (rootfs.yml has no sweet-metrics step); that is a follow-up.
+# emitting a real metrics.json and then gating it — is wired into
+# rootfs.yml (commit 44bd5158: live sweet-metrics calls in the smoke
+# step plus the post-hoc "Metric gate" step); this workflow stays the
+# fast synthetic check of the gate logic itself.
 
 on:
   push:
