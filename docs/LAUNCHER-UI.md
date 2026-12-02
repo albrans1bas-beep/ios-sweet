@@ -13,7 +13,11 @@ labelled "last known good"), step 4's one-click bundle export exists
 as a "Log bundle" button over `tools/sweet-log-bundle.py`, and the
 log pane itself now tails the QEMU log ("QEMU log" / "Serial log"
 buttons over `<rundir>/qemu.log` / `<rundir>/serial.txt`, "Errors
-only" keeps panic / error lines — `2e478c20`), step
+only" keeps panic / error lines — `2e478c20`), and the W7 boot-time
+report is in the window too ("Boot report" button over
+`tools/sweet-boot-report.py`, run over the same two logs plus
+`metrics.json` — timeline + counts in the pane, counts in the status
+line), step
 5's on-screen keyboard exists as a "Keyboard" button over
 `tools/sweet-keys.py` (reusing `tools/sweet-osk.py`'s `OskModel` —
 latching shift, double-tap caps lock, 123 / #+= pages — one
@@ -87,7 +91,13 @@ missing or exits non-zero, the button shows the error, it does not guess.
 - **Log pane**: tail of the QEMU log + ring dump (`sweet-runner.py logs`),
   with "Export log bundle" running `tools/sweet-log-bundle.py` (ring dump,
   QEMU log, screenshots, metrics.json, MANIFEST.txt — disk images excluded).
-  The pane is read-only; it never edits a log.
+  The pane is read-only; it never edits a log. "Boot report" runs
+  `tools/sweet-boot-report.py` over `<rundir>/serial.txt` and
+  `<rundir>/qemu.log` (whichever exist) plus `metrics.json` when it is
+  there: the boot timeline (kernel start, panel, launchd, SpringBoard,
+  first frame, first input, app exec) with the counts in the pane and in
+  the status line — the W7 boot-time report in the UI, so a wedged boot
+  is diagnosable without leaving the window.
 - **Files (drag-and-drop)**: dropping a host file onto the window copies it
   into the guest at `/var/mobile/Media` via the bridge channel
   (`docs/CLIPBOARD-DRAGDROP.md`); until the `sweetbridge` helper ships
