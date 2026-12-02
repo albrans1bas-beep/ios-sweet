@@ -34,7 +34,10 @@ rename), so a bad value can never corrupt the file. `validate` exits 1
 on a missing file, bad JSON, an unknown key or an out-of-range value.
 `qemu-args` prints the flags `qemu-sweet.py` accepts, one per line, so a
 launcher can do: `qemu-sweet.py payload outdir $(sweet-settings.py
-qemu-args)`. ram_gib and scale are not QEMU flags: RAM is derived from
+qemu-args)`. The preferred path is `qemu-sweet.py --settings FILE`: the
+launcher reads the file itself (same schema, same validation) and any flag
+given on the command line wins over the file. `qemu-args` stays for shell
+composition. ram_gib and scale are not QEMU flags: RAM is derived from
 the payload, scale is a viewer concern.
 """
 import argparse
