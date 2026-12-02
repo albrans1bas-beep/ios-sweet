@@ -10,7 +10,10 @@ row per key, save via `set`, `qemu-args` preview, restart warning),
 step 3's Snapshots panel exists as a "Snapshots" button over
 `sweet-runner.py snapshot-*` (Save / Load / Delete / Rollback, newest
 labelled "last known good"), step 4's one-click bundle export exists
-as a "Log bundle" button over `tools/sweet-log-bundle.py`, step
+as a "Log bundle" button over `tools/sweet-log-bundle.py`, and the
+log pane itself now tails the QEMU log ("QEMU log" / "Serial log"
+buttons over `<rundir>/qemu.log` / `<rundir>/serial.txt`, "Errors
+only" keeps panic / error lines — `2e478c20`), step
 5's on-screen keyboard exists as a "Keyboard" button over
 `tools/sweet-keys.py` (reusing `tools/sweet-osk.py`'s `OskModel` —
 latching shift, double-tap caps lock, 123 / #+= pages — one
@@ -21,7 +24,7 @@ as a "Files" button over `sweetctl.py file-put` / `clip-set` /
 guest" / "Paste from guest", all gated on the `sweetbridge` helper
 answering `ping` — while it does not answer the panel says so and the
 buttons stay disabled). `tools/test_sweet_runner_ui.py`
-covers the prototype (113 checks under xvfb, including a fake-QMP
+covers the prototype (188 checks under xvfb, including a fake-QMP
 end-to-end run of the keyboard against the real `sweet-keys.py` and a
 fake framed bridge end-to-end run of the Files panel against the real
 `sweetctl.py`).
@@ -137,7 +140,18 @@ window is open). All settings live in the one JSON file
    when it is needed.
 4. Log pane + one-click bundle export — bundle export done in the
    prototype (`tools/sweet-runner-ui.py`, `f9e74622`); the pane itself
-   is still the tool-output log, not a QEMU-log tail yet.
+   now tails the QEMU log too (`tools/sweet-runner-ui.py`, `2e478c20`,
+   test `tools/test_sweet_runner_ui.py`, `6d7a3466`, 188/188 checks):
+   "QEMU log" prints the last 50 lines of `<rundir>/qemu.log` (the
+   `-D` log `qemu-sweet.py` writes), "Serial log" the last 50 of
+   `<rundir>/serial.txt` (the guest's own output, where panics
+   appear), and "Errors only" keeps only panic / error / fail /
+   corrupt / unhandled lines. A missing log is reported ("no QEMU log
+   yet — start the guest first"), never a crash; the tail reads at
+   most the last 128 KiB, so a multi-megabyte `-d int` log cannot
+   stall the window. On-demand only — the window still does no
+   background polling, so the tail refreshes when the button is
+   pressed, like Status.
 5. On-screen keyboard folded in (shares the runner's QMP session, per
    `docs/ONSCREEN-KEYBOARD.md`) — done in the prototype
    (`tools/sweet-runner-ui.py`, `14660f09`): one short-lived
