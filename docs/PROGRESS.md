@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 24 in progress)
+**Overall:** 22% (18 of 82 tasks done, 25 in progress)
 
 ## Recent results
 
@@ -42,6 +42,7 @@
 | 2026-12-02 | PGO build prepared (S1): `.github/workflows/qemu-pgo.yml` — two-stage GCC profile-guided build (QEMU 11.1.3 has no built-in PGO switch, verified from its configure/meson.build). Training workload is `make check-tcg`; fails if fewer than 100 .gcda files are collected | commit `43351f88` |
 | 2026-12-02 | Mixed-mode design prepared (S2): `docs/MIXED-MODE.md` — run the host's native version of hot leaf-library functions with IDL-generated stubs (Spink & Franke, LCTES 2024). Picks in order: libm, zlib, CommonCrypto one-shot, SQLite last | commit `b1a4beed` |
 | 2026-12-02 | Host keyboard passthrough prepared (W5): `tools/sweet-keys.py` — type text (--type) or press keys (--stdin, one per line) in the guest over QMP send-key, with shift held for capitals and symbols. Tested with a stubbed session | commit `1983150c` |
+| 2026-12-02 | Troubleshooting doc prepared (W10): `docs/TROUBLESHOOTING.md` — every entry is a problem that actually happened (unlock, panel blocker, blank Safari, 19-minute boot, disk corruption, gh download stalls, workflow 403, storage quota, gate failures, hangs, missing logs artifact), each with cause and fix | commit `6080a29e` |
 
 ---
 
@@ -105,7 +106,7 @@
 - [ ] Log bundle export (one click)
 - [ ] Screenshot + drag-and-drop file
 - [ ] Packaging + installer + GPLv2 notices
-- [ ] Quick start / troubleshooting docs
+- [~] Quick start / troubleshooting docs
 
 ---
 
@@ -205,7 +206,7 @@
 | S1 — free wins (milestone) | 2 | 8 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 1 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
-| M3 — v1.0 Windows product (milestone) | 0 | 1 | 8 | 0% |
+| M3 — v1.0 Windows product (milestone) | 0 | 2 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 1 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
@@ -214,5 +215,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 24 | 82 | **22%** |
+| **TOTAL** | 18 | 25 | 82 | **22%** |
 <!-- progress:end -->
