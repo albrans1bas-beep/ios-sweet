@@ -5,8 +5,13 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
 
 ## Current state (2026-12-02)
 
-- `tools/qemu-sweet.py` attaches no network device at all: no `-netdev`,
-  no `virtio-net`, no USB bus. The guest has no NIC.
+- Update: `tools/qemu-sweet.py --net` now attaches the approach-1 device
+  (`qemu-xhci` + `usb-net` on `-netdev user`); tested locally with a
+  stubbed QEMU (the three device lines appear with `--net`, absent
+  without it). Still unverified in a booted guest: whether
+  `AppleUSBEthernet` binds it as `ue0` and Safari loads a page.
+- Before that, `tools/qemu-sweet.py` attached no network device at all:
+  no `-netdev`, no `virtio-net`, no USB bus. The guest had no NIC.
 - Safari opens but stays blank. iOS ships no virtio-net driver, so
   attaching a virtio-net device alone changes nothing: nothing in the
   guest would bind to it.
