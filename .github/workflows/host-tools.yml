@@ -18,7 +18,7 @@ name: host-tools
 # test_sweet_qemu.py, test_sweetlog_extract.py,
 # test_sweet_settings.py, test_sweet_view.py,
 # test_sweet_mkadt.py,
-# test_sparsediff.py) only ever ran on the
+# test_sparsediff.py, test_sweet_patch_launchd_plist.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -137,6 +137,14 @@ name: host-tools
 # report, and the clean exit 2 (no traceback) for missing inputs and
 # --block 0, against fake images in a temp dir only, so it runs on
 # Windows too.
+# The launchd-plist suite pins the W6 console-logging patcher the same
+# way: the /dev/console paths and log environment on the named jobs
+# only (merged, never replacing existing keys), the _PanicOnCrash
+# rename on every job, the binary-plist output, the report line, and
+# the failures — a missing label exits 1 and writes nothing, usage
+# errors, a missing or non-plist input and an unwritable output exit
+# 2 with one line and no traceback — against fake plists in a temp
+# dir only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -233,3 +241,5 @@ jobs:
         run: python3 tools/test_sweet_mkadt.py
       - name: Sparse diff tests (21 checks, fake images, no guest)
         run: python3 tools/test_sparsediff.py
+      - name: Launchd-plist tests (25 checks, fake plists, no guest)
+        run: python3 tools/test_sweet_patch_launchd_plist.py
