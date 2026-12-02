@@ -44,6 +44,36 @@ def newest_mtime(rundir):
     return newest
 
 
+def _pid_exited_windows(pid):
+    """True when pid is a terminated Windows process, False when it is
+    still running, None when the question cannot be answered.
+
+    os.kill(pid, 0) cannot answer this: a terminated process whose
+    handle the parent still holds (the runner's Popen for QEMU, or
+    the suite's sleeper after kill() + wait()) still answers to
+    OpenProcess, so the signal-0 probe says "live" for a dead pid —
+    the windows-latest runs at 032c3663 / 06f31421 went red on
+    exactly this. The exit code does not lie: GetExitCodeProcess
+    returns STILL_ACTIVE (259) only while the process runs, and its
+    real exit code once it has exited, handle held or not.
+    """
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return True  # no such process at all
+        try:
+            code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return None
+            return code.value != 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rundir", required=True)
@@ -76,19 +106,25 @@ def main():
             print("sweet-watchdog: pid %d already gone" % a.pid)
         except OSError:
             # Windows: TerminateProcess on an already-dead process
-            # fails with ERROR_ACCESS_DENIED instead of "no such
-            # process", so a dead pid looks like a permission problem
-            # and the "already gone" report never prints (the suite
-            # went red on windows-latest for exactly this). Re-probe
-            # liveness first — os.kill(pid, 0) raises
-            # ProcessLookupError for a dead process on both platforms,
-            # and succeeds for a live one even when we may not kill it.
-            try:
-                os.kill(a.pid, 0)
-            except ProcessLookupError:
+            # fails with ERROR_ACCESS_DENIED, so a dead pid looks
+            # like a permission problem. Ask the kernel for the exit
+            # code first (see _pid_exited_windows); fall back to
+            # the signal-0 probe when that question cannot be
+            # answered (not Windows, or ctypes unavailable).
+            gone = None
+            if sys.platform == "win32":
+                gone = _pid_exited_windows(a.pid)
+            if gone is None:
+                try:
+                    os.kill(a.pid, 0)
+                except ProcessLookupError:
+                    gone = True
+                except OSError:
+                    gone = False
+                else:
+                    gone = False
+            if gone:
                 print("sweet-watchdog: pid %d already gone" % a.pid)
-            except OSError:
-                print("sweet-watchdog: no permission to kill pid %d" % a.pid, file=sys.stderr)
             else:
                 print("sweet-watchdog: no permission to kill pid %d" % a.pid, file=sys.stderr)
         else:
