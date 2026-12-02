@@ -179,15 +179,16 @@ def test_check_and_list(tmp):
 
 
 def test_regenerate_matches_committed(tmp):
-    # The committed header names the IDL by its bare filename, so
-    # regenerate it under that same name (a copy in the temp dir) or
-    # the first line differs and the byte comparison fails on a path,
-    # not on the generated stubs.
+    # The header names the IDL by its bare filename, whatever path
+    # spelling the caller used — so generating from the absolute path
+    # or from a subdirectory must reproduce the committed stubs
+    # byte-for-byte. This is the sweet-idl.yml failure mode: that
+    # workflow runs from the repo root as tools/sweet-idl-sample.idl,
+    # and the old generator embedded the full spelling in the header,
+    # so the diff step failed on the first line even though the stubs
+    # themselves were identical.
     out = os.path.join(tmp, "stubs.c")
-    shutil.copy(SAMPLE, os.path.join(tmp, "sweet-idl-sample.idl"))
-    r = subprocess.run(
-        [sys.executable, TOOL, "sweet-idl-sample.idl", "-o", out],
-        cwd=tmp, capture_output=True, text=True, timeout=60)
+    r = run([SAMPLE, "-o", out], tmp)
     check("generate exit 0", r.returncode == 0, r.stderr)
     with open(out, encoding="utf-8") as f:
         generated = f.read()
@@ -197,6 +198,19 @@ def test_regenerate_matches_committed(tmp):
           generated == committed,
           "regenerated %d bytes, committed %d bytes"
           % (len(generated), len(committed)))
+    sub = os.path.join(tmp, "sub")
+    os.makedirs(sub, exist_ok=True)
+    shutil.copy(SAMPLE, os.path.join(sub, "sweet-idl-sample.idl"))
+    out2 = os.path.join(tmp, "stubs-sub.c")
+    r = run([os.path.join("sub", "sweet-idl-sample.idl"), "-o", out2], tmp)
+    check("generate via subdirectory path exit 0", r.returncode == 0,
+          r.stderr)
+    with open(out2, encoding="utf-8") as f:
+        generated2 = f.read()
+    check("subdirectory spelling reproduces committed sweet-stubs.c",
+          generated2 == committed,
+          "regenerated %d bytes, committed %d bytes"
+          % (len(generated2), len(committed)))
 
 
 def test_generated_content(tmp):
