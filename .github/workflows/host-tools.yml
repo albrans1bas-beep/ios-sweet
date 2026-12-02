@@ -343,7 +343,7 @@ jobs:
         run: python3 tools/test_sweet_idl.py
       - name: Artifact prune tests (38 checks, fake GitHub API, no token)
         run: python3 tools/test_sweet_artifact_prune.py
-      - name: Shot tests (39 checks, fake QMP server, no guest)
+      - name: Shot tests (40 checks, fake QMP server, no guest)
         run: python3 tools/test_sweet_shot.py
       - name: Keys tests (52 checks, fake QMP server, no guest)
         run: python3 tools/test_sweet_keys.py
@@ -355,7 +355,7 @@ jobs:
         run: python3 tools/test_sweet_metric_gate.py
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
-      - name: Boot report tests (37 checks, fake logs, no guest)
+      - name: Boot report tests (38 checks, fake logs, no guest)
         run: python3 tools/test_sweet_boot_report.py
       - name: App-exec gate tests (25 checks, fake logs, no guest)
         run: python3 tools/test_sweet_app_check.py
@@ -393,7 +393,7 @@ jobs:
         run: python3 tools/test_sweet_qemu.py
       - name: Ring extract tests (21 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
-      - name: Ring probe tests (15 checks, fake QMP over TCP, no guest)
+      - name: Ring probe tests (16 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_ringprobe.py
       - name: Settings tests (56 checks, fake settings files, no guest)
         run: python3 tools/test_sweet_settings.py
