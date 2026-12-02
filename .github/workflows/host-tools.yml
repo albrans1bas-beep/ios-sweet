@@ -13,7 +13,7 @@ name: host-tools
 # test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py,
 # test_sweet_reset.py, test_sweet_runner.py,
 # test_sweet_crash.py, test_sweet_progress.py,
-# test_sweet_rollback.py) only ever ran on the
+# test_sweet_rollback.py, test_sweet_image.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -99,6 +99,16 @@ name: host-tools
 # qemu-img lookup order (explicit --qemu-img, QEMU_IMG, PATH),
 # against a fake qemu-img and fake run dirs only, so it runs on
 # Windows too.
+# The image-fetch suite pins the W6 download tool the same way:
+# find_artifact picking the newest successful run with a live
+# ios-rootfs artifact (failed runs, expired artifacts and --run
+# filtering), signed_url following the 302 to the blob, the resumable
+# transfer (short read and stalled read both resume with Range,
+# an ignored Range restarts, an oversized partial file is discarded,
+# and the give-up after `tries` stalls), unpack_zip streaming a
+# plain .img or a .gz member out of a mixed zip, and the gh helpers
+# failing loudly - all against stubs and in-memory bytes, so it runs
+# on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -177,3 +187,5 @@ jobs:
         run: python3 tools/test_sweet_progress.py
       - name: Rollback tests (24 checks, fake qemu-img, no guest)
         run: python3 tools/test_sweet_rollback.py
+      - name: Image fetch tests (22 checks, stubbed gh + transfer, no guest)
+        run: python3 tools/test_sweet_image.py
