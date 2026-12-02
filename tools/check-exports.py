@@ -14,6 +14,10 @@ SETS = ['BSDKernel', 'IOKit', 'Libkern', 'Mach', 'MACFramework', 'Unsupported', 
 
 
 def main():
+    if len(sys.argv) < 3:
+        print('usage: check-exports.py XNU_SRC ALLSYMBOLS [PLATFORM]',
+              file=sys.stderr)
+        return 2
     src, allsyms = sys.argv[1], sys.argv[2]
     platform = sys.argv[3] if len(sys.argv) > 3 else 'MacOSX'
     have = set(l.strip() for l in open(allsyms) if l.strip())
