@@ -27,7 +27,11 @@ Checks:
   18.    unicode text survives the round trip;
   19.    stdout mode prints nothing to stderr;
   20.    a 4 MiB ring (the real size) reconstructs its tail;
-  21.    an empty ring file exits 2, no traceback.
+  21.    an empty ring file exits 2, no traceback;
+  22-23. the same non-UTF-8 and unicode rings under a cp1252 stdout
+         (the Windows console encoding, issue #9): the tool writes
+         UTF-8 bytes, so the U+FFFD / Arabic / check-mark text still
+         comes back instead of dying with UnicodeEncodeError.
 
 Run: python tools/test_sweetlog_extract.py
 """
@@ -45,12 +49,30 @@ results = []
 
 def check(name, ok, detail=''):
     results.append((name, ok))
-    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+    # Details can hold U+FFFD / Arabic / check-mark text from the tool's
+    # output; print them ASCII-escaped, or the suite itself dies writing
+    # to a cp1252 console on Windows (the old sweet-log suite's print
+    # died exactly this way, issue #9).
+    safe = detail.encode('ascii', 'backslashreplace').decode('ascii')
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{safe}]' if safe else ''))
 
 
-def run_cli(args):
-    return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=60)
+def run_cli(args, env=None):
+    """Run the tool; return a CompletedProcess with str stdout/stderr.
+
+    The tool writes UTF-8 bytes to stdout, so decode as UTF-8 here:
+    under a cp1252 locale the default decode would turn the U+FFFD
+    the tool emits into mojibake and the replacement check would fail
+    even with the tool fixed.
+    """
+    run_env = dict(os.environ)
+    if env:
+        run_env.update(env)
+    r = subprocess.run([sys.executable, TOOL] + args,
+                       capture_output=True, timeout=60, env=run_env)
+    r.stdout = r.stdout.decode('utf-8', 'replace')
+    r.stderr = r.stderr.decode('utf-8', 'replace')
+    return r
 
 
 def build_ring(tmp, data, size):
@@ -205,6 +227,19 @@ def main():
         r = run_cli([empty, total8])
         check('an empty ring file exits 2, no traceback',
               r.returncode == 2 and 'Traceback' not in r.stderr, f'rc={r.returncode}')
+
+        # 22-23: the same invalid-UTF-8 and unicode rings under a Windows
+        # stdout encoding — the tool writes UTF-8 bytes, so the text still
+        # comes back instead of dying with UnicodeEncodeError (issue #9).
+        ring, total = build_ring(tmp, b'A\xff\xfeB\n', 16)
+        r = run_cli([ring, total], env={'PYTHONIOENCODING': 'cp1252'})
+        check('non-UTF-8 bytes still decode under a cp1252 stdout',
+              r.returncode == 0 and r.stdout == 'A\ufffd\ufffdB\n', repr(r.stdout))
+        ring, total = build_ring(tmp, 'SpringBoard: بدء التشغيل ✓\n'.encode(), 64)
+        r = run_cli([ring, total], env={'PYTHONIOENCODING': 'cp1252'})
+        check('unicode text still round-trips under a cp1252 stdout',
+              r.returncode == 0 and r.stdout == 'SpringBoard: بدء التشغيل ✓\n',
+              repr(r.stdout))
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
