@@ -19,7 +19,14 @@
 set -euo pipefail
 
 [[ $# -ge 4 ]] || { sed -n '2,12p' "$0"; exit 2; }
-os=$(realpath "$1") sysos=$(realpath "$2") appos=$(realpath "$3") out=$4 size=${5:-16G}
+size=${5:-16G}
+# Fail loud and early: a missing dmg used to die inside realpath naming no
+# role, and a bad SIZE only died at truncate, after three mounts.
+[[ $size =~ ^[0-9]+([KMGT]B?)?$ ]] || { echo "mkiosroot: bad size: $size (want like 16G)" >&2; exit 2; }
+[[ -f $1 ]] || { echo "mkiosroot: OS image not found: $1" >&2; exit 2; }
+[[ -f $2 ]] || { echo "mkiosroot: SystemOS image not found: $2" >&2; exit 2; }
+[[ -f $3 ]] || { echo "mkiosroot: AppOS image not found: $3" >&2; exit 2; }
+os=$(realpath "$1") sysos=$(realpath "$2") appos=$(realpath "$3") out=$4
 # A block device (QEMU -drive) is formatted in place instead of a loop image.
 on_device=0
 if [[ -b $out ]]; then
