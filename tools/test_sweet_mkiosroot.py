@@ -30,8 +30,10 @@ Run: python3 tools/test_sweet_mkiosroot.py
 Exit status is 0 when every check passes. No guest, no image, no
 mount, no sudo: the script under test is a byte-identical copy run
 against dummy dmg files in a temp dir. The tool itself needs loop
-mounts and hfsplus, so this suite runs in host-tools.yml on
-ubuntu-latest, not in the Windows workflow.
+mounts and hfsplus, so only the guards are pinned here; the suite
+runs in host-tools.yml on ubuntu-latest and in the Windows sweep in
+host-tools-windows.yml, where it must not depend on bash opening an
+absolute Windows path (see run_script).
 """
 import os
 import subprocess
@@ -51,10 +53,21 @@ def check(name, ok, detail=''):
 
 
 def run_script(script, args, cwd):
-    """Run the script with stdin closed (sudo must never prompt)."""
+    """Run the script with stdin closed (sudo must never prompt).
+
+    The script is run by its bare name from its own directory: on
+    Windows, bash cannot be relied on to open a script handed to it
+    as an absolute drive-letter path - the Windows sweep showed all
+    eleven guard checks failing that way (run 46969104436, still
+    failing after Git's bash was put first on PATH), while the same
+    invocation works when the script is named relatively. The caller
+    already runs with cwd set to the script's directory, so the bare
+    name resolves there on every platform; the dmg arguments stay
+    absolute, which the script's own file tests handle.
+    """
     try:
         proc = subprocess.run(
-            ['bash', script] + args, cwd=cwd,
+            ['bash', os.path.basename(script)] + args, cwd=cwd,
             stdin=subprocess.DEVNULL, capture_output=True,
             text=True, timeout=30)
         return proc.returncode, proc.stdout, proc.stderr
