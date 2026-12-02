@@ -2,13 +2,15 @@
 """Runner window skeleton: Play/Pause, Reset, Screenshot over the CLI tools.
 
   sweet-runner-ui.py [--mon tcp:127.0.0.1:PORT] [--outdir DIR] [--rundir DIR]
-                     [--settings FILE] [--dry-run]
+                     [--settings FILE] [--panel WxH] [--hide-xy X,Y]
+                     [--dry-run]
 
-This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2, 3
-and 4 from docs/LAUNCHER-UI.md: a window shell + transport bar over
+This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2, 3,
+4 and 5 from docs/LAUNCHER-UI.md: a window shell + transport bar over
 the existing tools, a Settings panel over `sweet-settings.py`, a
-Snapshots panel over `sweet-runner.py snapshot-*`, and a one-click
-log bundle export. It is a host-side prototype in Tkinter
+Snapshots panel over `sweet-runner.py snapshot-*`, a one-click
+log bundle export, and an on-screen keyboard panel folded in from
+`tools/sweet-osk.py`. It is a host-side prototype in Tkinter
 (the same approach as tools/sweet-osk.py); the v1.0 Windows window is
 WinUI 3, but the button-to-tool mapping, the status line and the log
 pane are the same either way, so this prototype proves them without a
@@ -58,17 +60,31 @@ loading replaces the guest's current state, and deleting a snapshot
 cannot be undone. Snapshot names are single tokens (no spaces); the
 panel refuses a bad name without calling the tool.
 
+Keyboard panel (docs/LAUNCHER-UI.md build-order step 5, design note
+docs/ONSCREEN-KEYBOARD.md): a "Keyboard" button opens a panel with the
+QWERTY rows, shift, backspace, return, space, a 123 digits/symbols
+page, a #+= second symbol page, arrows and a Hide key. The panel
+reuses `tools/sweet-osk.py`'s `OskModel` state machine (latching shift,
+double-tap caps lock, page switches) — it does not re-implement it —
+and every key press is one short-lived `sweet-keys.py KEY` call on the
+runner's own `--mon` endpoint, so the panel never holds a second QMP
+client open while the runner polls status or pauses (QMP takes one
+client at a time; the standalone panel's `--stdin` pipe would fight
+the runner for the monitor). The Hide key taps outside the text field
+with `sweet-input.py` (default 562,300 on the 1125x2436 panel) — the
+same gesture a user makes, and the same known risk if the tap lands
+on something tappable.
+
 The Files area from the design note is build-order step 6 and is not
 in this skeleton; the button for it is absent rather than dead, so
-nothing promises what is not built. The on-screen keyboard (step 5)
-stays the standalone tools/sweet-osk.py panel until the window can
-share one QMP session.
+nothing promises what is not built.
 
 --dry-run prints the command each button would run instead of running
 it, for testing the wiring without a guest. No display is needed for
 the model tests in test_sweet_runner_ui.py.
 """
 import argparse
+import importlib.util
 import json
 import ntpath
 import os
@@ -95,6 +111,21 @@ def tool(name):
     return os.path.join(HERE, name)
 
 
+def load_osk():
+    """Load tools/sweet-osk.py's state machine (OskModel, layout rows,
+    repeat keys) without starting its panel. Returns the module, or
+    None when the file is not next to the tools — the keyboard button
+    then says so instead of crashing. Same importlib pattern
+    sweet-keys.py uses to load sweet-input.py."""
+    path = tool('sweet-osk.py')
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location('sweet_osk', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class RunnerModel:
     """The window's state machine. Pure logic, no tkinter, so the tests
     can drive it without a display. `run` receives a command list and
@@ -105,7 +136,8 @@ class RunnerModel:
 
     def __init__(self, run=None, log=None, confirm=None, mon=None,
                  outdir=r'D:\ios\run\out', rundir=None,
-                 settings_file=None):
+                 settings_file=None, panel='1125x2436',
+                 hide_xy=(562, 300)):
         self.run = run or self._run
         self.log = log or (lambda line: None)
         self.confirm = confirm or (lambda msg: True)
@@ -114,11 +146,27 @@ class RunnerModel:
         self.rundir = rundir or outdir
         self.settings_file = settings_file or os.path.join(
             HERE, 'sweet-settings.json')
+        self.panel = panel
+        self.hide_xy = hide_xy
         self.paused = False
         self.last_shot = None
         self.last_bundle = None
         self.snapshots = []
         self.last_known_good = None
+        # The on-screen keyboard state machine, from sweet-osk.py.
+        # emit = one short-lived sweet-keys.py call per key (below);
+        # hide = the sweet-input.py tap that dismisses the guest
+        # keyboard. _key_ok is reset on every press so a failed key
+        # surfaces in that press's status, never a stale one.
+        self._osk_mod = load_osk()
+        self._key_ok = True
+        if self._osk_mod is not None:
+            self.osk = self._osk_mod.OskModel(self.keyboard_key,
+                                              self.keyboard_hide)
+        else:
+            self.osk = None
+            self.log('on-screen keyboard unavailable: sweet-osk.py '
+                     'not found next to the tools')
 
     def _run(self, cmd):
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -365,6 +413,71 @@ class RunnerModel:
             return 'rollback cancelled'
         return self._snapshot_load(name)
 
+    # -- On-screen keyboard (LAUNCHER-UI.md build-order step 5) --
+
+    def _keys_base(self):
+        """sweet-keys.py on the runner's own --mon endpoint, falling
+        back to OUTDIR/mon.txt like the other QMP tools."""
+        cmd = [sys.executable, tool('sweet-keys.py')]
+        if self.mon:
+            cmd += ['--mon', self.mon]
+        return cmd + ['--outdir', self.outdir]
+
+    def keyboard_key(self, name):
+        """Send one key via a short-lived `sweet-keys.py KEY` call.
+        Returns True when the tool ran clean. One call per key on
+        purpose: the standalone panel's persistent `--stdin` pipe
+        would hold a second QMP client open while the runner polls
+        status or pauses, and QMP takes one client at a time. The
+        key name is whatever OskModel emitted ('a', 'A', '!', 'ret',
+        'backspace', 'left' ...) — sweet-keys.py resolves it to the
+        qcode(s) and holds shift inside the one send-key call."""
+        ok, _ = self._call(self._keys_base() + [name], 'keyboard key')
+        self._key_ok = ok
+        return ok
+
+    def keyboard_hide(self):
+        """Hide key: tap outside the text field with sweet-input.py,
+        the same gesture a user makes (see docs/ONSCREEN-KEYBOARD.md).
+        The tap coordinates are the panel default from sweet-osk.py;
+        a tap that lands on something tappable is the known risk."""
+        cmd = [sys.executable, tool('sweet-input.py')]
+        if self.mon:
+            cmd += ['--mon', self.mon]
+        cmd += ['--outdir', self.outdir, '--panel', self.panel,
+                'tap', str(self.hide_xy[0]), str(self.hide_xy[1])]
+        ok, _ = self._call(cmd, 'keyboard hide')
+        self._key_ok = ok
+        return ok
+
+    def keyboard_press(self, action):
+        """One tap on the on-screen keyboard. Returns the status line
+        for the panel. Shift/page taps never touch the guest, so they
+        report the state machine's string; a failed key send reports
+        the failure instead."""
+        if self.osk is None:
+            return 'keyboard unavailable — sweet-osk.py not found'
+        self._key_ok = True
+        status = self.osk.press(action)
+        if not self._key_ok:
+            return 'key failed — see the log pane'
+        return status
+
+    def osk_rows(self):
+        """The keyboard rows for the current page, or [] when the
+        keyboard is unavailable. Each row is (label, action) pairs."""
+        return self.osk.rows() if self.osk is not None else []
+
+    def osk_shift_label(self):
+        """The shift key's label for the current shift state."""
+        return self.osk.shift_label() if self.osk is not None else 'shift'
+
+    def osk_repeat_keys(self):
+        """Keys that repeat while held (backspace, arrows)."""
+        if self._osk_mod is not None:
+            return self._osk_mod.REPEAT_KEYS
+        return {'backspace', 'left', 'right', 'up', 'down'}
+
 
 def build_window(model):
     """Tkinter window over a RunnerModel. Imported lazily so the model
@@ -487,6 +600,82 @@ def build_window(model):
         tk.Button(btns, text='Refresh', width=8,
                   command=do_refresh).pack(side='left', padx=2)
 
+    def do_keyboard():
+        if model.osk is None:
+            status_var.set('keyboard unavailable — sweet-osk.py not found')
+            return
+        win = tk.Toplevel(root)
+        win.title('Keyboard')
+        tk.Label(win, text='Hardware key events via sweet-keys.py — '
+                 'the guest keyboard is never tapped.',
+                 anchor='w').pack(fill='x', padx=8, pady=(8, 4))
+        key_status = tk.StringVar(value='ready')
+        tk.Label(win, textvariable=key_status, anchor='w').pack(
+            fill='x', padx=8, pady=(0, 4))
+        frame = tk.Frame(win)
+        frame.pack(fill='both', expand=True, padx=6, pady=6)
+        buttons = {}  # action -> button widget
+        repeat_after = {'id': None}
+
+        def label_for(label, action):
+            return {'left': '◀', 'right': '▶', 'up': '▲', 'down': '▼',
+                    'backspace': '⌫', 'ret': '⏎'}.get(action, label)
+
+        def refresh():
+            # Rebuild the rows when the page changed; otherwise just
+            # update the shift key's label.
+            current = [a for row in model.osk_rows() for _, a in row]
+            if set(current) != set(buttons):
+                for widget in frame.winfo_children():
+                    widget.destroy()
+                buttons.clear()
+                build_rows()
+                return
+            shift_btn = buttons.get('shift')
+            if shift_btn is not None:
+                shift_btn.config(text=model.osk_shift_label())
+
+        def build_rows():
+            for row in model.osk_rows():
+                rowf = tk.Frame(frame)
+                rowf.pack(fill='x')
+                for label, action in row:
+                    width = 9 if action == 'space' else 4
+                    btn = tk.Button(rowf,
+                                    text=model.osk_shift_label()
+                                    if action == 'shift'
+                                    else label_for(label, action),
+                                    width=width, height=2)
+                    btn.pack(side='left', padx=2, pady=2)
+                    btn.bind('<ButtonPress-1>',
+                             lambda e, a=action: press(a))
+                    btn.bind('<ButtonRelease-1>',
+                             lambda e: stop_repeat())
+                    buttons[action] = btn
+
+        def stop_repeat():
+            if repeat_after['id'] is not None:
+                win.after_cancel(repeat_after['id'])
+                repeat_after['id'] = None
+
+        def repeat(action):
+            key_status.set(model.keyboard_press(action))
+            refresh()
+            repeat_after['id'] = win.after(
+                100, lambda: repeat(action))
+
+        def press(action):
+            key_status.set(model.keyboard_press(action))
+            status_var.set(key_status.get())
+            refresh()
+            if action in model.osk_repeat_keys():
+                repeat_after['id'] = win.after(
+                    500, lambda: repeat(action))
+
+        build_rows()
+        win.protocol('WM_DELETE_WINDOW',
+                     lambda: (stop_repeat(), win.destroy()))
+
     def do_settings():
         settings = model.settings_show()
         if settings is None:
@@ -580,6 +769,7 @@ def build_window(model):
     tk.Button(bar, text='Status', width=8, command=do_status).pack(side='left', padx=2)
     tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
     tk.Button(bar, text='Snapshots', width=10, command=do_snapshots).pack(side='left', padx=2)
+    tk.Button(bar, text='Keyboard', width=9, command=do_keyboard).pack(side='left', padx=2)
     tk.Button(bar, text='Settings', width=8, command=do_settings).pack(side='left', padx=2)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
@@ -589,7 +779,8 @@ def build_window(model):
     log_line('Sweet Runner — transport bar over sweet-runner.py, '
              'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
     log_line('Settings panel over sweet-settings.py; Snapshots panel '
-             'over sweet-runner.py snapshot-*; Files is a later '
+             'over sweet-runner.py snapshot-*; Keyboard panel over '
+             'sweet-keys.py via sweet-osk.py; Files is a later '
              'build-order step; this skeleton only promises the '
              'buttons it shows.')
     return root
@@ -602,19 +793,32 @@ def main():
     ap.add_argument('--rundir', help='run dir for Reset (default: --outdir)')
     ap.add_argument('--settings', help='settings file (default: '
                     'sweet-settings.json next to the tools)')
+    ap.add_argument('--panel', metavar='WxH', default='1125x2436',
+                    help='panel geometry for the keyboard Hide tap '
+                    '(default 1125x2436)')
+    ap.add_argument('--hide-xy', metavar='X,Y', default='562,300',
+                    help='where the keyboard Hide key taps, in panel '
+                    'pixels (default 562,300)')
     ap.add_argument('--dry-run', action='store_true',
                     help='print each command instead of running it')
     a = ap.parse_args()
+    try:
+        hide_xy = tuple(int(v) for v in a.hide_xy.split(','))
+        assert len(hide_xy) == 2
+    except (ValueError, AssertionError):
+        ap.error('--hide-xy must be X,Y')
 
     if a.dry_run:
         def dry(cmd):
             return 0, '(dry-run)', ''
         model = RunnerModel(run=dry, log=print, mon=a.mon,
                             outdir=a.outdir, rundir=a.rundir,
-                            settings_file=a.settings)
+                            settings_file=a.settings, panel=a.panel,
+                            hide_xy=hide_xy)
     else:
         model = RunnerModel(mon=a.mon, outdir=a.outdir, rundir=a.rundir,
-                            settings_file=a.settings)
+                            settings_file=a.settings, panel=a.panel,
+                            hide_xy=hide_xy)
 
     if a.dry_run:
         # Exercise the wiring once without a display or a guest.
@@ -623,6 +827,10 @@ def main():
         print('screenshot ->', model.screenshot())
         print('log bundle ->', model.log_bundle())
         print('snapshots list ->', model.snapshots_list())
+        print('keyboard a ->', model.keyboard_press('a'))
+        print('keyboard shift+a ->', model.keyboard_press('shift'),
+              model.keyboard_press('a'))
+        print('keyboard hide ->', model.keyboard_press('hide'))
         print('settings show ->', model.settings_show())
         print('settings qemu-args ->', model.settings_qemu_args())
         print('reset ->', model.reset())
