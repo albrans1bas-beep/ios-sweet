@@ -109,6 +109,38 @@ python tools/sweet-input.py --mon <EP> --panel 1125x2436 --steps 60 --ms 45     
 python tools/sweet-latency.py --mon <EP> --panel 1125x2436     --tap 172,875 --label Settings --stable 2 --settle 5
 ```
 
+## Measured baseline (2026-12-01)
+
+The consolidated baseline the metric gate measures against. Every value is
+the worst observed run, so the gate only fires on a real regression — not on
+run-to-run noise. Machine-readable copy: `docs/metrics-baseline.json`
+(same values, same sources); keep the two in sync when a metric is
+re-measured. Gate rule: a run fails when any measured metric is more than
+20 % worse than this table (`tools/sweet-metric-gate.py`).
+
+| Metric | Baseline | Unit | Source |
+| --- | --- | --- | --- |
+| `boot_to_home` | 2280 | s (~38 min) | Boot arc, §7: 5 min → crash, ~19 min stall, ~38 min to usable touch-driven UI |
+| `tap_latency_ms` | 9700 | ms | Settings tap → first response, worst of the two live7 runs (5.5 s / 9.7 s) |
+| `app_launch_s` | 18.9 | s | Settings tap → screen settled, worst of the two live7 runs (10.4 s / 18.9 s) |
+| `panic_count` | 0 | count | PLAN-V2 R8: a clean run has no panic |
+| `hfs_errors` | 0 | count | PLAN-V2 R8: a clean run has no HFS damage |
+
+Not yet measured (the gate skips them until a baseline is published):
+
+| Metric | Why no baseline yet |
+| --- | --- |
+| `boot_to_lock` | Lock-screen time was never isolated from the 38-min boot arc |
+| `resume_s` | Resume is known fast (first frame ~25 s after process start, §6) but was never timed end-to-end |
+| `scroll_fps` | No scroll measurement exists yet — needs a scripted scroll + framebuffer sampling |
+| `host_cpu_seconds_per_boot` | No host-side CPU accounting was collected during a boot |
+
+Reading: the 38-minute boot is dominated by the §7 stall, not by TCG speed,
+so the first baseline improvements should come from the stall fixes (LS
+pre-seed, gestalt stand-in, pre-created containers), not from faster
+translation. Re-measure after each S1 item lands and update this table and
+`docs/metrics-baseline.json` together.
+
 ## 7. Fix the stalls before optimising anything else
 
 Measured boot arc today: 5 min → crash, ~19 min stalled in
