@@ -107,7 +107,26 @@ m.confirm = lambda msg: False
 check('reset cancelled on No runs nothing and says so',
       m.reset() == 'reset cancelled' and fake.cmds == [])
 
-# 8. --mon is passed through to the QMP tools, never to reset.
+# 8. Log bundle exports one zip and reports the file count.
+m, fake, logs = model(
+    {'default': 'log-bundle: D:\\ios\\run\\out\\log-bundle.zip (7 files)\n'})
+check('log bundle status carries the file count',
+      m.log_bundle() == 'log bundle: 7 files → log-bundle.zip')
+check('log bundle remembers the zip path',
+      m.last_bundle.endswith('log-bundle.zip'))
+check('log bundle calls sweet-log-bundle.py with --rundir and --out',
+      'sweet-log-bundle.py' in fake.cmds[0][-5]
+      and fake.cmds[0][-4:] == ['--rundir', m.rundir, '--out',
+                                'D:\\ios\\run\\out\\log-bundle.zip'])
+
+# 9. Log bundle failure (no log files, exit 2) surfaces honestly.
+m, fake, logs = model({'default': 'log-bundle: no log files found in '
+                                  'D:\\ios\\run\\out\n'},
+                      fail_on={'sweet-log-bundle.py'})
+check('failed log bundle says so in the status line',
+      m.log_bundle() == 'log bundle failed — see the log pane')
+
+# 10. --mon is passed through to the QMP tools, never to reset/bundle.
 m, fake, logs = model({'pause': 'paused\n'}, mon='tcp:127.0.0.1:5555')
 m.play_pause()
 check('--mon reaches sweet-runner.py',
@@ -115,15 +134,18 @@ check('--mon reaches sweet-runner.py',
 m.reset()
 check('--mon is not passed to sweet-reset.py',
       '--mon' not in ' '.join(fake.cmds[1]))
+m.log_bundle()
+check('--mon is not passed to sweet-log-bundle.py',
+      '--mon' not in ' '.join(fake.cmds[2]))
 
-# 9. Every tool call is logged with its command line first.
+# 11. Every tool call is logged with its command line first.
 m, fake, logs = model({'pause': 'paused\n'})
 m.play_pause()
 check('log pane gets the command line then the output',
       logs[0].startswith('$ ') and 'sweet-runner.py' in logs[0]
       and logs[1] == 'paused')
 
-# 10. Window smoke test (needs a display; skipped headless).
+# 12. Window smoke test (needs a display; skipped headless).
 try:
     import tkinter  # noqa: F401
     root = ui.build_window(ui.RunnerModel(run=FakeRun({'status': 'status: running (running=True)\n'}), log=lambda l: None))
