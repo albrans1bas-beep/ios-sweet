@@ -25,6 +25,32 @@ drop a host file into the guest — and the reverse direction for text.
   build time (activation, daemons, containers, gestalt seed), so there is
   a known place to install a guest-side helper.
 
+## Status 2026-12-02
+
+The "no path at all" above is now out of date on the host side, and the
+planned `sweet-share.py` was superseded: the host side consolidated
+into the W8 bridge entry point `tools/sweetctl.py`, which already spoke
+the framed bridge, instead of a second tool over the same channel.
+
+- Clipboard host side done: `sweetctl clip-set TEXT` /
+  `clip-get [--out FILE]` (commit `ff695769`), tested against the real
+  `sweetbridge.c` host-test build.
+- File-drop host side done: `sweetctl file-put FILE [--name NAME]`
+  (commit `5bb78438`) — one file, 64 KiB chunk frames with a per-chunk
+  sha256 and a progress line per chunk on stderr, whole-file sha256 from
+  the final ack checked against the local file before success is
+  reported; photos (jpg/jpeg/png/heic/heics/mp4/mov) to
+  `/var/mobile/Media`, everything else to `/var/mobile/Media/Downloads`;
+  directories rejected (they go through `sweetctl install`, which zips
+  them first). Tested locally (45 checks: fake framed bridge + the real
+  `sweetbridge.c` host-test build — a `.txt` lands in Downloads and a
+  `.jpg` in Media, both byte-identical).
+- Still open, needs a booted guest: the helper itself is not yet running
+  in a guest, so whether a root daemon can write `UIPasteboard` and
+  `/var/mobile/Media` is unproven, and the verify steps below (paste in
+  Notes, file visible in Photos) are unrun. Guest → host file export
+  stays out of scope for v1.
+
 ## The two problems, separated
 
 Clipboard and file drop look like one feature in the UI ("share with the
