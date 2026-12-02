@@ -33,6 +33,13 @@ Checks:
  9. --tb-size 1024 stays 1024;
  10. the launcher reports the fake QEMU's early exit in result.json instead
      of hanging (exit code 1, status qemu_exited).
+ 11. without --net the launcher says the guest has no network device
+     (issue #5) and result.json records network: none;
+ 12. with --net the usb-net device is attached, no notice is printed, and
+     result.json records network: usb-net;
+ 13. a usb-net attached through --extra-args counts as a NIC too — the
+     escape hatch is how the binding test itself is run, so it must not
+     print a notice that is not true.
 
 Run: python tools/test_sweet_qemu.py
 """
@@ -228,6 +235,51 @@ def main():
               r.returncode == 1 and result.get('status') == 'qemu_exited'
               and result.get('qemu_returncode') == 0,
               f'rc={r.returncode} result={result!r}')
+
+        # 11: without --net the launcher says the guest has no NIC
+        # (issue #5: a blank Safari page must not read like a render bug)
+        result2 = {}
+        try:
+            result2 = json.load(open(os.path.join(outdir2, 'result.json')))
+        except (OSError, ValueError):
+            pass
+        check('without --net the launcher says the guest has no network device',
+              'guest has no network device (see docs/VIRTIO-NET.md)' in r2.stderr
+              and result2.get('network') == 'none',
+              f'network={result2.get("network")!r}')
+
+        # 12: with --net the device is attached and nothing is said
+        r5, outdir5 = run_launcher(tmp, fake, ['--net'], 'out-net')
+        argv5 = fake.argv()
+        devices5 = [argv5[i + 1] for i, a in enumerate(argv5)
+                    if a == '-device' and i + 1 < len(argv5)]
+        result5 = {}
+        try:
+            result5 = json.load(open(os.path.join(outdir5, 'result.json')))
+        except (OSError, ValueError):
+            pass
+        check('with --net the usb-net device is attached and no notice is printed',
+              any(d.startswith('usb-net,netdev=net0') for d in devices5)
+              and 'guest has no network device' not in r5.stderr
+              and result5.get('network') == 'usb-net',
+              f'devices={devices5!r} network={result5.get("network")!r}')
+
+        # 13: a usb-net through --extra-args counts as a NIC too
+        r6, outdir6 = run_launcher(
+            tmp, fake,
+            ['--extra-args',
+             '-device qemu-xhci,id=xhci2 -netdev user,id=n1 '
+             '-device usb-net,netdev=n1,bus=xhci.2'],
+            'out-extra-net')
+        result6 = {}
+        try:
+            result6 = json.load(open(os.path.join(outdir6, 'result.json')))
+        except (OSError, ValueError):
+            pass
+        check('a usb-net attached through --extra-args counts as a NIC',
+              'guest has no network device' not in r6.stderr
+              and result6.get('network') == 'usb-net',
+              f'network={result6.get("network")!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
