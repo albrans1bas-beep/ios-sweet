@@ -143,7 +143,11 @@ Either way the window keeps shelling out to the tools — it never
 re-implements them (`docs/LAUNCHER-UI.md` stop rule). Decide with a
 one-day spike on the user's machine before the installer is built;
 do not guess, and do not ship an installer that assumes Python is
-already installed.
+already installed. The spike plan is written —
+`docs/PYTHON-SHIPPING.md` (spike hypothesis: embeddable Python 3.12
++ the `.py` files, since the tools invoke each other as
+`[sys.executable, <sibling>.py]` and freezing would need a dispatch
+rewrite; the spike itself still has to run on the user's machine).
 
 ## First run
 
@@ -232,7 +236,9 @@ deliverable ("install on Windows … < 45 min, wizard").
 1. Installer tool: Inno Setup (recommended), WiX/MSI, or MSIX —
    the owner's call.
 2. How the Python tools ship (§5): freeze vs embedded runtime —
-   one-day spike on the user's machine.
+   spike plan written in `docs/PYTHON-SHIPPING.md` (hypothesis:
+   embeddable Python 3.12 + the `.py` files); the spike itself still
+   has to run on the user's machine.
 3. Per-user vs machine-wide install: per-user is recommended here
    (no admin, data stays with the user); machine-wide is only
    needed if several users share one machine.
