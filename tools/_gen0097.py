@@ -4,6 +4,7 @@ Run with the tree clean (patch 0097 not applied).  Writes
 xnu/patches/0097-sweet-panel-bootarg.patch.
 """
 import difflib
+import os
 
 SRC = 'D:/ios/buildtree/xnu/bsd/dev/sweet_virtio.c'
 OUT = 'xnu/patches/0097-sweet-panel-bootarg.patch'
@@ -11,17 +12,28 @@ BS = chr(92)          # backslash
 TAB = chr(9)
 
 
+def find(lines, sub, what):
+    for k, l in enumerate(lines):
+        if sub in l:
+            return k
+    raise SystemExit('not found: ' + what)
+
+
 def main():
-    src = open(SRC, encoding='utf-8', errors='replace').read().split('\n')
+    try:
+        src = open(SRC, encoding='utf-8', errors='replace').read().split('\n')
+    except OSError:
+        raise SystemExit('cannot read ' + SRC) from None
 
     # 1. panel defaults: patch 0093 already sets 1125x2436, so only assert it
-    i = next(k for k, l in enumerate(src) if '#define VIN_PANEL_W' in l)
+    i = find(src, '#define VIN_PANEL_W', '#define VIN_PANEL_W')
     if '1125' not in src[i]:
         raise SystemExit('apply patch 0093 first; VIN_PANEL_W is ' + src[i])
     new = list(src)
 
     # 2. runtime values + boot-arg parser, inserted before static vin_scale
-    sig = next(k for k, l in enumerate(new) if 'vin_scale(uint32_t value, int axis)' in l)
+    sig = find(new, 'vin_scale(uint32_t value, int axis)',
+               'vin_scale(uint32_t value, int axis)')
     j = sig - 1
     while not new[j].startswith('static'):
         j -= 1
@@ -96,6 +108,7 @@ def main():
     diff = difflib.unified_diff(src, new, 'a/bsd/dev/sweet_virtio.c',
                                 'b/bsd/dev/sweet_virtio.c', lineterm='', n=3)
     text = '\n'.join(diff) + '\n'
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, 'w', encoding='utf-8', newline='\n').write(text)
     print('wrote', OUT, len(text), 'bytes')
 
