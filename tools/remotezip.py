@@ -103,13 +103,42 @@ def extract(url, entry, outdir):
     print(f'{name}: {usize} bytes, CRC-32 ok')
 
 
-if __name__ == '__main__':
-    url = sys.argv[1]
-    entries = central_dir(url)
-    if len(sys.argv) == 2:
+USAGE = 'usage: remotezip.py URL [PATTERN OUTDIR]'
+
+# Everything a failed download can raise: a bad range reply or CRC
+# (AssertionError), no Content-Length (RuntimeError), curl failing
+# (CalledProcessError), a corrupt deflate stream (zlib.error), a bad
+# zip structure (struct.error) or a filesystem error (OSError).
+FAILURES = (AssertionError, RuntimeError, subprocess.CalledProcessError,
+            zlib.error, OSError, struct.error)
+
+
+def fail(message):
+    print(f'remotezip: {message}', file=sys.stderr)
+    return 1
+
+
+def main(argv):
+    if len(argv) not in (2, 4):
+        print(USAGE, file=sys.stderr)
+        return 2
+    url = argv[1]
+    try:
+        entries = central_dir(url)
+    except FAILURES as e:
+        return fail(e)
+    if len(argv) == 2:
         for e in entries:
             print(f'{e[3]:>12} {e[0]}')
-    else:
-        for e in entries:
-            if sys.argv[2] in e[0]:
-                extract(url, e, sys.argv[3])
+        return 0
+    for e in entries:
+        if argv[2] in e[0]:
+            try:
+                extract(url, e, argv[3])
+            except FAILURES as e:
+                return fail(e)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
