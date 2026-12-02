@@ -31,7 +31,7 @@ With --bridge, attach the virtio-console channel the guest bridge
 (sweetbridge helper) talks on, at OUTDIR/bridge.sock (OUTDIR/bridge.txt
 holds the endpoint); see docs/GUEST-BRIDGE.md. Off until the helper ships.
 """
-import argparse, json, os, shutil, socket, struct, subprocess, sys, time, zlib
+import argparse, json, os, platform, shutil, socket, struct, subprocess, sys, time, zlib
 
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
@@ -314,6 +314,21 @@ def newest_snapshot(image):
     return rows[-1][1]
 
 
+def effective_tb_size(tb_size, machine):
+    """Effective TCG translation-cache size in MiB for this host.
+
+    QEMU 11.1.3 caps the code-gen buffer at MAX_CODE_GEN_BUFFER_SIZE,
+    which is 2 GiB on x86-64 (tcg/x86_64/tcg-target.h) and effectively
+    unlimited on aarch64 (tcg/aarch64/tcg-target.h); tcg_region_init
+    (tcg/region.c) clamps silently, with no warning in the QEMU log.
+    So a requested 4096 MiB runs as 2048 MiB on an x86-64 host and as
+    4096 MiB on an ARM64 host. See docs/TCG-TUNING.md section 3.
+    """
+    if machine in ('x86_64', 'AMD64') and tb_size > 2048:
+        return 2048
+    return tb_size
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('payload'); ap.add_argument('outdir')
@@ -325,7 +340,10 @@ def main():
     ap.add_argument('--tb-size', type=int, default=4096,
                     help='TCG translation-cache size in MiB (default 4096; '
                          'docs/PERFORMANCE.md section 2: the laptop has the '
-                         'RAM for 4 GiB, 2048 was the old value)')
+                         'RAM for 4 GiB, 2048 was the old value; on x86-64 '
+                         'QEMU 11.1.3 silently clamps this to 2048, so the '
+                         '4 GiB only takes effect on ARM64 hosts — see '
+                         'docs/TCG-TUNING.md section 3)')
     ap.add_argument('--panel', metavar='WxH',
                     help='panel geometry; must match the ADT (mkadt.py --panel) and the sweetpanel boot-arg')
     ap.add_argument('--cpu', default='cortex-a76')	# ARMv8.2 like Kryo 470, same ID_AA64MMFR0
@@ -451,13 +469,20 @@ def main():
         display_args = ['-display', 'gtk,zoom-to-fit=on']
     else:
         display_args = ['-display', a.display] if a.display else ['-nographic']
+    tb_size = effective_tb_size(a.tb_size, platform.machine())
+    if tb_size != a.tb_size:
+        print(f'tb-size: requested {a.tb_size} MiB, effective {tb_size} MiB '
+              f'on {platform.machine()} (QEMU 11.1.3 clamps x86-64 to 2048; '
+              'docs/TCG-TUNING.md section 3)', flush=True)
     cmd = [qemu, '-M', 'virt,gic-version=3', '-cpu', a.cpu, '-smp', str(a.smp), '-m', f'{ram_gib}G',
            # iOS generates ~5 GB of translated code per boot; the 1 GiB
            # default code cache fills and flushes fully every few minutes
            # (vphone-linux measured 14 flushes in 49 min), retranslating
-           # everything the guest runs next.  2 GiB is x86-64's maximum.
-           # S1 (docs/PERFORMANCE.md section 2): 4096 MiB, up from 2048.
-           '-accel', f'tcg,tb-size={a.tb_size}']
+           # everything the guest runs next.  S1 (docs/PERFORMANCE.md
+           # section 2): 4096 MiB requested, up from 2048 — but QEMU
+           # 11.1.3 silently clamps it to 2048 on x86-64 hosts, so the
+           # full 4096 only takes effect on ARM64 hosts.
+           '-accel', f'tcg,tb-size={tb_size}']
     if a.gpu:
         # QMP input-send-event targets a *graphics device* (console owner) and
         # the console then routes the event to the guest's input device, so
