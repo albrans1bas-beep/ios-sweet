@@ -5,7 +5,7 @@ name: host-tools
 # (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py,
 # test_qemu_settings.py, test_sweetctl_bridge.py, test_sweet_idl.py,
 # test_sweet_artifact_prune.py, test_sweet_shot.py,
-# test_sweet_keys.py, test_sweet_watchdog.py) only ever ran on the
+# test_sweet_keys.py, test_sweet_watchdog.py, test_sweet_input.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -19,6 +19,9 @@ name: host-tools
 # runs the hang detector against fake run dirs and proves --kill
 # really SIGTERMs a stand-in QEMU process; its sleeper is a Python
 # one-liner, not `sleep`, so the suite is not Linux-only.
+# The input suite needs no socket at all — a stubbed QMP session, not a
+# fake server — so it runs on Windows too; its --help check exits before
+# any QMP connection is attempted.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -61,5 +64,7 @@ jobs:
         run: python3 tools/test_sweet_shot.py
       - name: Keys tests (52 checks, fake QMP server, no guest)
         run: python3 tools/test_sweet_keys.py
+      - name: Input tests (24 checks, stubbed QMP session, no guest)
+        run: python3 tools/test_sweet_input.py
       - name: Watchdog tests (33 checks, fake run dirs, no guest)
         run: python3 tools/test_sweet_watchdog.py
