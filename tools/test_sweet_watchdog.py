@@ -7,7 +7,9 @@ sleeper process standing in for QEMU, so a SIGTERM that never lands
 would fail the suite. The sleeper is a Python one-liner, not `sleep`,
 so the suite is not Linux-only. Run:
 python3 test_sweet_watchdog.py"""
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import signal
@@ -245,9 +247,61 @@ def test_cli_kill(tmp):
             alive.wait()
 
 
+def test_cli_kill_gone_pid_windows(tmp):
+    # The windows-latest runs at d12cc8c5 and f369b1cb both went red
+    # on "gone pid is reported as already gone": on Windows,
+    # os.kill(dead_pid, SIGTERM) raises PermissionError
+    # (TerminateProcess on a dead process is ERROR_ACCESS_DENIED),
+    # not ProcessLookupError, so the tool printed "no permission"
+    # for a pid that was simply gone. Linux CI never sees this —
+    # kill() there raises ESRCH — so pin the Windows path here by
+    # faking os.kill with Windows semantics and calling main()
+    # in-process against a hung rundir.
+    mod, _ = load_watchdog(tmp)
+    rundir = os.path.join(tmp, "run")
+    os.makedirs(rundir)
+    touch(os.path.join(rundir, "serial.txt"), age=20)
+    gone_pid, live_pid = 999991, 999992
+
+    def fake_kill(pid, sig):
+        if sig == 0:
+            if pid == gone_pid:
+                raise ProcessLookupError(pid)
+            return None
+        # Windows SIGTERM on either pid is refused; the difference
+        # is only what the liveness probe says afterwards.
+        raise PermissionError(13, "Access is denied")
+
+    def run_main(pid):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["sweet-watchdog.py", "--rundir", rundir,
+                "--timeout", "10", "--kill", "--pid", str(pid)]
+        real_argv, real_kill = sys.argv, os.kill
+        try:
+            sys.argv, os.kill = argv, fake_kill
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = mod.main()
+        finally:
+            sys.argv, os.kill = real_argv, real_kill
+        return rc, out.getvalue(), err.getvalue()
+
+    rc, out, err = run_main(gone_pid)
+    check("windows: dead pid SIGTERM-denied is reported already gone",
+          "already gone" in out, out + err)
+    check("windows: dead pid --kill still exits 1",
+          rc == 1, "rc=%r %s" % (rc, out + err))
+    rc, out, err = run_main(live_pid)
+    check("windows: live pid SIGTERM-denied says no permission",
+          "no permission" in err, out + err)
+    check("windows: live pid --kill still exits 1",
+          rc == 1, "rc=%r %s" % (rc, out + err))
+
+
 def main():
     tests = [test_newest_mtime, test_cli_progressing_and_hung,
              test_cli_no_progress_files, test_cli_kill,
+             test_cli_kill_gone_pid_windows,
              test_killed_by_sigterm_win32]
     for t in tests:
         with tempfile.TemporaryDirectory() as tmp:
