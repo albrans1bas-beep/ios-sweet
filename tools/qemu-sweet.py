@@ -38,7 +38,7 @@ ram_gib only raises the RAM floor (the payload decides the real size) and
 scale is a viewer concern, so the launcher does not consume it. The
 effective settings land in result.json, so a CI log shows what ran.
 """
-import argparse, importlib.util, json, os, platform, shutil, socket, struct, subprocess, sys, time, zlib
+import argparse, importlib.util, json, os, platform, shlex, shutil, socket, struct, subprocess, sys, time, zlib
 
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
@@ -391,6 +391,17 @@ def main():
                          'usb-net) on QEMU user NAT, so iOS binds it as ue0 '
                          '(docs/VIRTIO-NET.md approach 1); guest gets '
                          '10.0.2.15, no host setup')
+    ap.add_argument('--extra-args', metavar='ARGS', default='',
+                    help='extra QEMU arguments appended verbatim to the '
+                         'command line (shell-style quoting, e.g. '
+                         '"--extra-args \'-device qemu-xhci,id=xhci2 '
+                         '-netdev user,id=n1 -device usb-net,netdev=n1,'
+                         'bus=xhci.2\'"); escape hatch for one-off device '
+                         'experiments (issue #5) — appended last, so they '
+                         'win where QEMU takes the last value. A hand-built '
+                         'QEMU line loses the launcher plumbing (mon.txt, '
+                         'fb.png, qemu.log), so experiment through this '
+                         'flag instead')
     ap.add_argument('--bridge', action='store_true',
                     help='attach the virtio-console bridge channel '
                          '(virtio-serial + virtserialport org.sweet.bridge) '
@@ -643,6 +654,11 @@ def main():
         cmd += ['-vnc', f'127.0.0.1:{a.vnc}']
     if a.gdb:
         cmd += ['-S', '-gdb', 'tcp::1234']
+    if a.extra_args:
+        # Escape hatch for one-off device experiments (issue #5): appended
+        # last so these win where QEMU takes the last value; shlex keeps
+        # quoted values intact.
+        cmd += shlex.split(a.extra_args)
     print('RUN:', qemu, file=sys.stderr)
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
     if a.gdb:
