@@ -367,7 +367,7 @@ jobs:
         run: python3 tools/test_sweet_sandbox_review.py
       - name: Latency tests (28 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_latency.py
-      - name: Persistent log tests (18 checks, synthetic AREA.bin, no guest)
+      - name: Persistent log tests (20 checks, synthetic AREA.bin, no guest)
         run: python3 tools/test_sweet_log.py
       - name: On-screen keyboard tests (61 checks, xvfb panel, no guest)
         run: xvfb-run -a python3 tools/test_sweet_osk.py
