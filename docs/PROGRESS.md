@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (QEMU fork design note, S3; signing key fingerprint, W11)
-**Overall:** 28% (24 of 87 tasks done, 37 in progress)
+**Last updated:** 2026-12-02 (PLT interception design note, S2; QEMU fork design note, S3)
+**Overall:** 28% (24 of 87 tasks done, 39 in progress)
 
 ## Recent results
 
@@ -78,6 +78,7 @@
 | 2026-12-02 | Boot-time report tool prepared (W7): `tools/sweet-boot-report.py` — turns a captured ring dump / QEMU log into a boot timeline (kernel start, panel, launchd, SpringBoard, first frame, first input, app exec) with per-file timestamps, durations between milestones, counts (touches, fb swaps, app execs, panics) and stall warnings for gaps >= 300 s; --json for CI, --fail-on-panic, --metrics reports boot_to_home / tap_latency_ms / app_launch_s. Tested locally on stubbed logs (untimestamped ring, timestamped QEMU log with a 400 s stall flagged, stdin + --json, panic exit 1, missing file and bad metrics exit 2) | tool `d1b75ec4` |
 | 2026-12-02 | QEMU fork design prepared (S3): `docs/QEMU-FORK.md` — import `YahiaAngelo/qemu-vphone` branch `vphone` (QEMU 10.2.2, `-M vresearch101`, `-cpu apple-gxf`, TCG work) pinned to commit `74a7cda5`, public GPLv2 repo, nettle ≥ 3.10 blocker solved by copying upstream CI's nettle-3.10.2 source build (Ubuntu 24.04 ships 3.9.1), CI plan copied from upstream `build.yaml`, `patches/sweet/` numbering with the RAM-framebuffer console first; repo creation itself is the next step | doc `aeedb16c` |
 | 2026-12-02 | Launcher UI design prepared (M3): `docs/LAUNCHER-UI.md` — one WinUI 3 window over the existing tools (display + transport bar + settings panel over `sweet-settings.py` + snapshots panel + log pane + one-click bundle export), drag-and-drop and clipboard gated on the `sweetbridge` helper, IPSW wizard reserved as the first-run screen, build order in 7 steps, stop rule that the window never re-implements a tool; every tool flag and subcommand name verified against the repo before push | doc `c5b3b8e5` |
+| 2026-12-02 | PLT-style interception design prepared (S2): `docs/PLT-INTERCEPTION.md` — translation-time hook keyed on the stub address (chosen over patching the PAC-signed symbol-pointer slot), stub table built from DSC symbol tables at fork start-up, per-function enable flag, order of work starting with `libm sin` + unit test; indirect calls and struct-by-value args out of scope for step 1 | doc `9adbabc2` |
 
 ---
 
@@ -87,7 +88,7 @@
 
 - [x] Pre-create app data containers at image build time
 - [x] Unlock → tap Settings → **`exec Preferences` and the Settings UI drawn** (live7, 2026-12-01)
-- [ ] Pre-seed LaunchServices records ("warm image")
+- [~] Pre-seed LaunchServices records ("warm image") (design note `docs/LS-PRESEED.md`; implementation still needs a build-time seed)
 - [ ] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc`
 - [~] CI gate: unlock → tap → assert `exec <App>` (wired into rootfs.yml: `tools/sweet-app-check.py` fails a full run when the touch or exec is missing, reports only on short smokes; awaiting a full run to prove it green)
 - [ ] Boot-to-UI ≤ 12 min measured on x86
@@ -112,7 +113,7 @@
 **Progress:**
 
 - [~] Pick 3–4 leaf libraries (libm, zlib, SQLite, CommonCrypto)
-- [ ] PLT-style interception in our QEMU fork
+- [~] PLT-style interception in our QEMU fork (design note `docs/PLT-INTERCEPTION.md`; fork plumbing starts when `ios-sweet-qemu` exists)
 - [x] IDL-generated marshalling stubs
 - [ ] Validate: no ABI faults over a 30-min run
 - [ ] Measured gain ≥ 1.3× on UI paths vs S1
@@ -247,9 +248,9 @@
 <!-- progress:summary -->
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
-| M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
+| M0 — taps open apps (milestone) | 2 | 2 | 6 | 33% |
 | S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
-| S2 — mixed-mode shared libraries (milestone) | 1 | 1 | 5 | 20% |
+| S2 — mixed-mode shared libraries (milestone) | 1 | 2 | 5 | 20% |
 | S3 — dynarmic accelerator (milestone) | 0 | 1 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
@@ -261,5 +262,5 @@
 | W7 Observability & recovery | 3 | 3 | 6 | 50% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 24 | 37 | 87 | **28%** |
+| **TOTAL** | 24 | 39 | 87 | **28%** |
 <!-- progress:end -->
