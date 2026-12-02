@@ -284,6 +284,27 @@ def find_qemu_img():
     return exe
 
 
+def check_qemu_img():
+    """Fail cleanly when --overlay needs qemu-img and it is not installed.
+
+    Run 46860894597 died with a FileNotFoundError traceback from the
+    'qemu-img create' call because qemu-utils was installed after the
+    smoke step; a one-line preflight turns that into a five-second
+    diagnosis (issue #1). Checked here, before newest_snapshot() --
+    that helper swallows OSError and returns None, which would
+    misreport a missing qemu-img as '--resume: holds no snapshot'."""
+    try:
+        r = subprocess.run([find_qemu_img(), '--version'],
+                           capture_output=True, text=True, timeout=30)
+    except OSError:
+        hint = ('QEMU install (qemu-img ships with it)'
+                if os.name == 'nt' else 'apt install qemu-utils')
+        raise SystemExit(f'qemu-sweet: --overlay needs qemu-img ({hint})')
+    if r.returncode != 0:
+        raise SystemExit(f'qemu-sweet: qemu-img --version failed '
+                         f'(rc={r.returncode})')
+
+
 
 
 def newest_progress_mtime(outdir):
@@ -573,6 +594,10 @@ def main():
             # QEMU with a mounted, dirty HFS+ volume corrupts the image for
             # good (no hfsprogs on this host to repair it), so every local
             # boot should run on an overlay and delete it afterwards.
+            # Preflight first: --overlay cannot do anything without
+            # qemu-img (create, snapshot -l), and without this the
+            # failure is a FileNotFoundError traceback (issue #1).
+            check_qemu_img()
             ov = f'{out}/rootfs-overlay.qcow2'
             if a.resume and not a.loadvm:
                 # Instant-on path: pick the newest snapshot in this overlay.
