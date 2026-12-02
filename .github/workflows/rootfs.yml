@@ -473,6 +473,28 @@ jobs:
             python3 tools/sweet-soak-report.py sweetlog.txt qemu-out/smoke.log --metrics qemu-out/metrics.json || echo "soak report not applicable on a short run (secs < 3600)"
           fi
 
+      - name: Boot report
+        if: always() && !inputs.skip_smoke
+        run: |
+          # W7: turn the captured logs into a boot timeline (kernel
+          # start, panel, launchd, SpringBoard, first frame, first
+          # input, app exec) with tools/sweet-boot-report.py, so the
+          # run log says where the boot spent its time instead of
+          # only whether it passed. The ring dump (sweetlog.txt) and
+          # the QEMU log (qemu-out/smoke.log) are the logs;
+          # qemu-out/metrics.json was written by the Metric gate
+          # step above, so the report also quotes boot_to_home /
+          # tap_latency_ms / app_launch_s when present. A panic line
+          # in the ring dump fails a full run (secs >= 2400, where
+          # the tap drive runs and the boot is expected to complete)
+          # and is only reported on a short smoke -- the same split
+          # as the app-exec check above.
+          if [ "${{ inputs.secs }}" -ge 2400 ]; then
+            python3 tools/sweet-boot-report.py sweetlog.txt qemu-out/smoke.log --metrics qemu-out/metrics.json --fail-on-panic
+          else
+            python3 tools/sweet-boot-report.py sweetlog.txt qemu-out/smoke.log --metrics qemu-out/metrics.json || echo "boot report not applicable on a short run"
+          fi
+
       - name: Symbolicate SpringBoard samples
         if: always() && !inputs.skip_smoke
         run: |
