@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 23% (19 of 82 tasks done, 28 in progress)
+**Overall:** 23% (19 of 82 tasks done, 30 in progress)
 
 ## Recent results
 
@@ -52,6 +52,7 @@
 | 2026-12-02 | Reachability stub design prepared (W2): `docs/REACHABILITY-STUB.md` — patch `SCNetworkReachabilityGetFlags` + `NWPathMonitor` in the DSC (same technique as the gestalt stand-in) to report Reachable / satisfied Wi-Fi path; only build it if the usb-net adapter refuses to bind, off by default behind a `sweet-root-tweaks.py` flag, pass criterion is "fails fast, never hangs" | commit `41cb5417` |
 | 2026-12-02 | Battery / thermal / power-source stub design prepared (W2): `docs/BATTERY-THERMAL-STUBS.md` — fixed answers (battery 100% / charging / AC, thermal nominal) from a tiny kernel patch publishing a fake `IOPMPowerSource`; DSC-patching the client daemons is the fallback, a QEMU-side PMIC is not now | commit `c31ba3e5` |
 | 2026-12-02 | Silent audio sink design prepared (W2): `docs/SILENT-AUDIO.md` — fake `IOAudioDevice` kernel patch whose engine discards samples (48 kHz stereo float); DSC-patching `coreaudiod` is the fallback, a QEMU-side audio device is rejected (iOS has no driver for it); `coreaudiod` spin still unmeasured, verify from the ring dump | commit `eb2c1059` |
+| 2026-12-02 | Runner settings CLI prepared (W6): `tools/sweet-settings.py` — JSON settings for RAM, vCPUs, panel, scale, tb-size, GPU, input, display, CPU; `set` validates before an atomic write, `validate` exits 1 on bad JSON/unknown key/out-of-range value, `qemu-args` emits the flags `qemu-sweet.py` accepts. Tested locally (defaults, set/get/reset, qemu-args, invalid values and corrupt JSON all rejected) | commit `85451d3d` |
 
 ---
 
@@ -110,7 +111,7 @@
 
 - [ ] `ios-sweet-runner` skeleton (window, Play/Pause/Reset)
 - [ ] IPSW → image wizard (build on the user's machine)
-- [ ] Settings: RAM, CPUs, panel, scale
+- [~] Settings: RAM, CPUs, panel, scale
 - [~] Snapshot management + reset-to-clean + rollback
 - [ ] Log bundle export (one click)
 - [ ] Screenshot + drag-and-drop file
@@ -181,7 +182,7 @@
 - [x] Root tweaks (activation, daemons, containers, gestalt seed)
 - [ ] Windows-side build from the user's IPSW
 - [ ] Launcher UI
-- [ ] Settings + snapshot management
+- [~] Settings + snapshot management
 
 ## W7 Observability & recovery
 
@@ -215,14 +216,14 @@
 | S1 — free wins (milestone) | 2 | 8 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 1 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
-| M3 — v1.0 Windows product (milestone) | 0 | 2 | 8 | 0% |
+| M3 — v1.0 Windows product (milestone) | 0 | 3 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
 | W3 Services | 1 | 1 | 5 | 20% |
 | W4 Graphics & performance | 1 | 2 | 7 | 14% |
 | W5 Input & UX | 2 | 2 | 6 | 33% |
-| W6 Builder & installer | 1 | 1 | 5 | 20% |
+| W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 19 | 28 | 82 | **23%** |
+| **TOTAL** | 19 | 30 | 82 | **23%** |
 <!-- progress:end -->
