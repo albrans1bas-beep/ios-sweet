@@ -241,7 +241,13 @@ no LaunchDaemons parent fails the run instead of shipping a
 half-installed bridge; off by default, idempotent, tested on a fake
 root (28 checks). Whether launchd picks up a `/Library` job from the
 cache is still untested — the mgprobe repurpose pattern is the
-fallback. Item 5 done as the report-only stage: the rootfs.yml smoke
+fallback. Item 4 is now wired into the image build: rootfs.yml
+fetches `sweetbridge` from `kernel-latest` next to `mgprobe` and the
+"Apply SWEET root tweaks" step passes `--install-bridge` when the
+binary was fetched. The fetch is guarded — the xnu.yml build step is
+report-only, so a missing binary prints a note and the image ships
+without the bridge instead of failing the build; until a binary
+exists, the smoke ping gate keeps recording `no-answer`. Item 5 done as the report-only stage: the rootfs.yml smoke
 attaches `--bridge`, pings with `sweetctl ping` while QEMU is alive
 (before `wait $QPID`), writes `qemu-out/bridge-ping.txt`
 (`answered` / `no-answer` / `no-channel`, never failing the build),
