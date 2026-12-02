@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 20 in progress)
+**Overall:** 22% (18 of 82 tasks done, 21 in progress)
 
 ## Recent results
 
@@ -36,11 +36,8 @@
 | 2026-12-02 | Workflow files pushed with the user's PAT (GitHub App 403 bypassed): `metric-gate.yml`, `nightly-soak.yml`, rootfs.yml metric-gate wiring (rebased onto the newer tap-drive edits); metric-gate workflow run passed | commits `3ace7159`, `21f8cc96`, `44bd5158`; run `46771338547` success |
 | 2026-12-02 | Gesture polish prepared (W5): `tools/sweet-input.py` gained `long-press` (down, hold 0.8 s, up) and `back` (edge swipe from the left edge); tested with a stubbed QMP session. Pinch not added: the tablet path carries one pointer, needs multi-touch in the guest driver first | commit `bec87c72` |
 | 2026-12-02 | Own QEMU build prepared (S1): `.github/workflows/qemu-build.yml` builds upstream QEMU 11.1.3 for aarch64-softmmu with -march=native -O3 + LTO, smoke-checks the binary and uploads it; build run in progress | commit `1ab46803`; run `46772303082` |
-| 2026-12-02 | CI input pipeline unblocked end to end: canonical QMP endpoint, socket `chmod 0666` (QEMU runs under sudo), `--smp 2` — the smoke logged **124 input events that reached the guest** | CI run `46759445992` |
-| 2026-12-02 | App-launch latency measured: `tools/sweet-latency.py` (block-grid diff, ignores the ticking clock). Cold launch **10-20 s**, warm relaunch **6-7 s** | `docs/PERFORMANCE.md`, commit `2c3e5e4` |
-| 2026-12-02 | `qemu-sweet.py --resume` finds the newest snapshot itself (`qemu-img snapshot -l`); verified on the live6 overlay | commit `9b644be` |
-| 2026-12-02 | CI now probes the panel around each tap pass (`sweet-latency.py --probe`, ASCII luminance map) so the log says which screen the guest was on; the last run had 124 events but no `exec Preferences`, and the probe is what will explain it | commit `325dad0`, run `46771389383` |
 | 2026-12-02 | Networking design prepared (W2): `docs/VIRTIO-NET.md` — QEMU usb-net + qemu-xhci + user NAT so iOS's AppleUSBEthernet binds it as ue0, no new guest driver; reachability stub as fallback, XNU virtio-net kext only as last resort | commit `1dfe9661` |
+| 2026-12-02 | Runner control CLI prepared (W6): `tools/sweet-runner.py` — status, pause, resume, snapshot save/load/list/delete, shutdown, log export over QMP; save/load pause the guest first for a consistent snapshot. Tested with a stubbed QMP session | commit `0d507b65` |
 
 ---
 
@@ -100,7 +97,7 @@
 - [ ] `ios-sweet-runner` skeleton (window, Play/Pause/Reset)
 - [ ] IPSW → image wizard (build on the user's machine)
 - [ ] Settings: RAM, CPUs, panel, scale
-- [ ] Snapshot management + reset-to-clean + rollback
+- [~] Snapshot management + reset-to-clean + rollback
 - [ ] Log bundle export (one click)
 - [ ] Screenshot + drag-and-drop file
 - [ ] Packaging + installer + GPLv2 notices
@@ -189,7 +186,7 @@
 - [x] Kernel build CI, image build CI, boot smoke
 - [x] Panic / HFS-corruption detection in the smoke
 - [x] Patch-marker guard (a skipped patch can no longer ship)
-- [~] Unlock → tap → assert app exec (input delivery proven in CI: 124 events; app launch still red there)
+- [~] Unlock → tap → assert app exec
 - [~] Metric gates (fail on >20 % regression)
 - [ ] Nightly 60-min soak
 
@@ -204,7 +201,7 @@
 | S1 — free wins (milestone) | 2 | 7 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
-| M3 — v1.0 Windows product (milestone) | 0 | 0 | 8 | 0% |
+| M3 — v1.0 Windows product (milestone) | 0 | 1 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 1 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
@@ -213,5 +210,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 20 | 82 | **22%** |
+| **TOTAL** | 18 | 21 | 82 | **22%** |
 <!-- progress:end -->
