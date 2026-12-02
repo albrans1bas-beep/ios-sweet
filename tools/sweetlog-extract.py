@@ -8,7 +8,12 @@ so the valid span is the last min(total, size) bytes ending at total.
 
   sweetlog-extract.py RING.bin TOTAL.bin [OUT.txt]
 
-Prints the log to stdout when OUT.txt is omitted."""
+Prints the log to stdout when OUT.txt is omitted. The decoded text is
+always written as UTF-8 — to stdout and to OUT.txt. The ring can hold
+invalid UTF-8, which the decoder replaces with U+FFFD, and on Windows
+stdout defaults to cp1252, which cannot encode U+FFFD: a plain write
+died with UnicodeEncodeError on exactly the log this tool exists to
+decode (issue #9, Windows sweep)."""
 import struct
 import sys
 
@@ -45,7 +50,9 @@ def main():
         print(f'{sys.argv[3]}: {span} bytes from ring offset {start} (total {total})',
               file=sys.stderr)
     else:
-        sys.stdout.write(text)
+        # Write bytes, not str: stdout's encoding is the console code page on
+        # Windows (cp1252), which cannot encode the U+FFFD the decoder emits.
+        sys.stdout.buffer.write(text.encode('utf-8'))
 
 
 if __name__ == '__main__':
