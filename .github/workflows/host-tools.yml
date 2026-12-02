@@ -3,12 +3,14 @@ name: host-tools
 # W9 QA/CI: the host-side Python tools and their committed test suites
 # must stay green on their own. Until this workflow existed the suites
 # (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py,
-# test_qemu_settings.py, test_sweetctl_bridge.py, test_sweet_idl.py) only ever ran on the
+# test_qemu_settings.py, test_sweetctl_bridge.py, test_sweet_idl.py,
+# test_sweet_artifact_prune.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
 # xvfb-run; the model tests in the same file need none and are skipped
-# without one.
+# without one. The artifact-prune suite runs in-process against a fake
+# GitHub API, so it needs no token and makes no network calls.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -45,3 +47,5 @@ jobs:
         run: python3 tools/test_sweetctl_bridge.py
       - name: IDL generator tests (71 checks, incl. compile + run of generated stubs)
         run: python3 tools/test_sweet_idl.py
+      - name: Artifact prune tests (38 checks, fake GitHub API, no token)
+        run: python3 tools/test_sweet_artifact_prune.py
