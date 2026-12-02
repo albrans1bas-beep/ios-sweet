@@ -46,15 +46,16 @@ jobs:
           if (Test-Path "$gitBash/bash.exe") { $env:PATH = "$gitBash;$env:PATH" }
           Write-Host "bash resolves to: $((Get-Command bash -ErrorAction SilentlyContinue).Source)"
           New-Item -ItemType Directory -Force -Path suite-logs | Out-Null
+          # `& python ... *> $out` rather than Start-Process: its
+          # -RedirectStandardOutput wrote empty files on the runner, so every
+          # suite looked like a bare exit 1 with no reason (Muse, #9).
           Get-ChildItem tools/test_*.py | ForEach-Object {
             $name = $_.BaseName
             $out = "suite-logs/$name.txt"
-            $p = Start-Process -FilePath python -ArgumentList $_.FullName `
-                 -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
-                 -NoNewWindow -PassThru -Wait
-            "$($p.ExitCode)" | Out-File -Encoding ascii "$out.rc"
-            Get-Content "$out.err" | Out-File -Append -Encoding utf8 $out
-            if ($p.ExitCode -ne 0) { Write-Host "FAIL($($p.ExitCode)) $name" }
+            & python $_.FullName *> $out
+            $rc = $LASTEXITCODE
+            "$rc" | Out-File -Encoding ascii "$out.rc"
+            if ($rc -ne 0) { Write-Host "FAIL($rc) $name" }
           }
           # Name the reason inline: the artifact is the record, but a reader of
           # the job log should not have to download every suite to learn why
