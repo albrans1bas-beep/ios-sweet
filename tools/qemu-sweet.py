@@ -26,7 +26,10 @@ exit code is 4. Same rule as tools/sweet-watchdog.py, wired into the
 launcher so a hung boot does not burn the whole --secs. 0 disables it.
 Does not apply with --gdb.
 With --net, attach a USB CDC-Ethernet adapter on QEMU user NAT (guest
-10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md.
+10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md. Without --net
+the guest has no network device at all and Safari shows a blank page
+(issue #5) — the launcher says so on stderr and records network: none
+in result.json, instead of letting the empty page imply a render bug.
 With --bridge, attach the virtio-console channel the guest bridge
 (sweetbridge helper) talks on, at a TCP loopback endpoint
 (OUTDIR/bridge.txt holds it, tcp:127.0.0.1:PORT); see
@@ -635,6 +638,8 @@ def main():
         cmd += ['-device', 'virtio-tablet-device,id=sweettab']
     if want in ('both', 'keyboard'):
         cmd += ['-device', 'virtio-keyboard-device']
+    # Issue #5: a usb-net attached through --extra-args is a NIC too.
+    has_net = a.net or bool(a.extra_args and 'usb-net' in a.extra_args)
     if a.net:
         # W2 (docs/VIRTIO-NET.md approach 1): iOS ships no virtio-net
         # driver, so give the guest a device it already knows — a USB
@@ -646,6 +651,13 @@ def main():
         cmd += ['-device', 'qemu-xhci,id=xhci',
                 '-device', 'usb-net,netdev=net0',
                 '-netdev', 'user,id=net0']
+    if not has_net:
+        # Issue #5: without a NIC the guest shows Safari's blank page, and
+        # a blank page reads like a render bug. Say so where the run starts,
+        # with the fix attached, instead of leaving the user to guess.
+        print('guest has no network device (see docs/VIRTIO-NET.md) - '
+              'Safari will show a blank page; pass --net to attach usb-net',
+              file=sys.stderr)
     if a.bridge:
         # W8 (docs/GUEST-BRIDGE.md rung 2, checklist item 1): the guest
         # bridge is a virtio-console channel, never the serial log port:
@@ -772,6 +784,9 @@ def main():
                               'input': a.input, 'display': a.display,
                               'cpu': a.cpu, 'gpu': a.gpu,
                               'ram_gib': ram_gib}
+    # Issue #5: the run record says whether the guest had a NIC, so a
+    # blank Safari page in the log is traceable to the launch, not the app.
+    result['network'] = 'usb-net' if has_net else 'none'
     open(f'{out}/result.json', 'w').write(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result), file=sys.stderr)
     print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
