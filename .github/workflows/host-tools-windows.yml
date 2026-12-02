@@ -39,10 +39,10 @@ jobs:
           # their suites run them through bash/sh.  Git ships bash on the runner
           # but does not put it on PATH, so those suites failed with
           # FileNotFoundError instead of testing anything (15 checks in the
-          # first sweep).  Windows 11 also has C:\Windows\System32ash.exe
+          # first sweep).  Windows 11 also has C:\Windows\System32\bash.exe
           # (WSL), which is the wrong bash - Git's comes first on purpose.
-          $gitBash = "C:\Program Files\Gitin"
-          if (Test-Path "$gitBashash.exe") {
+          $gitBash = "C:\Program Files\Git\bin"
+          if (Test-Path "$gitBash\bash.exe") {
             "$gitBash" | Out-File -Append -Encoding ascii $env:GITHUB_PATH
             Write-Host "added $gitBash to PATH"
           } else {
