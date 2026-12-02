@@ -26,6 +26,11 @@ Transport bar (docs/LAUNCHER-UI.md):
 - Screenshot = `sweet-shot.py` (QMP stop/grab/resume); the lit-pixel
   fraction it prints lands in the status line, and a blank frame warns
   instead of pretending the shot worked.
+- Log bundle = `sweet-log-bundle.py` (LAUNCHER-UI.md build-order step 4:
+  ring dump, QEMU log, screenshots, metrics.json, MANIFEST.txt — disk
+  images excluded). The zip lands in --outdir as `log-bundle.zip` and
+  the file count it prints lands in the status line; a run with no log
+  files at all (exit 2) is reported, not hidden.
 - Status = `sweet-runner.py status`, polled on demand (no background
   polling yet — step 1 keeps the QMP session single-client and short).
 
@@ -70,6 +75,7 @@ class RunnerModel:
         self.rundir = rundir or outdir
         self.paused = False
         self.last_shot = None
+        self.last_bundle = None
 
     def _run(self, cmd):
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -133,6 +139,24 @@ class RunnerModel:
             return 'screenshot saved but the frame looks blank'
         return 'screenshot saved'
 
+    def log_bundle(self):
+        """One-click log bundle. Returns the status line."""
+        # The bundle collects from the run dir and is written next to
+        # the screenshots in --outdir. ntpath, not os.path: the outdir
+        # is a Windows path even on a Linux dev host (see screenshot()).
+        out = ntpath.join(self.outdir, 'log-bundle.zip')
+        cmd = [sys.executable, tool('sweet-log-bundle.py'),
+               '--rundir', self.rundir, '--out', out]
+        ok, text = self._call(cmd, 'log bundle')
+        if not ok:
+            return 'log bundle failed — see the log pane'
+        m = re.search(r'log-bundle:\s+(\S+)\s+\((\d+) files\)', text)
+        if m:
+            self.last_bundle = m.group(1)
+            return (f'log bundle: {m.group(2)} files → '
+                    f'{ntpath.basename(m.group(1))}')
+        return 'log bundle saved'
+
     def reset(self):
         """Reset to clean. Asks first; returns the status line."""
         if not self.confirm(
@@ -189,18 +213,22 @@ def build_window(model):
         status_var.set(model.status())
         play_btn.configure(text='Play' if model.paused else 'Pause')
 
+    def do_bundle():
+        status_var.set(model.log_bundle())
+
     play_btn.configure(command=do_play_pause)
     play_btn.pack(side='left', padx=2)
     tk.Button(bar, text='Reset', width=8, command=do_reset).pack(side='left', padx=2)
     tk.Button(bar, text='Screenshot', width=10, command=do_shot).pack(side='left', padx=2)
     tk.Button(bar, text='Status', width=8, command=do_status).pack(side='left', padx=2)
+    tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
         fill='x', padx=8, pady=(0, 4))
     pane = scrolledtext.ScrolledText(root, state='disabled', height=20, width=90)
     pane.pack(fill='both', expand=True, padx=8, pady=(0, 8))
     log_line('Sweet Runner — transport bar over sweet-runner.py, '
-             'sweet-reset.py, sweet-shot.py.')
+             'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
     log_line('Settings / Snapshots / Files are later build-order steps; '
              'this skeleton only promises the buttons it shows.')
     return root
@@ -228,6 +256,7 @@ def main():
         print('play/pause ->', model.play_pause())
         print('status ->', model.status())
         print('screenshot ->', model.screenshot())
+        print('log bundle ->', model.log_bundle())
         print('reset ->', model.reset())
         return 0
 
