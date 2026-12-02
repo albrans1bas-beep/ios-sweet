@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """Tests for tools/sweet-keys.py. Runs the tool against a fake QMP
-server over a Unix socket — no guest, no QEMU needed. The key mapping
+server over TCP loopback — no guest, no QEMU needed. The key mapping
 (KEYMAP/TYPEMAP) and the press/type_text logic are checked against a
 fake Touch first, then the CLI end to end as a subprocess, so the real
 send-key frames (qcodes + hold-time) are verified against the fake
-server. Run:
-python3 test_sweet_keys.py"""
+server.
+
+TCP loopback on purpose, not a unix socket (issue #9, pattern A, the
+way test_sweet_shot.py already does it): AF_UNIX does not exist on
+Windows, and the old server waited for the socket file to exist before
+letting a test connect — on Windows no socket file ever appears, so
+__enter__ raised before the first check and the suite died as a bare
+EXIT1, which is the test_sweet_keys::EXIT1 baseline entry. This server
+binds AND listens in __init__, so it is accepting before any test can
+connect. Run: python3 test_sweet_keys.py"""
 import importlib.util
 import io
 import json
@@ -205,7 +213,15 @@ class FakeQMP:
     name to the error dict it should return."""
 
     def __init__(self, tmp, fail=None):
-        self.sock_path = os.path.join(tmp, "mon.sock")
+        # TCP loopback: works on Windows (no AF_UNIX there) and the
+        # socket is listening before __enter__ returns, so no test can
+        # connect before listen() the way the unix-socket version could.
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+        self.endpoint = "tcp:127.0.0.1:%d" % self.port
         self.fail = fail or {}
         self.seen = []
         self._thread = None
@@ -214,25 +230,19 @@ class FakeQMP:
     def __enter__(self):
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
-        for _ in range(100):  # the socket file must exist before connect
-            if os.path.exists(self.sock_path):
-                return self
-            threading.Event().wait(0.05)
-        raise RuntimeError("fake QMP server did not bind in time")
+        return self
 
     def __exit__(self, *exc):
         self._stop.set()
         self._thread.join(timeout=10)
-        try:  # so a second server can bind the same path afterwards
-            os.unlink(self.sock_path)
+        try:
+            self.srv.close()
         except OSError:
             pass
         return False
 
     def _serve(self):
-        srv = socket.socket(socket.AF_UNIX)
-        srv.bind(self.sock_path)
-        srv.listen(1)
+        srv = self.srv
         srv.settimeout(0.5)
         try:
             while not self._stop.is_set():
@@ -287,7 +297,7 @@ def cli_qcodes(qmp):
 def test_cli_type(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
-        r = run_cli(stage, ["--mon", qmp.sock_path, "--type", "Hi"], tmp)
+        r = run_cli(stage, ["--mon", qmp.endpoint, "--type", "Hi"], tmp)
     check("--type exits 0", r.returncode == 0, r.stderr)
     check("--type reports the count", "typed 2 characters" in r.stdout,
           r.stdout)
@@ -303,7 +313,7 @@ def test_cli_type(tmp):
 def test_cli_stdin(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
-        r = run_cli(stage, ["--mon", qmp.sock_path, "--stdin"], tmp,
+        r = run_cli(stage, ["--mon", qmp.endpoint, "--stdin"], tmp,
                     stdin="ret\nctrl+c\n")
     check("--stdin exits 0", r.returncode == 0, r.stderr)
     check("--stdin sends one line per send-key",
@@ -317,7 +327,7 @@ def test_cli_stdin(tmp):
 def test_cli_keys(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
-        r = run_cli(stage, ["--mon", qmp.sock_path,
+        r = run_cli(stage, ["--mon", qmp.endpoint,
                             "a", "ret", "delete"], tmp)
     check("positional keys exit 0", r.returncode == 0, r.stderr)
     check("positional keys send in order",
@@ -328,11 +338,11 @@ def test_cli_keys(tmp):
 def test_cli_errors(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
-        r = run_cli(stage, ["--mon", qmp.sock_path, "foobar"], tmp)
+        r = run_cli(stage, ["--mon", qmp.endpoint, "foobar"], tmp)
         check("unknown key exits 1", r.returncode == 1, r.stderr)
         check("unknown key names the key",
               "unknown key: foobar" in r.stderr, r.stderr)
-        r = run_cli(stage, ["--mon", qmp.sock_path,
+        r = run_cli(stage, ["--mon", qmp.endpoint,
                             "--type", "caf\u20ac"], tmp)
         check("untypable character exits 1", r.returncode == 1, r.stderr)
         check("untypable character names the problem",
@@ -351,10 +361,23 @@ def test_cli_errors(tmp):
     check("help names --type", "--type" in r.stdout, r.stdout)
 
 
+def test_no_af_unix(tmp):
+    # Regression check for the Windows EXIT1 (issue #9): the fake QMP
+    # server used to bind AF_UNIX and wait for the socket file, which
+    # never appears on Windows, so the suite died before the first
+    # check. The server is TCP loopback now. The needle is built from
+    # parts so this check does not trip on its own source, and the
+    # check name stays free of it for the same reason.
+    needle = "socket." + "AF_UNIX"
+    src = open(os.path.abspath(__file__)).read()
+    check("fake QMP server is TCP loopback, not a unix socket",
+          needle not in src)
+
+
 def main():
     tests = [test_resolve_key, test_press, test_type_text,
              test_send_error, test_cli_type, test_cli_stdin,
-             test_cli_keys, test_cli_errors]
+             test_cli_keys, test_cli_errors, test_no_af_unix]
     for t in tests:
         with tempfile.TemporaryDirectory() as tmp:
             t(tmp)
