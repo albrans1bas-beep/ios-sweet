@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4; pinch gesture design note, W5; S2 mixed-mode stubs generated + CI check, S2; bridge install wired into rootfs.yml, W8; wallpaper-trim design note, S1)
-**Overall:** 30% (27 of 89 tasks done, 43 in progress)
+**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4; pinch gesture design note, W5; S2 mixed-mode stubs generated + CI check, S2; bridge install wired into rootfs.yml, W8; wallpaper-trim design note, S1; runner window skeleton prototype (Tkinter), M3)
+**Overall:** 30% (27 of 89 tasks done, 44 in progress)
 
 ## Recent results
 
@@ -100,6 +100,7 @@
 | 2026-12-02 | Pinch gesture design prepared (W5): `docs/PINCH-GESTURE.md` — the last open gesture-polish sub-item, recorded as deferred with the exact unblocking order: guest-driver multi-touch first (kernel patch after 0082, evdev type-B slots `ABS_MT_SLOT` / `ABS_MT_TRACKING_ID` / `ABS_MT_POSITION_X/Y`), then an MT-capable virtio-input device in the `ios-sweet-qemu` fork (stock `virtio-tablet` is single-pointer; two tablets would be two mice, not two fingers), then a QMP injection check (whether `input-send-event` carries MT at all), and only then `sweet-input.py pinch CX CY R0 R1` + a `sweetctl pinch` delegation. Two sequential swipes are explicitly not a pinch. Stop rule: one kernel-patch attempt for MT enumeration, then pinch stays out of M3 and the UI keeps saying so (`docs/PERFORMANCE-EXPECTATIONS.md` already lists no pinch). Every cited fact verified against the repo (`sweet-input.py`, `qemu-sweet.py`, `sweetctl.py`) before push | doc `eda49ff0` |
 | 2026-12-02 | S2 mixed-mode stubs generated for the first three libraries: `tools/sweet-stubs.c` — 9 stubs (libm sin/cos/sqrt/pow, zlib compress/uncompress/crc32, CommonCrypto CC_SHA256/CC_MD5 guarded) from `tools/sweet-idl-sample.idl` via `tools/sweet-idl.py`; host-tested 11/11 against a flat fake guest memory (stub values match host libm/zlib, compress/uncompress round-trips, out-of-range pointers refused, registry has 7 unguarded entries) and locked in by `.github/workflows/sweet-idl.yml` (generator --check, regenerate-and-diff, compile check). Fork PLT hook and the 30-min soak validation still open | stubs `ac76d2c7`, workflow `0f282488` |
 | 2026-12-02 | Bridge install wired into the image build (W8 rung 2, item 4): rootfs.yml now fetches `sweetbridge` from `kernel-latest` next to `mgprobe` and the "Apply SWEET root tweaks" step passes `--install-bridge` when the binary was fetched — until now the helper was built and published by xnu.yml but never installed, so the smoke ping gate could never report `answered`. The fetch is guarded (the xnu build step is report-only, the Apple-only branches have never compiled): a missing binary prints a note and the image ships without the bridge instead of failing the build. Tested locally (20 checks: YAML parses, both edited steps, stubbed `gh` with the binary present/absent, real `sweet-root-tweaks.py` on a fake root — binary + plist + cache entry land only when the binary is present, 0755, exit 0 in both cases). `docs/GUEST-BRIDGE.md` records the wiring; still unproven in a booted guest — whether the helper compiles, whether launchd picks up the `/Library` job, whether `ping` answers | workflow `c271f0c6`, doc `a1da9e92` |
+| 2026-12-02 | Runner window skeleton prepared (M3, build-order step 1): `tools/sweet-runner-ui.py` — Tkinter window shell + transport bar (Play/Pause via `sweet-runner.py pause`/`resume`, Reset via `sweet-reset.py --force` behind a confirmation dialog, Screenshot via `sweet-shot.py` with the lit fraction in the status line), status poll, read-only log pane; the window never talks QMP itself and never re-implements a tool. Tested locally (21 checks: pause/resume toggle + label, failed pause leaves state alone, status syncs the paused flag, screenshot lit fraction, reset confirmation + --force, --mon passthrough, log-pane lines, window smoke test under xvfb; the tests caught a real bug — `os.path.basename` on a Windows shot path under Linux, fixed with `ntpath.basename`). Settings / Snapshots / Files panels still open; WinUI 3 window still the v1.0 target | tool `99ba4363`, test `229e31c7`, doc `c417ef7b` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -155,7 +156,7 @@
 
 **Progress:**
 
-- [ ] `ios-sweet-runner` skeleton (window, Play/Pause/Reset)
+- [~] `ios-sweet-runner` skeleton (window, Play/Pause/Reset) (build-order step 1 as a host-side Tkinter prototype `tools/sweet-runner-ui.py` — Play/Pause via `sweet-runner.py pause`/`resume`, Reset via `sweet-reset.py --force` with a confirmation dialog, Screenshot via `sweet-shot.py` with the lit fraction in the status line, status poll, read-only log pane; 21 checks in `tools/test_sweet_runner_ui.py`, window smoke-tested under xvfb; Settings / Snapshots / Files panels still open, WinUI 3 window still the v1.0 target)
 - [ ] IPSW → image wizard (build on the user's machine)
 - [~] Settings: RAM, CPUs, panel, scale (settings file `tools/sweet-settings.py` done; launcher `qemu-sweet.py --settings FILE` now reads it as defaults, CLI flags win, effective settings recorded in result.json — `7bdf3724`; the Windows settings panel is still the runner's job)
 - [~] Snapshot management + reset-to-clean + rollback
@@ -281,7 +282,7 @@ Quick start + troubleshooting are tracked under M3 (done).
 | S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
 | S2 — mixed-mode shared libraries (milestone) | 1 | 2 | 5 | 20% |
 | S3 — dynarmic accelerator (milestone) | 0 | 1 | 8 | 0% |
-| M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
+| M3 — v1.0 Windows product (milestone) | 1 | 5 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 4 | 6 | 33% |
 | W3 Services | 1 | 3 | 5 | 20% |
@@ -292,5 +293,5 @@ Quick start + troubleshooting are tracked under M3 (done).
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
 | W10 Docs & release | 2 | 0 | 2 | 100% |
-| **TOTAL** | 27 | 43 | 89 | **30%** |
+| **TOTAL** | 27 | 44 | 89 | **30%** |
 <!-- progress:end -->
