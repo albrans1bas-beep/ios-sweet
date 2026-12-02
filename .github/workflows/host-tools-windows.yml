@@ -43,6 +43,10 @@ jobs:
         shell: pwsh
         run: python tools/check-windows-baseline.py --suite-out suite.txt --baseline tools/windows-suite-baseline.txt
 
+      - name: baseline gate suite (W9 - the gate that fails this job on new failures had no suite on Windows)
+        shell: pwsh
+        run: python tools/test_sweet_check_windows_baseline.py
+
       - name: metric gate suite (issue #8 - the gate had no tests at all)
         shell: pwsh
         run: python tools/test_sweet_metric_gate.py
