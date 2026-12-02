@@ -52,8 +52,12 @@ jobs:
           Get-ChildItem tools/test_*.py | ForEach-Object {
             $name = $_.BaseName
             $out = "suite-logs/$name.txt"
-            & python $_.FullName *> $out
+            # Capture, then write utf8: `*>` writes UTF-16LE under Windows
+            # PowerShell 5.1, and the checker reads utf-8 (issue #9's category B,
+            # this time in my own step).
+            $lines = & python $_.FullName 2>&1
             $rc = $LASTEXITCODE
+            $lines | Out-File -Encoding utf8 $out
             "$rc" | Out-File -Encoding ascii "$out.rc"
             if ($rc -ne 0) { Write-Host "FAIL($rc) $name" }
           }

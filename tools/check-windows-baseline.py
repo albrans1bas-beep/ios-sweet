@@ -20,6 +20,22 @@ import os
 import sys
 
 
+def read_text(path):
+    """Read a suite log whatever PowerShell wrote it as.
+
+    `*>` under Windows PowerShell 5.1 produces UTF-16LE with a BOM; the sweep
+    writes utf8 now, but a stale log or a different shell should not read as
+    "no FAIL lines" - which would look like a passing suite.
+    """
+    with open(path, 'rb') as f:
+        raw = f.read()
+    le = bytes([255, 254])
+    be = bytes([254, 255])
+    if raw[:2] in (le, be):
+        return raw.decode('utf-16', 'replace')
+    return raw.decode('utf-8', 'replace')
+
+
 def fail_lines(text):
     out = []
     for line in text.splitlines():
