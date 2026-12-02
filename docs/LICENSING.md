@@ -19,7 +19,7 @@ Both are cheap to prevent now and expensive to fix after a release.
 
 | Component | Licence | Do we ship it? | Obligation |
 | --- | --- | --- | --- |
-| Our own code in `albrans1bas-beep/ios-sweet` (XNU patch series, shim, `tools/`, CI, `docs/`) | Ours — **no LICENSE file exists in the repo yet** (verified 2026-12-02: `LICENSE` returns 404) | Yes, as source + in the runner | Choose a licence before the first release; until then it is unlicensed, which means nobody else may legally reuse it. This is an open decision for the owner, not a default. |
+| Our own code in `albrans1bas-beep/ios-sweet` (XNU patch series, shim, `tools/`, CI, `docs/`) | Ours — **proprietary, all rights reserved** (decided 2026-12-02 by the owner; `LICENSE` file in the repo states it) | Yes, as source + in the runner | Nobody may reuse it for now. The owner keeps full control; the decision can be revisited later (e.g. GPLv2 or MIT) but only the owner can change it, and only before others contribute under a licence. |
 | `ios-sweet-qemu` (our QEMU fork: `qemu-vphone` tree + our patches + vendored `dynarmic`) | **GPLv2** (QEMU is GPLv2; the fork inherits it) | Yes, as a binary in the runner | Full GPLv2 compliance: ship the licence text, a written source offer, and keep the complete corresponding source available. See below. |
 | `qemu-vphone` base (`YahiaAngelo/qemu-vphone`, QEMU 10.2.2 + iOS TCG work) | GPLv2 | Yes, inside the fork binary | Covered by the fork's GPLv2 compliance; keep its copyright notices intact. |
 | `dynarmic` (vendored in the fork as a submodule) | **BSD-0** | Yes, inside the fork binary | Include the BSD-0 licence text and its copyright notice. BSD-0 asks for almost nothing, but the notice still ships. |
@@ -93,14 +93,28 @@ Run this before cutting a release; a fail on any line blocks the release.
 - [ ] `SHA256SUMS` present and signed; signature verifies against the
       published key.
 - [ ] Our own code has a chosen licence and a `LICENSE` file in
-      `ios-sweet` (open decision — see the component table).
+      `ios-sweet` (decided 2026-12-02: proprietary, all rights
+      reserved — see the component table).
 - [ ] Runner About box shows the same notices as the installed
       `LICENSES/` directory (R11: unsupported features stated in the UI
       extends to licence information being visible, not buried).
 
-## Open decisions for the owner
+## Decisions (made by the owner, 2026-12-02)
 
-1. **Licence for our own code** — pick one before the first release
-   (PLAN-V2 §11 asks whether GPLv2 is acceptable for the shipped QEMU
-   binary; the same conversation decides our code's licence).
-2. **Signing key** — who holds it, and where its fingerprint is published.
+1. **Licence for our own code — proprietary, all rights reserved.**
+   Nobody may use or reuse our code for now; the owner keeps full
+   control. This can be revisited later (GPLv2 or MIT were the
+   candidates), but only the owner can change it, and only before
+   anyone else contributes under a licence. The `LICENSE` file in the
+   repo states this. (PLAN-V2 §11 asks whether GPLv2 is acceptable
+   for the shipped QEMU binary — that question is separate: the fork
+   stays GPLv2 regardless of what our own code is licensed as.)
+2. **Signing key — held solely by the owner (Mohamed Ahmed).**
+   No one else holds it, and it is never generated or stored by an
+   agent, a CI job, or anyone else. The private key is generated on
+   the owner's own machine and never leaves it; only the public key
+   fingerprint is published in the repo (in this file and in the
+   release notes) so users can verify releases out-of-band. The
+   fingerprint is recorded here once the owner generates the key and
+   shares the fingerprint.
+   - Key fingerprint: _not yet generated — to be added by the owner._
