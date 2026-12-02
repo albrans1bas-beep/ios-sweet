@@ -6,11 +6,13 @@
                      [--dry-run]
 
 This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2, 3,
-4 and 5 from docs/LAUNCHER-UI.md: a window shell + transport bar over
+4, 5 and 6 from docs/LAUNCHER-UI.md: a window shell + transport bar over
 the existing tools, a Settings panel over `sweet-settings.py`, a
 Snapshots panel over `sweet-runner.py snapshot-*`, a one-click
-log bundle export, and an on-screen keyboard panel folded in from
-`tools/sweet-osk.py`. It is a host-side prototype in Tkinter
+log bundle export, an on-screen keyboard panel folded in from
+`tools/sweet-osk.py`, and a Files panel over `sweetctl.py file-put` /
+`clip-set` / `clip-get` (drag-and-drop + clipboard, gated on the
+`sweetbridge` helper answering `ping`). It is a host-side prototype in Tkinter
 (the same approach as tools/sweet-osk.py); the v1.0 Windows window is
 WinUI 3, but the button-to-tool mapping, the status line and the log
 pane are the same either way, so this prototype proves them without a
@@ -75,9 +77,19 @@ with `sweet-input.py` (default 562,300 on the 1125x2436 panel) — the
 same gesture a user makes, and the same known risk if the tap lands
 on something tappable.
 
-The Files area from the design note is build-order step 6 and is not
-in this skeleton; the button for it is absent rather than dead, so
-nothing promises what is not built.
+The Files area from the design note is build-order step 6, and it is
+in this skeleton as a "Files" button: a panel over `sweetctl.py`
+`file-put` / `clip-set` / `clip-get` on the runner's own `--mon` /
+`--outdir`, so the file send and the clipboard share the one bridge
+channel (`docs/CLIPBOARD-DRAGDROP.md`) and the one gate — the panel
+pings first, and while the `sweetbridge` helper does not answer, the
+panel says "guest helper not installed yet" and the Send / Copy /
+Paste buttons stay disabled instead of failing one call at a time.
+A file send reports the guest destination `sweetctl` prints
+(`/var/mobile/Media` for photos and video, `/var/mobile/Media/Downloads`
+for everything else); the clipboard text travels in the frame header,
+and `clip-get` prints it, so the panel's paste loses leading/trailing
+whitespace — the exact-bytes form is `sweetctl clip-get --out FILE`.
 
 --dry-run prints the command each button would run instead of running
 it, for testing the wiring without a guest. No display is needed for
@@ -151,6 +163,14 @@ class RunnerModel:
         self.paused = False
         self.last_shot = None
         self.last_bundle = None
+        # Files panel (LAUNCHER-UI.md build-order step 6): the bridge
+        # gate state from the last ping, and the last file / clipboard
+        # results. bridge_ok is None until the first ping — the panel
+        # pings on open, so it never assumes the helper is there.
+        self.bridge_ok = None
+        self.bridge_line = ''
+        self.last_file = None
+        self.last_clip = None
         self.snapshots = []
         self.last_known_good = None
         # The on-screen keyboard state machine, from sweet-osk.py.
@@ -478,6 +498,106 @@ class RunnerModel:
             return self._osk_mod.REPEAT_KEYS
         return {'backspace', 'left', 'right', 'up', 'down'}
 
+    # -- Files + clipboard (LAUNCHER-UI.md build-order step 6) --
+
+    def _ctl_base(self):
+        """sweetctl.py on the runner's own --mon / --outdir, so the
+        file send and the clipboard share the runner's QMP session —
+        no second monitor client, and the bridge socket defaults to
+        OUTDIR/bridge.sock like every sibling tool."""
+        cmd = [sys.executable, tool('sweetctl.py')]
+        if self.mon:
+            cmd += ['--mon', self.mon]
+        return cmd + ['--outdir', self.outdir]
+
+    def bridge_status(self):
+        """Ping the guest bridge. Returns (answered, line). The panel
+        calls this on open and on Refresh: while the sweetbridge
+        helper does not answer, send / copy / paste stay disabled and
+        the line says so in plain words instead of failing one call
+        at a time."""
+        ok, text = self._call(self._ctl_base() + ['ping'], 'bridge ping')
+        self.bridge_ok = ok
+        if not ok:
+            self.bridge_line = ('guest helper not installed yet — '
+                                'file send and clipboard are disabled')
+            return False, self.bridge_line
+        m = re.search(r'guest bridge ok \(version ([^)]+)\)', text)
+        self.bridge_line = (f'guest bridge ok (version {m.group(1)})'
+                            if m else 'guest bridge ok')
+        return True, self.bridge_line
+
+    def _bridge_gate(self):
+        """The ping-first gate every Files action uses: (True, '') when
+        the helper answers, (False, gate message) when it does not.
+        file-put / clip-set / clip-get would ping internally and exit
+        2 anyway — the panel pings once up front so the gate is one
+        message, not one failure per button."""
+        ok, line = self.bridge_status()
+        return ok, '' if ok else line
+
+    def files_send(self, path):
+        """Send one host file to the guest. Returns the status line.
+        A blank path, a missing file or a directory never reaches the
+        tool — sweetctl would refuse those too, but the panel says so
+        before the bridge ping. On success the line carries the guest
+        destination sweetctl prints."""
+        path = (path or '').strip()
+        if not path:
+            self.log('file send refused: pick a file first')
+            return 'pick a file to send first'
+        if not os.path.isfile(path):
+            self.log(f'file send refused: not a file: {path}')
+            return f'not a file: {path}'
+        ok, gate = self._bridge_gate()
+        if not ok:
+            return gate
+        ok, text = self._call(self._ctl_base() + ['file-put', path],
+                              'file send')
+        if not ok:
+            return 'file send failed — see the log pane'
+        m = re.search(r'file-put (\S+) -> (\S+) \((\d+) bytes', text)
+        if m:
+            self.last_file = m.group(2)
+            return (f'sent {m.group(1)} → {m.group(2)} '
+                    f'({m.group(3)} bytes)')
+        return 'file sent (see the log pane for the destination)'
+
+    def clip_set(self, text):
+        """Copy host text onto the guest pasteboard. Returns the
+        status line. Blank text never reaches the tool."""
+        text = text or ''
+        if not text.strip():
+            self.log('clipboard copy refused: type text first')
+            return 'type text to copy first'
+        ok, gate = self._bridge_gate()
+        if not ok:
+            return gate
+        ok, _ = self._call(self._ctl_base() + ['clip-set', text],
+                           'clipboard copy')
+        if not ok:
+            return 'clipboard copy failed — see the log pane'
+        return 'clipboard set on guest'
+
+    def clip_get(self):
+        """Paste from the guest pasteboard. Returns the status line
+        and stores the text in last_clip (None on failure). The tool
+        prints the text, so leading/trailing whitespace is lost —
+        the exact-bytes form is `sweetctl clip-get --out FILE`."""
+        ok, gate = self._bridge_gate()
+        if not ok:
+            self.last_clip = None
+            return gate
+        ok, text = self._call(self._ctl_base() + ['clip-get'],
+                              'clipboard paste')
+        if not ok:
+            self.last_clip = None
+            return 'clipboard paste failed — see the log pane'
+        self.last_clip = text
+        if not text:
+            return 'guest clipboard is empty'
+        return 'pasted from guest'
+
 
 def build_window(model):
     """Tkinter window over a RunnerModel. Imported lazily so the model
@@ -762,6 +882,75 @@ def build_window(model):
                   command=win.destroy).pack(side='left', padx=2)
         refresh_args()
 
+    def do_files():
+        win = tk.Toplevel(root)
+        win.title('Files')
+        tk.Label(win, text='Files and clipboard go to the guest over the '
+                 'bridge channel (sweetctl.py) — the helper must answer '
+                 'ping first.', anchor='w').pack(
+                     fill='x', padx=8, pady=(8, 4))
+        bridge_var = tk.StringVar(value='checking the guest bridge…')
+        tk.Label(win, textvariable=bridge_var, anchor='w').pack(
+            fill='x', padx=8, pady=(0, 4))
+        file_var = tk.StringVar()
+        clip_var = tk.StringVar()
+        file_status = tk.StringVar(value='ready')
+
+        def refresh_bridge():
+            ok, line = model.bridge_status()
+            bridge_var.set(line)
+            state = 'normal' if ok else 'disabled'
+            for btn in (send_btn, copy_btn, paste_btn):
+                btn.configure(state=state)
+            if not ok:
+                file_status.set('guest helper not installed yet')
+
+        send_row = tk.Frame(win)
+        send_row.pack(fill='x', padx=8, pady=4)
+        tk.Label(send_row, text='Host file:', anchor='w').pack(side='left')
+        tk.Entry(send_row, textvariable=file_var, width=40).pack(
+            side='left', padx=4)
+
+        def do_browse():
+            from tkinter import filedialog
+            picked = filedialog.askopenfilename(title='Send a file to the guest')
+            if picked:
+                file_var.set(picked)
+
+        def do_send():
+            file_status.set(model.files_send(file_var.get()))
+
+        def do_copy():
+            file_status.set(model.clip_set(clip_var.get()))
+
+        def do_paste():
+            status = model.clip_get()
+            file_status.set(status)
+            if model.last_clip is not None:
+                clip_var.set(model.last_clip)
+
+        tk.Button(send_row, text='Browse…', width=9,
+                  command=do_browse).pack(side='left', padx=2)
+        send_btn = tk.Button(send_row, text='Send to guest', width=13,
+                             command=do_send)
+        send_btn.pack(side='left', padx=2)
+        clip_row = tk.Frame(win)
+        clip_row.pack(fill='x', padx=8, pady=4)
+        tk.Label(clip_row, text='Clipboard:', anchor='w').pack(side='left')
+        tk.Entry(clip_row, textvariable=clip_var, width=40).pack(
+            side='left', padx=4)
+        copy_btn = tk.Button(clip_row, text='Copy to guest', width=13,
+                             command=do_copy)
+        copy_btn.pack(side='left', padx=2)
+        paste_btn = tk.Button(clip_row, text='Paste from guest', width=15,
+                              command=do_paste)
+        paste_btn.pack(side='left', padx=2)
+        tk.Label(win, textvariable=file_status, anchor='w').pack(
+            fill='x', padx=8, pady=(0, 4))
+        tk.Button(win, text='Refresh bridge', width=14,
+                  command=refresh_bridge).pack(anchor='w', padx=8, pady=(0, 8))
+        refresh_bridge()
+
     play_btn.configure(command=do_play_pause)
     play_btn.pack(side='left', padx=2)
     tk.Button(bar, text='Reset', width=8, command=do_reset).pack(side='left', padx=2)
@@ -770,6 +959,7 @@ def build_window(model):
     tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
     tk.Button(bar, text='Snapshots', width=10, command=do_snapshots).pack(side='left', padx=2)
     tk.Button(bar, text='Keyboard', width=9, command=do_keyboard).pack(side='left', padx=2)
+    tk.Button(bar, text='Files', width=8, command=do_files).pack(side='left', padx=2)
     tk.Button(bar, text='Settings', width=8, command=do_settings).pack(side='left', padx=2)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
@@ -780,9 +970,9 @@ def build_window(model):
              'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
     log_line('Settings panel over sweet-settings.py; Snapshots panel '
              'over sweet-runner.py snapshot-*; Keyboard panel over '
-             'sweet-keys.py via sweet-osk.py; Files is a later '
-             'build-order step; this skeleton only promises the '
-             'buttons it shows.')
+             'sweet-keys.py via sweet-osk.py; Files panel over '
+             'sweetctl.py file-put / clip-set / clip-get, gated on the '
+             'guest bridge answering ping.')
     return root
 
 
@@ -831,6 +1021,10 @@ def main():
         print('keyboard shift+a ->', model.keyboard_press('shift'),
               model.keyboard_press('a'))
         print('keyboard hide ->', model.keyboard_press('hide'))
+        print('bridge ping ->', model.bridge_status())
+        print('file send ->', model.files_send(__file__))
+        print('clipboard copy ->', model.clip_set('hello from the runner'))
+        print('clipboard paste ->', model.clip_get(), repr(model.last_clip))
         print('settings show ->', model.settings_show())
         print('settings qemu-args ->', model.settings_qemu_args())
         print('reset ->', model.reset())
