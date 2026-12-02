@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5)
-**Overall:** 28% (24 of 87 tasks done, 41 in progress)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7)
+**Overall:** 29% (25 of 87 tasks done, 40 in progress)
 
 ## Recent results
 
@@ -85,6 +85,8 @@
 | 2026-12-02 | Bridge install step prepared (W8 rung 2, checklist item 4): `tools/sweet-root-tweaks.py --install-bridge` installs the compiled `sweetbridge` helper at `/usr/local/bin/sweetbridge` (0755, root) plus the LaunchDaemon plist `/Library/LaunchDaemons/com.sweet.bridge.plist` and the matching entry in the compiled launchd cache, keyed by the exact plist path the way `mkiosroot.sh` keys the mgprobe jobs; RunAtLoad only, no KeepAlive (the helper retries its device open internally instead of exiting); binary source is `--bridge-binary PATH`, default `tools/sweetbridge` next to the script staged by CI like `tools/mgprobe`; a missing binary or a cache with no LaunchDaemons parent fails the run instead of shipping a half-installed bridge; off by default, idempotent. Tested locally on a fake root (28 checks: off by default, install, re-run, missing binary, missing cache parent, both `--bridge-binary` forms, default discovery). Still unproven in a booted guest: whether launchd picks up a `/Library` job from the cache is untested (mgprobe repurpose pattern is the fallback); CI smoke ping gate (item 5) still open | tool `62abac7f`; doc `c859c050` |
 | 2026-12-02 | Drag-and-drop host command prepared (W5): `tools/sweetctl.py` gained `file-put FILE [--name NAME]` over the framed bridge — one file streamed in 64 KiB chunk frames (per-chunk sha256, per-chunk progress line on stderr), whole-file sha256 from the final ack checked against the local file before success is reported; photos (jpg/jpeg/png/heic/heics/mp4/mov) to `/var/mobile/Media`, everything else to `/var/mobile/Media/Downloads`; `--name` overrides the guest name, traversal names rejected on the host, directories rejected (use `install`). Tested locally (45 bridge checks, fake framed bridge + real `sweetbridge.c` host-test build: .txt lands in Downloads and .jpg in Media, both byte-identical; helper chunk error and wrong whole-file sha256 exit 1). `docs/CLIPBOARD-DRAGDROP.md` records the host side as done in `sweetctl` instead of a separate `sweet-share.py`. Still unproven in a booted guest: whether a root daemon can write `/var/mobile/Media` | tool `5bb78438`; doc `ef716d64` |
 | 2026-12-02 | Clipboard host commands prepared (W5): `tools/sweetctl.py` gained `clip-set TEXT` and `clip-get [--out FILE]` over the framed bridge (text travels in the frame header, `clip-get` prints or writes the exact bytes with `--out`); both ping first and exit 2 while the bridge does not answer, exit 1 on a helper error, matching `launch`/`install`. Tested locally (16 checks against a fake framed bridge: set/get round-trip incl. quotes/newlines/unicode, empty clipboard, helper errors, no-socket exit 2) and against the real `sweetbridge.c` host-test build (clip round-trip through the actual helper). Still unproven in a booted guest: whether a root daemon can write the `UIPasteboard` (see `docs/GUEST-BRIDGE.md`); drag-and-drop `file-put` host side still open | tool `ff695769` |
+| 2026-12-02 | Drag-and-drop host command prepared (W5): `tools/sweetctl.py` gained `file-put FILE [--name NAME]` over the framed bridge — one file streamed in 64 KiB chunk frames (per-chunk sha256, per-chunk progress line on stderr), whole-file sha256 from the final ack checked against the local file before success is reported; photos (jpg/jpeg/png/heic/heics/mp4/mov) to `/var/mobile/Media`, everything else to `/var/mobile/Media/Downloads`; `--name` overrides the guest name, traversal names rejected on the host, directories rejected (use `install`). Tested locally (45 bridge checks, fake framed bridge + real `sweetbridge.c` host-test build: .txt lands in Downloads and .jpg in Media, both byte-identical; helper chunk error and wrong whole-file sha256 exit 1). `docs/CLIPBOARD-DRAGDROP.md` records the host side as done in `sweetctl` instead of a separate `sweet-share.py`. Still unproven in a booted guest: whether a root daemon can write `/var/mobile/Media` | tool `5bb78438`; doc `ef716d64` |
+| 2026-12-02 | Log bundle wired into the CI smoke (W7): rootfs.yml 'Stage and compress artifacts' now copies `qemu-out/metrics.json` into `stage-logs/` and runs `tools/sweet-log-bundle.py --rundir stage-logs --out stage-logs/log-bundle.zip`, so one zip (logs + screenshots + metrics + MANIFEST.txt) rides inside the existing `rootfs-logs` artifact for a single-download diagnosis of a failed run; the step never fails the build (empty stage prints a note and continues). Tested locally (YAML parses; stubbed stage yields a zip with MANIFEST.txt + metrics.json + screenshots, empty stage exits 0) | workflow `776eb5fe` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -222,7 +224,7 @@
 - [x] Kernel ring dump (`sweetlog-extract.py`, `_ringprobe.py`)
 - [x] Crash symbolication
 - [~] Screenshots / framebuffer dumps
-- [~] Log bundle export
+- [x] Log bundle export (`tools/sweet-log-bundle.py` + wired into rootfs.yml staging: `stage-logs/log-bundle.zip` rides the `rootfs-logs` artifact; never fails the build)
 - [~] Reset-to-clean + overlay rollback
 - [x] Boot-time report from captured logs (`tools/sweet-boot-report.py`, wired into rootfs.yml: fails a full run on a panic in the ring dump, reports only on short smokes)
 
@@ -264,8 +266,8 @@
 | W4 Graphics & performance | 1 | 3 | 7 | 14% |
 | W5 Input & UX | 2 | 4 | 6 | 33% |
 | W6 Builder & installer | 1 | 3 | 5 | 20% |
-| W7 Observability & recovery | 3 | 3 | 6 | 50% |
+| W7 Observability & recovery | 4 | 2 | 6 | 67% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 24 | 41 | 87 | **28%** |
+| **TOTAL** | 25 | 40 | 87 | **29%** |
 <!-- progress:end -->
