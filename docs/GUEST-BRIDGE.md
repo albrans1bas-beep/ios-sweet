@@ -10,14 +10,16 @@ the touchscreen and without a rebuild.
 `tools/sweetctl.py` (commit `f2ef9566`) is the host-side entry point.
 Everything except `launch` / `install` already works by delegating to
 the sibling tools. `launch` / `install` speak the guest bridge — one
-JSON object per line over a Unix socket, default
-`OUTDIR/bridge.sock` (next to `mon.txt`, same `D:\ios\run\out`
-convention) — e.g. `{"cmd": "launch", "bundle_id":
+length-prefixed frame per command over a TCP loopback endpoint
+(`tcp:127.0.0.1:PORT`, written to `OUTDIR/bridge.txt` next to `mon.txt`,
+same `D:\ios\run\out` convention) — e.g. `{"cmd": "launch", "bundle_id":
 "com.apple.Preferences"}`, answered with `{"ok": true}` or `{"ok":
-false, "error": ...}`. Until the guest side exists both commands exit
-2 with a plain message instead of pretending to work. `install`
-already stages the file under `OUTDIR/stage/` first, so the payload
-is ready when the bridge lands.
+false, "error": ...}`. TCP loopback only, on every host (issue #6):
+Windows has no Unix-domain sockets, and a second transport is a
+second thing that can go untested. Until the guest side exists both
+commands exit 2 with a plain message instead of pretending to work.
+`install` already stages the file under `OUTDIR/stage/` first, so the
+payload is ready when the bridge lands.
 
 What does not exist yet is anything on the other end of that socket:
 no QEMU device, no guest-side helper, no launchd job. This note
@@ -50,9 +52,10 @@ later:
    header (+ payload for `install`), read one framed response. The
    JSON shape of requests and responses does not change, only the
    transport framing, so the `{"ok": ...}` contract stays.
-2. `bridge.sock` stops being a socket `sweetctl` invents and becomes
-   the path of the QEMU chardev socket the virtio-console host end
-   listens on (see "QEMU side" below). `sweetctl` connects to it
+2. The bridge endpoint stops being a socket `sweetctl` invents and
+   becomes the TCP loopback endpoint of the QEMU chardev the
+   virtio-console host end listens on (see "QEMU side" below),
+   written to `OUTDIR/bridge.txt`. `sweetctl` connects to it
    directly; no relay process in between.
 
 ## QEMU side (host)
@@ -66,15 +69,16 @@ The launcher gains a `--bridge` switch (on by default once the guest
 helper ships, off until then) that adds:
 
 ```text
--chardev socket,id=sweetbridge,path=<out>/bridge.sock,server=on,wait=off
+-chardev tcp,id=sweetbridge,host=127.0.0.1,port=<free port>,server=on,wait=off
 -device virtio-serial-device
 -device virtserialport,chardev=sweetbridge,name=org.sweet.bridge
 ```
 
-and writes the socket path next to `mon.txt`, so `sweetctl` keeps
-finding it through `--outdir` with no new flag. The guest-side name
-`org.sweet.bridge` is the port the helper opens; it is also the name
-the clipboard/file commands address, so W5 needs no second device.
+and writes the endpoint (`tcp:127.0.0.1:<port>`) to `OUTDIR/bridge.txt`
+next to `mon.txt`, so `sweetctl` keeps finding it through `--outdir`
+with no new flag. The guest-side name `org.sweet.bridge` is the port
+the helper opens; it is also the name the clipboard/file commands
+address, so W5 needs no second device.
 
 Open question, answerable only in a booted guest (same class of
 question as the USB controller in `docs/VIRTIO-NET.md`): does XNU on
@@ -200,7 +204,7 @@ Do not merge the protocols.
 ## What rung 2 changes (checklist, in order)
 
 1. `tools/qemu-sweet.py`: `--bridge` switch, chardev + virtio-serial
-   + virtserialport, socket path next to `mon.txt`.
+   + virtserialport, TCP loopback endpoint in `bridge.txt` next to `mon.txt`.
 2. `tools/sweetctl.py`: `bridge_call` updated to length-prefixed
    frames; `launch` / `install` stop exiting 2 when the socket
    answers `ping`.
@@ -262,6 +266,21 @@ no channel, a fake framed bridge answering, a listener that never
 answers — the 10 s ping timeout bounds the wait — plus the real
 Metric-gate block and the gate itself). Promote it to a failing gate
 when the helper is installed and answering in a booted guest.
+
+TCP loopback only, decided Dec 2, 2026 (issue #6): `sweetctl.py`
+parses `tcp:host:port` and nothing else — `--bridge` takes the
+endpoint, or it is read from `OUTDIR/bridge.txt` — and `qemu-sweet.py
+--bridge` attaches a `tcp` chardev on Linux too, so there is no
+`os.name` branch and no `bridge.sock` left anywhere. The
+`sweetbridge.c` host-test build listens on the same TCP endpoint, and
+`tools/test_sweetctl_bridge.py` binds its fake servers to TCP
+loopback, so the whole suite runs on Windows instead of crashing on
+`AF_UNIX` at line 83 the way it used to. No `AF_UNIX` reference
+remains in `sweetctl.py` at all — the suite itself greps the source
+and fails if one comes back. Still to prove: the suite green in CI
+after this change, and the issue's own acceptance test on a Windows
+box (`sweetctl.py --bridge tcp:127.0.0.1:PORT ping` → `pong` against
+a fake server).
 
 ## Verify in a booted guest (first test)
 
