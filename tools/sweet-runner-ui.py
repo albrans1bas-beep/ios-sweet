@@ -888,8 +888,8 @@ class RunnerModel:
     def _ctl_base(self):
         """sweetctl.py on the runner's own --mon / --outdir, so the
         file send and the clipboard share the runner's QMP session —
-        no second monitor client, and the bridge socket defaults to
-        OUTDIR/bridge.sock like every sibling tool."""
+        no second monitor client, and the bridge endpoint comes from
+        OUTDIR/bridge.txt like every sibling tool."""
         cmd = [sys.executable, tool('sweetctl.py')]
         if self.mon:
             cmd += ['--mon', self.mon]
