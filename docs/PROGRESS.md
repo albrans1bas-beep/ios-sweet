@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 21 in progress)
+**Overall:** 22% (18 of 82 tasks done, 22 in progress)
 
 ## Recent results
 
@@ -39,6 +39,7 @@
 | 2026-12-02 | Networking design prepared (W2): `docs/VIRTIO-NET.md` — QEMU usb-net + qemu-xhci + user NAT so iOS's AppleUSBEthernet binds it as ue0, no new guest driver; reachability stub as fallback, XNU virtio-net kext only as last resort | commit `1dfe9661` |
 | 2026-12-02 | Runner control CLI prepared (W6): `tools/sweet-runner.py` — status, pause, resume, snapshot save/load/list/delete, shutdown, log export over QMP; save/load pause the guest first for a consistent snapshot. Tested with a stubbed QMP session | commit `0d507b65` |
 | 2026-12-02 | Own QEMU build fixed (S1): first build run `46772303082` failed only on the artifact upload — 'storage quota has been hit'. The build itself passed. Removed the upload step (binary is for measurement, log its size + sha256 instead); fix pushed as `7a6bc2c1`, re-run triggered | commits `1ab46803`, `7a6bc2c1` |
+| 2026-12-02 | PGO build prepared (S1): `.github/workflows/qemu-pgo.yml` — two-stage GCC profile-guided build (QEMU 11.1.3 has no built-in PGO switch, verified from its configure/meson.build). Training workload is `make check-tcg`; fails if fewer than 100 .gcda files are collected | commit `43351f88` |
 
 ---
 
@@ -63,7 +64,7 @@
 - [x] `savevm`/`loadvm` + `--resume` switch (instant-on; `--resume` now picks the newest snapshot by itself)
 - [~] `-accel tcg,tb-size=4096`
 - [~] Own QEMU build with `-march=native` + LTO
-- [ ] PGO build of QEMU
+- [~] PGO build of QEMU
 - [~] Animation/wallpaper trimming defaults in the image
 - [x] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps` (`tools/sweet-metrics.py`)
 - [~] First measured baseline table published in `docs/PERFORMANCE.md`
@@ -199,7 +200,7 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
-| S1 — free wins (milestone) | 2 | 7 | 10 | 20% |
+| S1 — free wins (milestone) | 2 | 8 | 10 | 20% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 0 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 1 | 8 | 0% |
@@ -211,5 +212,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 21 | 82 | **22%** |
+| **TOTAL** | 18 | 22 | 82 | **22%** |
 <!-- progress:end -->
