@@ -921,16 +921,18 @@ check('wizard download with a missing .gz says so and extracts nothing',
       and not os.path.exists(os.path.join(_idir2, 'rootfs.img')))
 
 # 44. Wizard step table: six steps in build order, the pinned
-# device/build in the IPSW command, dmgs + dsc with no tool.
+# device/build in the IPSW command, the dmgs command over
+# sweet-dmgs.py, dsc still with no tool.
 m, fake, logs = model(wsl_tools='/home/user/ios-sweet',
                       image_dir=_idir2)
 _steps = m.wizard_steps()
 check('wizard step table has six steps in build order',
       [s['key'] for s in _steps] == ['ipsw', 'dmgs', 'root', 'tweaks',
                                     'dsc', 'payload'])
-check('wizard dmgs and dsc steps report no-tool',
-      {s['key']: s['state'] for s in _steps}['dmgs'] == 'no-tool'
-      and {s['key']: s['state'] for s in _steps}['dsc'] == 'no-tool')
+check('wizard dsc step still reports no-tool',
+      {s['key']: s['state'] for s in _steps}['dsc'] == 'no-tool')
+check('wizard dmgs step is blocked until the IPSW exists',
+      {s['key']: s['state'] for s in _steps}['dmgs'] == 'blocked')
 _ipsw_cmd = ' '.join(m.wizard_step_cmd('ipsw'))
 check('wizard IPSW command pins iPhone10,3 build 20H392 and fetches ipsw',
       'iPhone10,3' in _ipsw_cmd and '20H392' in _ipsw_cmd
@@ -944,8 +946,14 @@ check('wizard payload command runs mkadt.py then mkpayload.py',
       'mkadt.py' in _payload_cmd and 'mkpayload.py' in _payload_cmd
       and 'kernel.development.sweet' in _payload_cmd
       and 'payload.bin' in _payload_cmd)
-check('wizard dmgs command is None (no standalone tool yet)',
-      m.wizard_step_cmd('dmgs') is None)
+_dmgs_cmd = ' '.join(m.wizard_step_cmd('dmgs'))
+check('wizard dmgs command runs sweet-dmgs.py under WSL2',
+      m.wizard_step_cmd('dmgs')[0] == 'wsl'
+      and 'tools/sweet-dmgs.py' in _dmgs_cmd
+      and 'ipsw.ipsw' in _dmgs_cmd and '--out' in _dmgs_cmd
+      and '/home/user/ios-sweet' in _dmgs_cmd)
+check('wizard dsc command is None (no standalone tool yet)',
+      m.wizard_step_cmd('dsc') is None)
 m, fake, logs = model(image_dir=_idir2)
 check('wizard step command is None without the WSL2 checkout set',
       m.wizard_step_cmd('ipsw') is None)
@@ -958,12 +966,45 @@ check('wizard run step without the WSL2 checkout refuses to run',
       'first — the build steps run there, not on Windows'
       and fake.cmds == [])
 m, fake, logs = model(image_dir=_idir2, wsl_tools='/home/user/ios-sweet')
-check('wizard run step for dmgs reports no tool and names sweet-dmgs.py',
-      m.wizard_run_step('dmgs').startswith(
-          'Extract the three OS dmgs: no tool yet — ')
-      and 'sweet-dmgs.py' in m.wizard_run_step('dmgs')
-      and fake.cmds == [])
+check('wizard run step for dmgs is blocked until the IPSW exists',
+      m.wizard_run_step('dmgs') == 'Extract the three OS dmgs: run '
+      'Download the IPSW first' and fake.cmds == [])
 open(os.path.join(_idir2, 'ipsw.ipsw'), 'w').close()
+check('wizard dmgs step is ready once the IPSW exists',
+      m.wizard_step_state('dmgs') == 'ready')
+# The fake run cannot create files, so the dmgs success path runs in
+# its own dir with a run that stages the tool's output the way
+# sweet-dmgs.py would.
+_idir_dmgs = tempfile.mkdtemp()
+open(os.path.join(_idir_dmgs, 'ipsw.ipsw'), 'w').close()
+_dmgs_cmds = []
+
+
+def _dmgs_run(cmd):
+    _dmgs_cmds.append(cmd)
+    os.makedirs(os.path.join(_idir_dmgs, 'dmgs'), exist_ok=True)
+    open(os.path.join(_idir_dmgs, 'dmgs', 'OS.dmg'), 'w').close()
+    return 0, 'extracted 3 dmgs -> dmgs/ (123 bytes total)\n', ''
+
+
+m, fake, logs = model(image_dir=_idir_dmgs,
+                      wsl_tools='/home/user/ios-sweet')
+m.run = _dmgs_run
+check('wizard dmgs step runs sweet-dmgs.py and reports done',
+      m.wizard_run_step('dmgs') == 'Extract the three OS dmgs: done'
+      and 'sweet-dmgs.py' in ' '.join(_dmgs_cmds[0])
+      and os.path.isfile(os.path.join(_idir_dmgs, 'dmgs', 'OS.dmg')))
+# A dmgs failure names the step and its fix (fresh dir: the step is
+# not already done there).
+_idir4 = tempfile.mkdtemp()
+open(os.path.join(_idir4, 'ipsw.ipsw'), 'w').close()
+m, fake, logs = model(fail_on={'sweet-dmgs.py'}, image_dir=_idir4,
+                      wsl_tools='/home/user/ios-sweet')
+_dmgs_fail = m.wizard_run_step('dmgs')
+check('wizard dmgs step failure names the step and its fix',
+      _dmgs_fail.startswith('Extract the three OS dmgs failed — ')
+      and 'BuildManifest.plist' in _dmgs_fail)
+m, fake, logs = model(image_dir=_idir2, wsl_tools='/home/user/ios-sweet')
 check('wizard run step with its output present is skipped',
       m.wizard_run_step('ipsw') == 'Download the IPSW: already done — '
       'skipped' and fake.cmds == [])
