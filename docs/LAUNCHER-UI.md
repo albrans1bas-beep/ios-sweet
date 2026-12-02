@@ -22,13 +22,22 @@ line), step
 `tools/sweet-keys.py` (reusing `tools/sweet-osk.py`'s `OskModel` —
 latching shift, double-tap caps lock, 123 / #+= pages — one
 short-lived `sweet-keys.py KEY` call per key press on the runner's
-`--mon`, never a second QMP client), and step 6's Files panel exists
+`--mon`, never a second QMP client), and the W5 host keyboard
+passthrough is in the prototype too as a "Host keys" toggle in the
+transport bar: when it is on, a physical key pressed while the
+window has focus is the same one-call-per-key `sweet-keys.py KEY`
+forwarding (printables as themselves, Return / BackSpace / Tab /
+Esc / arrows / Home / End / PgUp / PgDn / Delete / F1–F12 by name,
+Ctrl+letter / Alt+letter as one combo call; bare modifiers and
+unknown keys ignored silently); off by default, so typing into a
+panel entry field stays local, and a space / Return pressed while
+a button has focus stays with the button; step 6's Files panel exists
 as a "Files" button over `sweetctl.py file-put` / `clip-set` /
 `clip-get` (file picker + "Send to guest", clipboard entry + "Copy to
 guest" / "Paste from guest", all gated on the `sweetbridge` helper
 answering `ping` — while it does not answer the panel says so and the
 buttons stay disabled). `tools/test_sweet_runner_ui.py`
-covers the prototype (200 checks under xvfb, including a fake-QMP
+covers the prototype (236 checks under xvfb, including a fake-QMP
 end-to-end run of the keyboard against the real `sweet-keys.py` and a
 fake framed bridge end-to-end run of the Files panel against the real
 `sweetctl.py`).
