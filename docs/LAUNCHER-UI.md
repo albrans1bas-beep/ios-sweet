@@ -26,10 +26,10 @@ end-to-end run of the keyboard against the real `sweet-keys.py` and a
 fake framed bridge end-to-end run of the Files panel against the real
 `sweetctl.py`).
 The v1.0 Windows window is still WinUI 3; the prototype proves the
-button-to-tool mapping, and only the IPSW wizard (step 7) is still
-open in it. This
-note records the decisions so the runner window can be built in one
-pass once the host pieces exist.
+button-to-tool mapping, and the IPSW wizard (step 7) now has a design
+note (`docs/IPSW-WIZARD.md`) — its UI implementation is still open.
+This note records the decisions so the runner window can be built in
+one pass once the host pieces exist.
 
 ## Problem
 
@@ -84,14 +84,17 @@ missing or exits non-zero, the button shows the error, it does not guess.
 
 ## IPSW wizard entry point
 
-The window's first-run screen is the IPSW → image wizard (M3 item, still
-open): pick the user's own IPSW on their machine, build the kernel + root
-image with the CI-proven scripts, then land on the main window. The wizard
-runs on the user's machine only — no Apple bits ever leave it and none are
-redistributed (`docs/LICENSING.md`). The wizard is a separate build step;
-this note only reserves its entry point (a "Build from IPSW" button on the
-first-run screen) so the window does not have to be rearranged when it
-lands.
+The window's first-run screen is the IPSW → image wizard (M3 item, step
+7): pick the user's own IPSW on their machine, build the kernel + root
+image with the CI-proven scripts, then land on the main window. The
+wizard's design is recorded in `docs/IPSW-WIZARD.md` — download the
+CI-built image first, build under WSL2 second, with the WSL2
+prerequisites (`hfsplus`, FUSE, loop mounts) verified on the user's
+machine before path A is promised. The wizard runs on the user's
+machine only — no Apple bits ever leave it and none are redistributed
+(`docs/LICENSING.md`). This note only reserves its entry point (a
+"Build from IPSW" button on the first-run screen) so the window does
+not have to be rearranged when it lands.
 
 ## What is deliberately not in v1.0
 
