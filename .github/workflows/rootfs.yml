@@ -340,7 +340,7 @@ jobs:
             # Two passes: the UI can still be stalled at 60%, and taps sent
             # before the display is on are dropped by the guest.
             elapsed=0
-            for frac in 60 85; do
+            for frac in 75 92; do
               target=$(( ${{ inputs.secs }} * frac / 100 ))
               sleep $(( target - elapsed ))
               elapsed=$target
