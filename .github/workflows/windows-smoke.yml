@@ -93,8 +93,12 @@ jobs:
         run: |
           $help = python tools/qemu-sweet.py --help
           if ($LASTEXITCODE -ne 0) { throw "qemu-sweet.py --help exited $LASTEXITCODE" }
+          # PowerShell captures multi-line output as an array; -notmatch
+          # on an array returns the non-matching LINES (always non-empty),
+          # so join to one string first or the check always fails.
+          $helpText = $help -join "`n"
           foreach ($flag in '--settings', '--bridge', '--watchdog') {
-            if ($help -notmatch [regex]::Escape($flag)) { throw "qemu-sweet.py --help is missing $flag" }
+            if ($helpText -notmatch [regex]::Escape($flag)) { throw "qemu-sweet.py --help is missing $flag" }
           }
 
       - name: Settings CLI on a temp file (valid + invalid)
@@ -107,9 +111,12 @@ jobs:
           '{"smp": 2, "panel": "750x1334", "tb_size": 2048, "cpu": "cortex-a76", "input": "both", "display": "sdl", "gpu": false, "ram_gib": 4, "scale": 1.0}' | Out-File -Encoding utf8 $good
           python tools/sweet-settings.py --file $good validate
           if ($LASTEXITCODE -ne 0) { throw "validate rejected a valid settings file" }
-          $args = python tools/sweet-settings.py --file $good qemu-args
+          $qemuArgs = python tools/sweet-settings.py --file $good qemu-args
           if ($LASTEXITCODE -ne 0) { throw "qemu-args exited $LASTEXITCODE" }
-          if (-not ($args -match '--smp')) { throw "qemu-args output is missing --smp" }
+          # Same array trap as the help check: join first. ($args is also
+          # PowerShell's automatic variable, so the name is qemuArgs.)
+          $qemuArgsText = $qemuArgs -join "`n"
+          if ($qemuArgsText -notmatch '--smp') { throw "qemu-args output is missing --smp" }
           # Invalid file: validate must refuse it (exit 1), not accept it.
           $bad = Join-Path $env:RUNNER_TEMP 'sweet-settings-bad.json'
           '{"smp": 99, "panel": "750x1334"}' | Out-File -Encoding utf8 $bad
