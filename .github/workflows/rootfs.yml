@@ -147,6 +147,19 @@ jobs:
           cp kernel/mgprobe tools/mgprobe
           chmod +x tools/mgprobe
           ls -la tools/mgprobe
+          # W8 rung 2, item 4: the sweetbridge helper is built by xnu.yml
+          # and published to kernel-latest next to the kernel, but its
+          # build step is report-only (the Apple-only branches have never
+          # compiled), so the binary may not be there yet. A missing
+          # binary must not fail the image build -- the tweaks step below
+          # installs it only when it was fetched.
+          if gh release download kernel-latest -D kernel --pattern 'sweetbridge' --clobber; then
+            cp kernel/sweetbridge tools/sweetbridge
+            chmod +x tools/sweetbridge
+            ls -la tools/sweetbridge
+          else
+            echo 'sweetbridge not in kernel-latest yet -- image ships without the bridge helper'
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -161,7 +174,15 @@ jobs:
           sudo fsck.hfsplus -fy "$BIG"/rootfs.img || true
           sudo mkdir -p /mnt/iosroot
           sudo mount -t hfsplus -o loop,force "$BIG"/rootfs.img /mnt/iosroot
-          sudo python3 tools/sweet-root-tweaks.py /mnt/iosroot
+          # W8 rung 2, item 4: install the bridge helper when xnu.yml
+          # published one; without it the image simply has no bridge and
+          # the smoke ping gate stays report-only ('no-answer').
+          if [ -f tools/sweetbridge ]; then
+            sudo python3 tools/sweet-root-tweaks.py --install-bridge /mnt/iosroot
+          else
+            echo 'no sweetbridge binary -- skipping the bridge install'
+            sudo python3 tools/sweet-root-tweaks.py /mnt/iosroot
+          fi
           sudo umount /mnt/iosroot
           rm -rf "$BIG"/dmgs
           df -h "$BIG"
