@@ -28,7 +28,7 @@ name: host-tools
 # test_sweet_ringprobe.py, test_sweet_gen_patches.py,
 # test_sweet_usbnet.py, test_sweet_log_pull.py,
 # test_sweet_local_build_image.py, test_sweet_mkiosroot.py,
-# test_sweet_adt.py) only ever ran on the
+# test_sweet_adt.py, test_sweet_mgprobe.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -408,3 +408,5 @@ jobs:
         run: python3 tools/test_sweet_mkiosroot.py
       - name: ADT tool tests (28 checks, fake trees + fake IM4P, no guest)
         run: python3 tools/test_sweet_adt.py
+      - name: Guest probe tests (23 checks, static checks only, no guest)
+        run: python3 tools/test_sweet_mgprobe.py
