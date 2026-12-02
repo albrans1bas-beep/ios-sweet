@@ -47,6 +47,7 @@
 | 2026-12-02 | PGO link failure fixed (S1): run `46777398512` failed in stage 2 at link (PIE relocation, -fprofile-use + LTO). Dropped --enable-lto from both PGO stages; LTO is already covered by the plain qemu-build workflow. Fix pushed as `281dd371`, re-run triggered | commits `43351f88`, `281dd371` |
 | 2026-12-02 | CI results: qemu-build re-run `46776668895` SUCCESS (quota fix works, workflow green); rootfs run `46771187791` SUCCESS but produced no rootfs-logs artifact, so no screenshots or metrics from it; qemu-pgo re-run `46784848842` in progress | runs `46776668895`, `46771187791`, `46784848842` |
 | 2026-12-02 | Clipboard + drag-and-drop design prepared (W5): `docs/CLIPBOARD-DRAGDROP.md` — one virtio-console channel + guest helper for text both ways and host→guest files into `/var/mobile/Media`; keystroke typing (`sweet-keys.py`) is rung 1, build-time injection is the stopgap; signing question shared with the gestalt stand-in | commit `7923b363` |
+| 2026-12-02 | Reachability stub design prepared (W2): `docs/REACHABILITY-STUB.md` — patch `SCNetworkReachabilityGetFlags` + `NWPathMonitor` in the DSC (same technique as the gestalt stand-in) to report Reachable / satisfied Wi-Fi path; only build it if the usb-net adapter refuses to bind, off by default behind a `sweet-root-tweaks.py` flag, pass criterion is "fails fast, never hangs" | commit `41cb5417` |
 
 ---
 
