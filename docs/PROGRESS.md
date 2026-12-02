@@ -43,6 +43,7 @@
 | 2026-12-02 | Mixed-mode design prepared (S2): `docs/MIXED-MODE.md` — run the host's native version of hot leaf-library functions with IDL-generated stubs (Spink & Franke, LCTES 2024). Picks in order: libm, zlib, CommonCrypto one-shot, SQLite last | commit `b1a4beed` |
 | 2026-12-02 | Host keyboard passthrough prepared (W5): `tools/sweet-keys.py` — type text (--type) or press keys (--stdin, one per line) in the guest over QMP send-key, with shift held for capitals and symbols. Tested with a stubbed session | commit `1983150c` |
 | 2026-12-02 | Troubleshooting doc prepared (W10): `docs/TROUBLESHOOTING.md` — every entry is a problem that actually happened (unlock, panel blocker, blank Safari, 19-minute boot, disk corruption, gh download stalls, workflow 403, storage quota, gate failures, hangs, missing logs artifact), each with cause and fix | commit `6080a29e` |
+| 2026-12-02 | PGO link failure fixed (S1): run `46777398512` failed in stage 2 at link (PIE relocation, -fprofile-use + LTO). Dropped --enable-lto from both PGO stages; LTO is already covered by the plain qemu-build workflow. Fix pushed as `281dd371`, re-run triggered | commits `43351f88`, `281dd371` |
 
 ---
 
