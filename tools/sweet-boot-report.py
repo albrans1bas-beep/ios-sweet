@@ -290,12 +290,12 @@ def report_text(files, milestones, counts, warnings, durations, metrics,
         if w["truncated"]:
             size = fmt_size(w["size_bytes"]) \
                 if w["size_bytes"] is not None else "unknown size"
-            out.append("  %s: %s, %s lines — reading the first %s and "
+            out.append("  %s: %s, %s lines - reading the first %s and "
                        "last %s lines; counts cover that window only"
                        % (w["path"], size, f"{w['total_lines']:,}",
                           f"{w['head']:,}", f"{w['tail']:,}"))
     if not milestones:
-        out.append("  no boot milestones found — is this a boot log?")
+        out.append("  no boot milestones found - is this a boot log?")
     for m in milestones:
         detail = " (%s)" % m["detail"] if m["detail"] else ""
         clock = "no timestamp in %s" % m["file"] \
