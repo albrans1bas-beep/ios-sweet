@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5)
-**Overall:** 30% (27 of 89 tasks done, 40 in progress)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now)
+**Overall:** 30% (27 of 89 tasks done, 42 in progress)
 
 ## Recent results
 
@@ -90,6 +90,7 @@
 | 2026-12-02 | Per-track performance expectations prepared (W10): `docs/PERFORMANCE-EXPECTATIONS.md` — targets vs measured per track (A/S1–S4, B, H) from the PLAN-V2 §5 ladder, the measured baseline (boot 2280 s, tap 9700 ms, app launch 18.9 s), and honest limits (no GPU on x86, no pinch, no B/C numbers until a boot test runs). Every number verified against PLAN-V2, `docs/PERFORMANCE.md` and `docs/metrics-baseline.json` before push; targets are labelled targets per the §7 no-projections rule | doc `561ce1a8` |
 | 2026-12-02 | Legal notice prepared (W10): `docs/LEGAL-NOTICE.md` — the short user-facing notice for the runner's About box and installer (not affiliated with Apple; no Apple software shipped, image built from the user's own IPSW; our code proprietary, all rights reserved; QEMU fork GPLv2 with written source offer; dynarmic BSD-0, lzfse BSD-3, apfs-fuse GPLv2; signed releases, key fingerprint 9A433AEE78EDD38218A5C6B843142DDDF524E033; no warranty; honest limits — no GPU on x86, no pinch, scroll/resume unmeasured, track B/C unmeasured). Every claim verified against `docs/LICENSING.md`, `docs/PERFORMANCE-EXPECTATIONS.md` and PLAN-V2 §2 before push; full licensing design stays in `docs/LICENSING.md` | doc `1a09c3b0` |
 | 2026-12-02 | On-screen keyboard panel prepared (W5): `tools/sweet-osk.py` — standalone Tkinter panel (QWERTY, latching shift / double-tap caps lock, 123 + #+= symbol pages, arrows, hold-to-repeat on backspace/arrows, Hide taps outside the field via `sweet-input.py`) piping key names into `sweet-keys.py --stdin`; `sweet-keys.py --stdin` now holds shift inside one send-key call for capitals (`A`) and shifted symbols (`!`) and accepts explicit combos (`shift+a`) — before, a capital via --stdin silently typed lowercase and `!` was rejected. Tested locally (20 checks: model state machine, stubbed QMP session, real subprocess pipe, Tk panel under xvfb; the tests caught 3 real bugs: KEYMAP shadowing capitals, `+` split on itself, stale button after a page rebuild). Still unproven in a booted guest: typing into Notes / Settings search, Hide tap position | tool `b1d484a5`; keys `0009b38a` |
+| 2026-12-02 | Gestalt stand-in design recorded (M0/W3): `docs/GESTALT-STANDIN.md` — signed arm64 daemon answering `com.apple.mobilegestalt.xpc` from a static d22ap table (the same 24 keys already pre-seeded in CacheExtra); the XPC wire format is the hard part (PLAN-V2 risk #1, 3-attempt stop rule), DSC-patching the `libMobileGestalt` client stub is the fallback, and the CacheExtra pre-seed may already shorten the 19-min stall on its own. Daemon build + install + launchd job still open — needs a booted guest and a macOS compile. The doc was pushed Dec 1 as `9e969919` but never recorded in PROGRESS.md until now, so the M0/W3 item showed as unworked | doc `9e969919` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -99,7 +100,7 @@
 - [x] Pre-create app data containers at image build time
 - [x] Unlock → tap Settings → **`exec Preferences` and the Settings UI drawn** (live7, 2026-12-01)
 - [~] Pre-seed LaunchServices records ("warm image") (design note `docs/LS-PRESEED.md`; approach B build-time seed implemented in `tools/sweet-root-tweaks.py --ls-preseed`, off by default, unmeasured in a booted guest)
-- [ ] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc`
+- [~] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc` (design note `docs/GESTALT-STANDIN.md`, commit `9e969919`; daemon build + install + launchd job still open — needs a booted guest)
 - [~] CI gate: unlock → tap → assert `exec <App>` (wired into rootfs.yml: `tools/sweet-app-check.py` fails a full run when the touch or exec is missing, reports only on short smokes; awaiting a full run to prove it green)
 - [ ] Boot-to-UI ≤ 12 min measured on x86
 
@@ -183,7 +184,7 @@
 
 - [~] Container pre-creation (built; verifying in CI)
 - [~] LaunchServices pre-seed (approach B implemented: `tools/sweet-root-tweaks.py --ls-preseed` pre-creates the four kept apps' Data containers, off by default; still unmeasured in a booted guest)
-- [ ] `sweetgestalthelp`
+- [~] `sweetgestalthelp` (design note `docs/GESTALT-STANDIN.md`, commit `9e969919`; daemon build + install + launchd job still open — needs a booted guest)
 - [ ] Remove the 19-min stall (measured before/after)
 - [x] Sandbox denial log review
 
@@ -267,14 +268,14 @@ Quick start + troubleshooting are tracked under M3 (done).
 <!-- progress:summary -->
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
-| M0 — taps open apps (milestone) | 2 | 2 | 6 | 33% |
+| M0 — taps open apps (milestone) | 2 | 3 | 6 | 33% |
 | S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
 | S2 — mixed-mode shared libraries (milestone) | 1 | 2 | 5 | 20% |
 | S3 — dynarmic accelerator (milestone) | 0 | 1 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
-| W3 Services | 1 | 2 | 5 | 20% |
+| W3 Services | 1 | 3 | 5 | 20% |
 | W4 Graphics & performance | 1 | 3 | 7 | 14% |
 | W5 Input & UX | 2 | 4 | 6 | 33% |
 | W6 Builder & installer | 1 | 3 | 5 | 20% |
@@ -282,5 +283,5 @@ Quick start + troubleshooting are tracked under M3 (done).
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
 | W10 Docs & release | 2 | 0 | 2 | 100% |
-| **TOTAL** | 27 | 40 | 89 | **30%** |
+| **TOTAL** | 27 | 42 | 89 | **30%** |
 <!-- progress:end -->
