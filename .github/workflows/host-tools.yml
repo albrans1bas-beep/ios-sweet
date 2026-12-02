@@ -7,7 +7,7 @@ name: host-tools
 # test_sweet_artifact_prune.py, test_sweet_shot.py,
 # test_sweet_keys.py, test_sweet_watchdog.py, test_sweet_input.py,
 # test_sweet_metric_gate.py, test_sweet_snap.py,
-# test_sweet_boot_report.py) only ever ran on the
+# test_sweet_boot_report.py, test_sweet_app_check.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -30,6 +30,9 @@ name: host-tools
 # QMP monitor over TCP, not AF_UNIX, so it runs on Windows too (issue #2).
 # The boot-report suite pins the W7 report tool against fake logs only:
 # milestones, timestamps, stall warnings and exit codes, no guest.
+# The app-check suite pins the W9 gate tool the same way: the three
+# checks, --app selection and exit codes, no guest and no socket, so it
+# runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -82,3 +85,5 @@ jobs:
         run: python3 tools/test_sweet_snap.py
       - name: Boot report tests (33 checks, fake logs, no guest)
         run: python3 tools/test_sweet_boot_report.py
+      - name: App-exec gate tests (25 checks, fake logs, no guest)
+        run: python3 tools/test_sweet_app_check.py
