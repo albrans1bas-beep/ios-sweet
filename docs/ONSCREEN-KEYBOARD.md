@@ -31,7 +31,13 @@ keyboard.
   / double-tap caps lock, 123 + #+= pages, arrows, hold-to-repeat on
   backspace/arrows, Hide taps outside the field). `sweet-keys.py --stdin`
   now holds shift in one send-key call for capitals and shifted symbols
-  (commits `b1d484a5`, `0009b38a`). Build-order step 2 — verify in a
+  (commits `b1d484a5`, `0009b38a`). Folded into the runner prototype
+  (2026-12-02): `tools/sweet-runner-ui.py` gained a "Keyboard" button
+  (M3, LAUNCHER-UI.md build-order step 5, commits `14660f09`,
+  `25b6f1f4`) — the panel reuses this file's `OskModel`, and each key
+  press is one short-lived `sweet-keys.py KEY` call on the runner's
+  `--mon`, so the panel shares the runner's QMP session instead of
+  holding a second client open. Build-order step 2 — verify in a
   booted guest — is still open.
 
 ## The design
