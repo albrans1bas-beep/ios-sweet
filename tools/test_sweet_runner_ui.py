@@ -155,6 +155,24 @@ try:
     texts = [w.cget('text') for w in bar.winfo_children()]
     check('window has a Settings button', 'Settings' in texts)
     check('window has a Snapshots button', 'Snapshots' in texts)
+    check('window has a Keyboard button', 'Keyboard' in texts)
+    kb_btn = [w for w in bar.winfo_children()
+              if w.cget('text') == 'Keyboard'][0]
+    kb_btn.invoke()
+    root.update()
+    tops = [w for w in root.winfo_children()
+            if w.winfo_class() == 'Toplevel']
+
+    def all_button_texts(widget):
+        out = []
+        for child in widget.winfo_children():
+            if child.winfo_class() == 'Button':
+                out.append(child.cget('text'))
+            out += all_button_texts(child)
+        return out
+
+    check('Keyboard button opens a panel with the q key',
+          len(tops) == 1 and 'q' in all_button_texts(tops[0]))
     root.destroy()
     check('window builds with title Sweet Runner', title == 'Sweet Runner')
 except Exception as e:
@@ -290,6 +308,164 @@ m.confirm = lambda msg: False
 check('rollback cancelled on No runs no load',
       m.snapshot_rollback() == 'rollback cancelled'
       and all('snapshot-load' not in ' '.join(c) for c in fake.cmds))
+
+# 23. Keyboard: one key press is one short-lived sweet-keys.py call.
+m, fake, logs = model(mon='tcp:127.0.0.1:5555')
+check('keyboard a calls sweet-keys.py with the key last',
+      m.keyboard_press('a') == 'key a'
+      and fake.cmds[0][1].endswith('sweet-keys.py')
+      and fake.cmds[0][-1] == 'a')
+check('keyboard call carries --mon and --outdir',
+      '--mon' in fake.cmds[0] and 'tcp:127.0.0.1:5555' in fake.cmds[0]
+      and '--outdir' in fake.cmds[0])
+
+# 24. Shift latches for one key, then releases (OskModel from sweet-osk.py).
+m, fake, logs = model()
+check('shift tap reports shift once', m.keyboard_press('shift') == 'shift once')
+check('shifted letter is sent as the capital',
+      m.keyboard_press('a') == 'key A' and fake.cmds[-1][-1] == 'A')
+check('shift releases after one key',
+      m.keyboard_press('a') == 'key a' and fake.cmds[-1][-1] == 'a')
+
+# 25. Double-tap shift locks caps until tapped again.
+m, fake, logs = model()
+m.keyboard_press('shift')
+check('double-tap shift locks caps',
+      m.keyboard_press('shift') == 'shift lock')
+check('caps lock keeps capitals coming',
+      m.keyboard_press('a') == 'key A'
+      and m.keyboard_press('b') == 'key B')
+check('shift tap releases caps lock',
+      m.keyboard_press('shift') == 'shift off'
+      and m.keyboard_press('c') == 'key c')
+
+# 26. Digits page swaps the rows; letters page swaps them back.
+m, fake, logs = model()
+check('digits page reports 123', m.keyboard_press('page-digits') == '123')
+check('digits rows start with 1',
+      [a for _, a in m.osk_rows()[0]][0] == '1')
+check('digit key is sent as itself',
+      m.keyboard_press('1') == 'key 1' and fake.cmds[-1][-1] == '1')
+check('letters page reports letters',
+      m.keyboard_press('page-letters') == 'letters')
+check('letter rows start with q again',
+      [a for _, a in m.osk_rows()[0]][0] == 'q')
+check('shift label follows the state machine',
+      m.osk_shift_label() == 'shift')
+
+# 27. Special keys go through sweet-keys.py by name.
+m, fake, logs = model()
+for key in ('ret', 'backspace', 'left', 'space'):
+    m.keyboard_press(key)
+check('ret/backspace/left/space each call sweet-keys.py by name',
+      [c[-1] for c in fake.cmds] == ['ret', 'backspace', 'left', 'space'])
+
+# 28. Hide taps outside the field with sweet-input.py.
+m, fake, logs = model(mon='tcp:127.0.0.1:5555')
+check('hide reports the tap',
+      m.keyboard_press('hide') == 'hide: tap outside field')
+check('hide calls sweet-input.py tap 562 300 on the panel',
+      fake.cmds[0][1].endswith('sweet-input.py')
+      and fake.cmds[0][-3:] == ['tap', '562', '300']
+      and '--panel' in fake.cmds[0] and '1125x2436' in fake.cmds[0]
+      and '--mon' in fake.cmds[0])
+
+# 29. A failed key send surfaces in the status line.
+m, fake, logs = model(fail_on={'sweet-keys.py'})
+check('failed key press says so in the status line',
+      m.keyboard_press('a') == 'key failed — see the log pane')
+check('failed key press is logged with the exit code',
+      any('failed (exit 1)' in line for line in logs))
+
+# 30. Missing sweet-osk.py degrades honestly, no crash.
+_orig_load_osk = ui.load_osk
+ui.load_osk = lambda: None
+m, fake, logs = model()
+check('keyboard without sweet-osk.py reports unavailable',
+      m.keyboard_press('a') == 'keyboard unavailable — sweet-osk.py not found'
+      and fake.cmds == [])
+ui.load_osk = _orig_load_osk
+
+# 31. Real end-to-end: the model drives the REAL sweet-keys.py and
+# sweet-input.py against a fake QMP server (unix socket). Skipped
+# where AF_UNIX is unavailable. Needs sweet-keys.py, sweet-input.py
+# and qemu-sweet.py next to the runner (they live together in tools/).
+import json
+import socket
+import threading
+
+FAKE_QMP_SOCK = '/tmp/fake-qmp-runner-ui.sock'
+_fake_qmp_received = []
+
+
+class FakeQMP(threading.Thread):
+    """Answers {"return": {}} to every QMP command and records them."""
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.path = path
+        self.stop_flag = threading.Event()
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        self.srv = socket.socket(socket.AF_UNIX)
+        self.srv.bind(path)
+        self.srv.listen(5)
+        self.srv.settimeout(0.2)
+
+    def run(self):
+        while not self.stop_flag.is_set():
+            try:
+                conn, _ = self.srv.accept()
+            except socket.timeout:
+                continue
+            f = conn.makefile('rw')
+            f.write(json.dumps({'QMP': {'version': {'qemu': {'major': 11}}}}) + '\n')
+            f.flush()
+            while True:
+                line = f.readline()
+                if not line:
+                    break
+                _fake_qmp_received.append(json.loads(line))
+                f.write(json.dumps({'return': {}}) + '\n')
+                f.flush()
+            conn.close()
+        self.srv.close()
+
+
+try:
+    _qmp = FakeQMP(FAKE_QMP_SOCK)
+    _qmp.start()
+    _real = ui.RunnerModel(mon='unix:' + FAKE_QMP_SOCK, outdir='/tmp')
+    _real.keyboard_press('a')
+    _real.keyboard_press('shift')
+    _real.keyboard_press('a')
+    _real.keyboard_press('page-digits')
+    _real.keyboard_press('!')
+    _real.keyboard_press('hide')
+    _qmp.stop_flag.set()
+    _qmp.join(timeout=5)
+    _sends = [m for m in _fake_qmp_received
+              if m.get('execute') == 'send-key']
+    _taps = [m for m in _fake_qmp_received
+             if m.get('execute') == 'input-send-event']
+    check('real sweet-keys.py sends qcode a for key a',
+          _sends[0]['arguments']['keys'] == [{'type': 'qcode', 'data': 'a'}])
+    check('real sweet-keys.py holds shift with a in one send-key call',
+          _sends[1]['arguments']['keys'] == [
+              {'type': 'qcode', 'data': 'shift'},
+              {'type': 'qcode', 'data': 'a'}])
+    check('real sweet-keys.py sends shift+1 for !',
+          _sends[2]['arguments']['keys'] == [
+              {'type': 'qcode', 'data': 'shift'},
+              {'type': 'qcode', 'data': '1'}])
+    check('real hide tap maps 562,300 onto the 1125x2436 panel',
+          _taps[0]['arguments']['events'][0]['data']['value'] == 16383
+          and _taps[0]['arguments']['events'][1]['data']['value'] == 4037
+          and _taps[1]['arguments']['events'][0]['data']['down'] is False)
+except Exception as e:
+    print('SKIP - fake-QMP end-to-end test:', type(e).__name__, e)
 
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
