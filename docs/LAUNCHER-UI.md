@@ -4,7 +4,9 @@ Status: design note (M3). Build-order step 1 exists as a host-side
 prototype: `tools/sweet-runner-ui.py` (Tkinter window shell +
 transport bar — Play/Pause, Reset, Screenshot — over
 `sweet-runner.py` / `sweet-reset.py` / `sweet-shot.py`, with a status
-line and a read-only log pane; 21 checks in
+line and a read-only log pane), and step 4's one-click bundle export
+exists in the same prototype as a "Log bundle" button over
+`tools/sweet-log-bundle.py` (26 checks in
 `tools/test_sweet_runner_ui.py`). The v1.0 Windows window is still
 WinUI 3; the prototype proves the button-to-tool mapping, and the
 Settings / Snapshots / Files areas are still later steps. This note
