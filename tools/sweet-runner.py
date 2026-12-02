@@ -82,7 +82,7 @@ class Runner:
         print(f'snapshot loaded: {name}')
 
     def snapshot_list(self):
-        r = self.call('human-monitor-command', command_line='info snapshots')
+        r = self.call('human-monitor-command', **{'command-line': 'info snapshots'})
         print(r.rstrip() or '(no snapshots)')
 
     def snapshot_delete(self, name):
