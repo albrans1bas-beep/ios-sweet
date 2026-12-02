@@ -1349,7 +1349,13 @@ class RunnerModel:
         missing = [v for k, v in names.items()
                    if not os.path.isfile(paths[k])]
         if missing:
-            return False, ('still missing: ' + ', '.join(missing)
+            # Show the names the way the boot line spells them (forward
+            # slashes): on Windows os.path.join gives
+            # kernel\kernel.development.sweet, which is the same file but
+            # reads as a different name next to the --kernel argument
+            # (issue #2 — this was the third Windows-baseline entry).
+            shown = [v.replace(os.sep, '/') for v in missing]
+            return False, ('still missing: ' + ', '.join(shown)
                            + ' — download (path B) or build (path A)'), None
         if not self.wizard_ready:
             self.wizard_ready = paths
