@@ -1,5 +1,5 @@
 # Checks that fail on Windows for a reason that is about the TEST HARNESS or a
-# POSIX-only tool, not a product regression (issue #9). 37 entries from a full
+# POSIX-only tool, not a product regression (issue #9). 34 entries from a full
 # sweep of tools/test_*.py on Windows 11 / CPython 3.11.9, 2026-12-02.
 #
 # Keyed <suite>::<check>; a suite that dies with no verdict is <suite>::EXIT<n>.
@@ -40,6 +40,3 @@ test_sweet_root_tweaks::reduce-motion merges instead of replacing the pref file
 test_sweet_unpack_bootv2::EXIT1
 test_sweet_xnu_cc::EXIT1
 test_sweetctl_bridge::EXIT1
-test_sweetlog_extract::EXIT1
-test_sweetlog_extract::non-UTF-8 bytes decode with replacement, no crash
-test_sweetlog_extract::unicode text survives the round trip
