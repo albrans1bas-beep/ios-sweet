@@ -793,6 +793,274 @@ try:
 except Exception as e:
     print('SKIP - fake-bridge end-to-end test:', type(e).__name__, e)
 
+# 38. Wizard: Windows paths map to WSL2 paths; other paths pass through.
+check('wizard WSL path maps D:\\ios\\image to /mnt/d/ios/image',
+      ui.RunnerModel.wizard_wsl_path(r'D:\ios\image')
+      == '/mnt/d/ios/image')
+check('wizard WSL path maps C:/x/y to /mnt/c/x/y',
+      ui.RunnerModel.wizard_wsl_path('C:/x/y') == '/mnt/c/x/y')
+check('wizard WSL path leaves a Linux path alone',
+      ui.RunnerModel.wizard_wsl_path('/tmp/img') == '/tmp/img')
+
+# 39. Wizard budget: free space on the image volume, with the time
+# budget in the line; a not-yet-created dir measures its volume.
+_wdir = tempfile.mkdtemp()
+import shutil as _shutil
+_free_gb = _shutil.disk_usage(_wdir).free / (1024 ** 3)
+m, fake, logs = model(image_dir=_wdir)
+_ok, _line = m.wizard_budget()
+check('wizard budget reports the real free space and the 20 GB floor',
+      _ok is (_free_gb >= 20) and 'need ≥ 20 GB' in _line
+      and 'first cold boot is ~38 min' in _line)
+m, fake, logs = model(image_dir=os.path.join(_wdir, 'not-yet', 'image'))
+_ok, _line = m.wizard_budget()
+check('wizard budget measures the volume for a missing image dir',
+      _ok is (_free_gb >= 20) and _wdir in _line)
+
+# 40. Wizard QEMU check: the pinned 11.1.0 passes, anything else names
+# the pinned installer, a missing binary is plain.
+m, fake, logs = model({'--version': 'QEMU emulator version 11.1.0 '
+                                    '(v11.1.0-12130-ge470268ff4)\n'})
+check('wizard QEMU check passes on the pinned 11.1.0',
+      m.wizard_check_qemu() == (True, 'QEMU 11.1.0 (pinned installer)'))
+check('wizard QEMU check calls qemu-system-aarch64 --version',
+      fake.cmds[0][-2:] == ['qemu-system-aarch64', '--version'])
+m, fake, logs = model({'--version': 'QEMU emulator version 10.0.0\n'})
+_ok, _line = m.wizard_check_qemu()
+check('wizard QEMU check refuses 10.0.0 and names the pinned installer',
+      _ok is False and 'expected 11.1.0' in _line
+      and 'qemu-w64-setup-20260811.exe' in _line)
+m, fake, logs = model({'--version': ''}, fail_on={'qemu-system-aarch64'})
+check('wizard QEMU check with no binary says so plainly',
+      m.wizard_check_qemu()[0] is False
+      and 'QEMU not found' in m.wizard_check_qemu()[1])
+m, fake, logs = model({'--version': 'something else entirely\n'})
+check('wizard QEMU check with unreadable output says so',
+      m.wizard_check_qemu()[0] is False
+      and 'version unreadable' in m.wizard_check_qemu()[1])
+
+# 41. Wizard WSL2 check: absent WSL2 closes path A, a failed probe
+# names the prerequisites, a passing probe is plain.
+_WSLS = 'sudo -n modprobe hfsplus && test -e /dev/fuse && sudo -n losetup -f >/dev/null && echo WSL-OK'
+m, fake, logs = model(fail_on={'--status'})
+check('wizard WSL2 check with no WSL2 closes path A, keeps path B',
+      m.wizard_check_wsl() == (False, 'WSL2 not found — path A (build '
+                              'under WSL2) is closed; path B (download) '
+                              'still works'))
+m, fake, logs = model({'--status': 'Default Distribution: Ubuntu\n',
+                       _WSLS: ''}, fail_on={'modprobe hfsplus'})
+_ok, _line = m.wizard_check_wsl()
+check('wizard WSL2 check with a failed probe names the prerequisites',
+      _ok is False and 'hfsplus, FUSE, loop mounts or sudo' in _line
+      and 'path A is closed' in _line)
+m, fake, logs = model({'--status': 'Default Distribution: Ubuntu\n',
+                       _WSLS: 'WSL-OK\n'})
+check('wizard WSL2 check passes when the probe answers WSL-OK',
+      m.wizard_check_wsl() == (True, 'WSL2 ready: hfsplus + FUSE + '
+                              'loop mounts + sudo'))
+
+# 42. Wizard CI image check: a live artifact is found with its run id,
+# an expired one is "no image published yet", a gh failure is plain.
+_GH_ART = ('repos/albrans1bas-beep/ios-sweet/actions/artifacts'
+           '?name=ios-rootfs&per_page=5')
+m, fake, logs = model({_GH_ART: '{"artifacts": [{"id": 123, '
+                                '"expired": false, "workflow_run": '
+                                '{"id": 456}}]}'})
+check('wizard CI image check finds a live artifact and its run id',
+      m.wizard_ci_image() == (True, 'CI image found: ios-rootfs '
+                              'artifact 123 from run 456')
+      and m.ci_image == (456, 123))
+check('wizard CI image check calls gh api on the artifacts endpoint',
+      fake.cmds[0][:2] == ['gh', 'api'] and 'ios-rootfs' in fake.cmds[0][-1])
+m, fake, logs = model({_GH_ART: '{"artifacts": [{"id": 123, '
+                                '"expired": true, "workflow_run": '
+                                '{"id": 456}}]}'})
+check('wizard CI image check with only an expired artifact says so',
+      m.wizard_ci_image() == (False, 'no image published yet: run '
+                              'rootfs.yml with keep_image on, or build '
+                              'locally (path A)'))
+m, fake, logs = model(fail_on={'gh'})
+check('wizard CI image check with gh failing names gh login',
+      m.wizard_ci_image()[0] is False
+      and 'is gh logged in' in m.wizard_ci_image()[1])
+m, fake, logs = model({_GH_ART: 'not json\n'})
+check('wizard CI image check with non-JSON output says so',
+      m.wizard_ci_image()[0] is False
+      and 'unexpected output' in m.wizard_ci_image()[1])
+
+# 43. Wizard download (path B): the .gz is extracted to a temp name
+# and renamed into place, the .gz is removed, and the kernel comes
+# from kernel-latest; a missing .gz is reported, not hidden.
+import gzip as _gzip
+_idir = tempfile.mkdtemp()
+_gzpath = os.path.join(_idir, 'rootfs.img.gz')
+with _gzip.open(_gzpath, 'wb') as f:
+    f.write(b'fake-rootfs-bytes')
+m, fake, logs = model(image_dir=_idir)
+m.ci_image = (456, 123)
+check('wizard download extracts the image and fetches the kernel',
+      m.wizard_download_image() == 'downloaded: rootfs.img + '
+      'kernel/kernel.development.sweet — pack the payload to finish '
+      '(path A, payload step)'
+      and open(os.path.join(_idir, 'rootfs.img'), 'rb').read()
+      == b'fake-rootfs-bytes'
+      and not os.path.exists(_gzpath))
+check('wizard download calls gh run download -n ios-rootfs',
+      fake.cmds[0][:3] == ['gh', 'run', 'download']
+      and fake.cmds[0][-4:] == ['-n', 'ios-rootfs', '-D', _idir])
+check('wizard download calls gh release download kernel-latest',
+      fake.cmds[1][:4] == ['gh', 'release', 'download', 'kernel-latest']
+      and fake.cmds[1][-3:] == ['--pattern',
+                                'kernel.development.sweet', '--clobber'])
+_idir2 = tempfile.mkdtemp()
+m, fake, logs = model(image_dir=_idir2)
+m.ci_image = (456, 123)
+check('wizard download with a missing .gz says so and extracts nothing',
+      m.wizard_download_image() == 'download finished but '
+      'rootfs.img.gz is missing — see the log pane'
+      and not os.path.exists(os.path.join(_idir2, 'rootfs.img')))
+
+# 44. Wizard step table: six steps in build order, the pinned
+# device/build in the IPSW command, dmgs + dsc with no tool.
+m, fake, logs = model(wsl_tools='/home/user/ios-sweet',
+                      image_dir=_idir2)
+_steps = m.wizard_steps()
+check('wizard step table has six steps in build order',
+      [s['key'] for s in _steps] == ['ipsw', 'dmgs', 'root', 'tweaks',
+                                    'dsc', 'payload'])
+check('wizard dmgs and dsc steps report no-tool',
+      {s['key']: s['state'] for s in _steps}['dmgs'] == 'no-tool'
+      and {s['key']: s['state'] for s in _steps}['dsc'] == 'no-tool')
+_ipsw_cmd = ' '.join(m.wizard_step_cmd('ipsw'))
+check('wizard IPSW command pins iPhone10,3 build 20H392 and fetches ipsw',
+      'iPhone10,3' in _ipsw_cmd and '20H392' in _ipsw_cmd
+      and 'blacktop/ipsw' in _ipsw_cmd
+      and 'ipswbin download ipsw' in _ipsw_cmd)
+check('wizard IPSW command runs under WSL2 from the checkout',
+      m.wizard_step_cmd('ipsw')[0] == 'wsl'
+      and '/home/user/ios-sweet' in _ipsw_cmd)
+_payload_cmd = ' '.join(m.wizard_step_cmd('payload'))
+check('wizard payload command runs mkadt.py then mkpayload.py',
+      'mkadt.py' in _payload_cmd and 'mkpayload.py' in _payload_cmd
+      and 'kernel.development.sweet' in _payload_cmd
+      and 'payload.bin' in _payload_cmd)
+check('wizard dmgs command is None (no standalone tool yet)',
+      m.wizard_step_cmd('dmgs') is None)
+m, fake, logs = model(image_dir=_idir2)
+check('wizard step command is None without the WSL2 checkout set',
+      m.wizard_step_cmd('ipsw') is None)
+
+# 45. Wizard run step: refusals in order, skip-when-done, marker for
+# the tweaks step, failure naming the fix.
+m, fake, logs = model(image_dir=_idir2)
+check('wizard run step without the WSL2 checkout refuses to run',
+      m.wizard_run_step('ipsw') == 'set the repo checkout inside WSL2 '
+      'first — the build steps run there, not on Windows'
+      and fake.cmds == [])
+m, fake, logs = model(image_dir=_idir2, wsl_tools='/home/user/ios-sweet')
+check('wizard run step for dmgs reports no tool and names sweet-dmgs.py',
+      m.wizard_run_step('dmgs').startswith(
+          'Extract the three OS dmgs: no tool yet — ')
+      and 'sweet-dmgs.py' in m.wizard_run_step('dmgs')
+      and fake.cmds == [])
+open(os.path.join(_idir2, 'ipsw.ipsw'), 'w').close()
+check('wizard run step with its output present is skipped',
+      m.wizard_run_step('ipsw') == 'Download the IPSW: already done — '
+      'skipped' and fake.cmds == [])
+check('wizard run step for root is blocked until the dmgs exist',
+      m.wizard_run_step('root') == 'Build the HFS+ root: run Extract '
+      'the three OS dmgs first' and fake.cmds == [])
+os.makedirs(os.path.join(_idir2, 'dmgs'), exist_ok=True)
+open(os.path.join(_idir2, 'dmgs', 'OS.dmg'), 'w').close()
+m, fake, logs = model({'default': 'mkiosroot: done\n'},
+                      fail_on={'mkiosroot.sh'}, image_dir=_idir2,
+                      wsl_tools='/home/user/ios-sweet')
+check('wizard run step failure names the step and its fix',
+      m.wizard_run_step('root').startswith('Build the HFS+ root failed — ')
+      and 'apfs-fuse' in m.wizard_run_step('root'))
+open(os.path.join(_idir2, 'rootfs.img'), 'w').close()
+m, fake, logs = model(image_dir=_idir2, wsl_tools='/home/user/ios-sweet')
+check('wizard tweaks step writes its marker on success',
+      m.wizard_run_step('tweaks') == 'Apply SWEET root tweaks: done'
+      and os.path.isfile(os.path.join(_idir2, '.wizard-tweaks-done')))
+check('wizard tweaks step is skipped once its marker exists',
+      m.wizard_run_step('tweaks') == 'Apply SWEET root tweaks: already '
+      'done — skipped' and len(fake.cmds) == 1)
+open(os.path.join(_idir2, '.wizard-dsc-done'), 'w').close()
+check('wizard payload step refuses without the kernel downloaded',
+      m.wizard_run_step('payload') == 'Pack the payload: download the '
+      'kernel first (path B, or gh release download kernel-latest)')
+
+# 46. Wizard handoff: missing files named; all three present gives
+# the exact boot command.
+_idir3 = tempfile.mkdtemp()
+m, fake, logs = model(image_dir=_idir3)
+_ready, _line, _paths = m.wizard_handoff()
+check('wizard handoff with nothing built names all three missing files',
+      _ready is False and 'payload.bin' in _line
+      and 'rootfs.img' in _line
+      and 'kernel/kernel.development.sweet' in _line
+      and _paths is None)
+m, fake, logs = model(image_dir=_idir2)
+open(os.path.join(_idir2, 'payload.bin'), 'w').close()
+os.makedirs(os.path.join(_idir2, 'kernel'), exist_ok=True)
+open(os.path.join(_idir2, 'kernel', 'kernel.development.sweet'),
+     'w').close()
+open(os.path.join(_idir2, '.wizard-dsc-done'), 'w').close()
+_ready, _line, _paths = m.wizard_handoff()
+check('wizard handoff with all three files is ready with the boot line',
+      _ready is True and _line.startswith('boot: qemu-sweet.py '
+      'payload.bin run/live')
+      and '--overlay' in _line and '--display sdl' in _line
+      and '--smp 2' in _line and '--disk rootfs.img' in _line
+      and '--kernel kernel/kernel.development.sweet' in _line
+      and set(_paths) == {'payload', 'rootfs', 'kernel'})
+check('wizard status counts done steps and reports ready',
+      m.wizard_status().startswith('wizard: 6/6 steps done — ready to boot'))
+
+# 47. Wizard panel in the window: opens with the download button, the
+# per-step Run buttons and the handoff button.
+try:
+    import tkinter  # noqa: F401
+    _wmodel = ui.RunnerModel(run=FakeRun({'status': 'status: running (running=True)\n'}), log=lambda l: None)
+    _wroot = ui.build_window(_wmodel)
+    _wroot.update()
+    _wbar = _wroot.winfo_children()[0]
+    check('window has a Wizard button', 'Wizard' in
+          [w.cget('text') for w in _wbar.winfo_children()])
+    _wbtn = [w for w in _wbar.winfo_children()
+             if w.cget('text') == 'Wizard'][0]
+    _wbtn.invoke()
+    _wroot.update()
+    _wtops = [w for w in _wroot.winfo_children()
+              if w.winfo_class() == 'Toplevel']
+    check('Wizard button opens one panel',
+          len(_wtops) == 1 and _wtops[0].title() == 'IPSW wizard')
+
+    def _wtexts(widget):
+        out = []
+        for child in widget.winfo_children():
+            if child.winfo_class() in ('Button', 'Label'):
+                out.append(child.cget('text'))
+            out += _wtexts(child)
+        return out
+
+    _wlabels = _wtexts(_wtops[0])
+    check('Wizard panel offers the CI download and the handoff',
+          'Download the CI-built image' in _wlabels
+          and 'Hand off to the main window' in _wlabels)
+    check('Wizard panel lists all six build steps',
+          all(name in ' '.join(_wlabels) for name in
+              ('Download the IPSW', 'Extract the three OS dmgs',
+               'Build the HFS+ root', 'Apply SWEET root tweaks',
+               'Patch the DSC', 'Pack the payload')))
+    check('Wizard panel shows the budget line',
+          any('budget:' in t for t in _wlabels))
+    _wroot.destroy()
+except Exception as e:
+    print('SKIP - Wizard panel window test (no display):',
+          type(e).__name__, e)
+
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
 sys.exit(1 if failed else 0)
