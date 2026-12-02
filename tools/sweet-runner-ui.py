@@ -104,6 +104,22 @@ with `sweet-input.py` (default 562,300 on the 1125x2436 panel) — the
 same gesture a user makes, and the same known risk if the tap lands
 on something tappable.
 
+Host keys (W5 host keyboard passthrough): a "Host keys" toggle in the
+transport bar forwards the physical keyboard to the guest — when it
+is on, a key pressed while the runner window has focus is one
+short-lived `sweet-keys.py KEY` call on the runner's own `--mon`,
+exactly the call the Keyboard panel makes, so no second QMP client
+and no persistent `--stdin` pipe. Off by default: with it off the
+window never sends a key, so typing into a panel entry field (a
+snapshot name, the clipboard box, a settings value) stays local.
+Printable characters go as themselves (`sweet-keys.py` holds shift
+for capitals and shifted symbols), Return / BackSpace / Tab / Esc /
+arrows / Home / End / PgUp / PgDn / Delete / F1–F12 by name, and
+Ctrl+letter / Alt+letter as one combo call. A bare modifier press
+and an unknown key are ignored silently. A key pressed while a
+button has focus and that button would act on it (space / Return)
+stays with the button — the window never double-acts a keypress.
+
 The Files area from the design note is build-order step 6, and it is
 in this skeleton as a "Files" button: a panel over `sweetctl.py`
 `file-put` / `clip-set` / `clip-get` on the runner's own `--mon` /
@@ -261,6 +277,15 @@ def load_osk():
     return mod
 
 
+# Characters sweet-keys.py --type accepts (its TYPEMAP keys): the
+# printable ASCII set it can map to a qcode. Anything outside it (an
+# accented letter, a currency symbol) is ignored silently by
+# host_key(), never sent to fail.
+_HOST_TYPEABLE = set(
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+    ' -=[];\',./\\`!@#$%^&*()_+{}:"<>?|~\n')
+
+
 class RunnerModel:
     """The window's state machine. Pure logic, no tkinter, so the tests
     can drive it without a display. `run` receives a command list and
@@ -317,6 +342,11 @@ class RunnerModel:
         # surfaces in that press's status, never a stale one.
         self._osk_mod = load_osk()
         self._key_ok = True
+        # Host keyboard passthrough (W5): off by default — with it
+        # off the window never sends a key, so typing into a panel
+        # entry field stays local. Turned on from the "Host keys"
+        # toggle in the transport bar.
+        self.host_keys = False
         if self._osk_mod is not None:
             self.osk = self._osk_mod.OskModel(self.keyboard_key,
                                               self.keyboard_hide)
@@ -787,6 +817,71 @@ class RunnerModel:
         if self._osk_mod is not None:
             return self._osk_mod.REPEAT_KEYS
         return {'backspace', 'left', 'right', 'up', 'down'}
+
+    # -- Host keyboard passthrough (W5) --
+    #
+    # The listener sweet-keys.py's --stdin was written for: the
+    # runner window itself. A physical key pressed while the window
+    # has focus becomes one short-lived `sweet-keys.py KEY` call —
+    # the same call keyboard_key() makes for the on-screen panel —
+    # so no second QMP client and no persistent pipe.
+
+    # Tk keysym -> sweet-keys.py name, for keys with no printable
+    # character. Delete is in sweet-keys.py's KEYMAP, so it resolves.
+    HOST_KEYSYMS = {
+        'Return': 'ret', 'BackSpace': 'backspace', 'Tab': 'tab',
+        'Escape': 'esc', 'Left': 'left', 'Right': 'right',
+        'Up': 'up', 'Down': 'down', 'Home': 'home', 'End': 'end',
+        'Prior': 'pgup', 'Next': 'pgdn', 'Delete': 'delete',
+        'space': 'space',
+    }
+    for _i in range(1, 13):
+        HOST_KEYSYMS[f'F{_i}'] = f'f{_i}'
+
+    # Bare modifiers and lock keys: a press of one alone sends
+    # nothing — shift/ctrl/alt only travel as part of a combo. (They
+    # fall through to the final None below: no keysym map entry, no
+    # printable character, so nothing is sent.)
+
+    def host_keys_toggle(self):
+        """Flip host-key forwarding. Returns the status line."""
+        self.host_keys = not self.host_keys
+        if self.host_keys:
+            return ('host keys on — typing in this window goes to '
+                    'the guest')
+        return 'host keys off'
+
+    def host_key(self, keysym, char='', state=0):
+        """Forward one physical key press to the guest.
+
+        keysym/char/state are Tk's `<Key>` event fields. Returns the
+        status line, or None when nothing was sent: forwarding off,
+        a bare modifier, or a key sweet-keys.py cannot name (a media
+        key, say) — all silent, so the window never nags per key.
+        A failed send reports the failure like a failed panel key.
+        Resolution: a Ctrl/Alt combo first (keysym letter, so a
+        held Ctrl's control character never reaches the tool), then
+        the printable character Tk already shifted for us ('A', '!'),
+        then the keysym map above.
+        """
+        if not self.host_keys:
+            return None
+        mods = []
+        if state & 0x4:
+            mods.append('ctrl')
+        if state & 0x8:
+            mods.append('alt')
+        if mods and len(keysym) == 1 and keysym.isalpha():
+            name = '+'.join(mods + [keysym.lower()])
+        elif len(char) == 1 and char in _HOST_TYPEABLE:
+            name = char
+        elif keysym in self.HOST_KEYSYMS:
+            name = self.HOST_KEYSYMS[keysym]
+        else:
+            return None
+        if not self.keyboard_key(name):
+            return 'key failed — see the log pane'
+        return f'host key {name}'
 
     # -- Files + clipboard (LAUNCHER-UI.md build-order step 6) --
 
@@ -1814,10 +1909,36 @@ def build_window(model):
     tk.Checkbutton(bar, text='Errors only', variable=errors_var).pack(side='left', padx=2)
     tk.Button(bar, text='Snapshots', width=10, command=do_snapshots).pack(side='left', padx=2)
     tk.Button(bar, text='Keyboard', width=9, command=do_keyboard).pack(side='left', padx=2)
+    host_keys_var = tk.BooleanVar(value=False)
+
+    def do_host_keys():
+        status_var.set(model.host_keys_toggle())
+
+    tk.Checkbutton(bar, text='Host keys', variable=host_keys_var,
+                   command=do_host_keys).pack(side='left', padx=2)
     tk.Button(bar, text='Files', width=8, command=do_files).pack(side='left', padx=2)
     tk.Button(bar, text='Settings', width=8, command=do_settings).pack(side='left', padx=2)
     tk.Button(bar, text='Wizard', width=8, command=do_wizard).pack(side='left', padx=2)
     tk.Button(bar, text='Limits', width=8, command=do_limits).pack(side='left', padx=2)
+
+    def on_host_key(event):
+        # Typing into a panel field stays local: an Entry or a Text
+        # pane never forwards to the guest (Toplevel panels never
+        # reach this binding at all — Tk delivers the key to the
+        # window that has focus). A space or Return pressed while a
+        # button has focus stays with the button, so the window never
+        # double-acts a keypress.
+        if event.widget.winfo_class() in ('Entry', 'Text'):
+            return
+        if (event.widget.winfo_class() in ('Button', 'Checkbutton')
+                and event.keysym in ('space', 'Return')):
+            return
+        status = model.host_key(event.keysym, event.char or '',
+                                event.state)
+        if status is not None:
+            status_var.set(status)
+
+    root.bind('<Key>', on_host_key)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
         fill='x', padx=8, pady=(0, 4))
@@ -1830,7 +1951,8 @@ def build_window(model):
              'lines); Boot report runs sweet-boot-report.py over them '
              'with metrics.json; Settings panel over sweet-settings.py; Snapshots panel '
              'over sweet-runner.py snapshot-*; Keyboard panel over '
-             'sweet-keys.py via sweet-osk.py; Files panel over '
+             'sweet-keys.py via sweet-osk.py; Host keys toggle forwards '
+             'physical keys via sweet-keys.py (off by default); Files panel over '
              'sweetctl.py file-put / clip-set / clip-get, gated on the '
              'guest bridge answering ping; IPSW wizard over gh + the '
              'rootfs.yml build steps under WSL2; Limits panel states '
@@ -1894,6 +2016,12 @@ def main():
         print('keyboard shift+a ->', model.keyboard_press('shift'),
               model.keyboard_press('a'))
         print('keyboard hide ->', model.keyboard_press('hide'))
+        print('host keys toggle ->', model.host_keys_toggle())
+        print('host key a ->', model.host_key('a', 'a'))
+        print('host key Return ->', model.host_key('Return'))
+        print('host key ctrl+c ->', model.host_key('c', '\x03', 4))
+        print('host keys toggle ->', model.host_keys_toggle())
+        print('host key off ->', model.host_key('a', 'a'))
         print('bridge ping ->', model.bridge_status())
         print('file send ->', model.files_send(__file__))
         print('clipboard copy ->', model.clip_set('hello from the runner'))
