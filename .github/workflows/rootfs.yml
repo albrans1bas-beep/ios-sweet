@@ -68,8 +68,11 @@ jobs:
       - name: Deps
         run: |
           sudo apt-get update
+          # qemu-utils provides qemu-img: qemu-sweet.py --overlay builds the
+          # overlay before QEMU starts, so a missing qemu-img kills the smoke
+          # before the guest boots (run 46860894597).
           sudo apt-get install -y --no-install-recommends \
-            hfsprogs qemu-system-arm libfuse3-dev bzip2 libbz2-dev zlib1g-dev \
+            hfsprogs qemu-system-arm qemu-utils libfuse3-dev bzip2 libbz2-dev zlib1g-dev \
             libattr1-dev cmake ninja-build g++ rsync clang llvm
           # sgan81/apfs-fuse: Alpine pins 66b86bd (2023-03-12); use the same.
           git clone -q https://github.com/sgan81/apfs-fuse
