@@ -72,6 +72,12 @@ missing or exits non-zero, the button shows the error, it does not guess.
   tool already does that — so the panel never offers a save while paused
   twice. Rollback = load the snapshot taken before the last change; the
   panel keeps the newest snapshot labelled "last known good" automatically.
+  Below the list, an offline-recovery section rolls the overlay disk back
+  to the newest snapshot with `sweet-rollback.py` (`qemu-img snapshot -a`,
+  the R9 path when the VM is wedged or stopped and QMP cannot help); the
+  panel opens even when the snapshot list fails, so that button stays
+  reachable with QEMU down, and the tool refuses while QEMU is still
+  running. The next boot takes `--loadvm <name>` (or `--resume`).
 - **Log pane**: tail of the QEMU log + ring dump (`sweet-runner.py logs`),
   with "Export log bundle" running `tools/sweet-log-bundle.py` (ring dump,
   QEMU log, screenshots, metrics.json, MANIFEST.txt — disk images excluded).
@@ -124,7 +130,11 @@ window is open). All settings live in the one JSON file
    Screenshot) over the existing tools. No settings, no snapshots yet.
 2. Settings panel (thin UI over `sweet-settings.py`) — done in the prototype (`tools/sweet-runner-ui.py`, `de025f2b`).
 3. Snapshots panel + rollback label — done in the prototype
-   (`tools/sweet-runner-ui.py`, `75768240`).
+   (`tools/sweet-runner-ui.py`, `75768240`); offline overlay rollback
+   wired in too (`tools/sweet-runner-ui.py`, `480a580e`, test
+   `tools/test_sweet_runner_ui.py`, `657473f9`, 176/176 checks) — the panel opens
+   even when QEMU is down, so the R9 button stays reachable exactly
+   when it is needed.
 4. Log pane + one-click bundle export — bundle export done in the
    prototype (`tools/sweet-runner-ui.py`, `f9e74622`); the pane itself
    is still the tool-output log, not a QEMU-log tail yet.
