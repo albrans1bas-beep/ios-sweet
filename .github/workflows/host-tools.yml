@@ -15,7 +15,8 @@ name: host-tools
 # test_sweet_crash.py, test_sweet_progress.py,
 # test_sweet_rollback.py, test_sweet_image.py,
 # test_sweet_root_tweaks.py, test_sweet_mkpayload.py,
-# test_sweet_qemu.py) only ever ran on the
+# test_sweet_qemu.py,
+# test_sweetlog_extract.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -111,6 +112,12 @@ name: host-tools
 # plain .img or a .gz member out of a mixed zip, and the gh helpers
 # failing loudly - all against stubs and in-memory bytes, so it runs
 # on Windows too.
+# The ring-extract suite pins the W7 ring-dump tool the same way:
+# the wraparound reconstruction (no wrap, exact fit, wrapped once,
+# wrapped many times, size-1 ring), the total-0 empty case, file
+# output with its bytes/offset/total report, usage errors, and the
+# clean exit 2 (no traceback) for missing, truncated or empty inputs,
+# against fake rings only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -197,3 +204,5 @@ jobs:
         run: python3 tools/test_sweet_mkpayload.py
       - name: Launcher tests (11 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_sweet_qemu.py
+      - name: Ring extract tests (21 checks, fake rings, no guest)
+        run: python3 tools/test_sweetlog_extract.py
