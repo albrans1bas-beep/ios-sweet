@@ -257,44 +257,77 @@ def test_cli_kill_gone_pid_windows(tmp):
     # kill() there raises ESRCH — so pin the Windows path here by
     # faking os.kill with Windows semantics and calling main()
     # in-process against a hung rundir.
+    #
+    # The first fix (032c3663) re-probed with os.kill(pid, 0), but
+    # the runs at 032c3663 / 06f31421 went red on the same check:
+    # a terminated process whose handle the parent still holds (the
+    # suite's sleeper after kill() + wait(), or the runner's Popen
+    # for QEMU) still answers to OpenProcess, so the signal-0 probe
+    # says "live" for a dead pid. The exit-code query is the only
+    # discriminator, so fake that too: kill(pid, 0) succeeds for
+    # both pids here, and _pid_exited_windows answers from the exit
+    # code.
     mod, _ = load_watchdog(tmp)
     rundir = os.path.join(tmp, "run")
     os.makedirs(rundir)
     touch(os.path.join(rundir, "serial.txt"), age=20)
-    gone_pid, live_pid = 999991, 999992
+    gone_pid, live_pid, unknown_pid = 999991, 999992, 999993
 
     def fake_kill(pid, sig):
         if sig == 0:
-            if pid == gone_pid:
-                raise ProcessLookupError(pid)
+            # Dead-but-held: OpenProcess still succeeds, so the
+            # signal-0 probe says "live" for every pid.
             return None
         # Windows SIGTERM on either pid is refused; the difference
-        # is only what the liveness probe says afterwards.
+        # is only what the exit-code query says afterwards.
         raise PermissionError(13, "Access is denied")
+
+    def fake_exited(pid):
+        if pid == gone_pid:
+            return True
+        if pid == live_pid:
+            return False
+        return None  # the query itself is unavailable
 
     def run_main(pid):
         out, err = io.StringIO(), io.StringIO()
         argv = ["sweet-watchdog.py", "--rundir", rundir,
                 "--timeout", "10", "--kill", "--pid", str(pid)]
         real_argv, real_kill = sys.argv, os.kill
+        real_platform = sys.platform
+        # The pre-fix tool has no _pid_exited_windows at all; leave
+        # it absent there so the check fails cleanly on the old
+        # code instead of crashing the suite in setup.
+        real_exited = getattr(mod, "_pid_exited_windows", None)
         try:
             sys.argv, os.kill = argv, fake_kill
+            sys.platform = "win32"
+            if real_exited is not None:
+                mod._pid_exited_windows = fake_exited
             with contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(err):
                 rc = mod.main()
         finally:
             sys.argv, os.kill = real_argv, real_kill
+            sys.platform = real_platform
+            if real_exited is not None:
+                mod._pid_exited_windows = real_exited
         return rc, out.getvalue(), err.getvalue()
 
     rc, out, err = run_main(gone_pid)
-    check("windows: dead pid SIGTERM-denied is reported already gone",
+    check("windows: dead-but-held pid is reported already gone",
           "already gone" in out, out + err)
-    check("windows: dead pid --kill still exits 1",
+    check("windows: dead-but-held pid --kill still exits 1",
           rc == 1, "rc=%r %s" % (rc, out + err))
     rc, out, err = run_main(live_pid)
     check("windows: live pid SIGTERM-denied says no permission",
           "no permission" in err, out + err)
     check("windows: live pid --kill still exits 1",
+          rc == 1, "rc=%r %s" % (rc, out + err))
+    rc, out, err = run_main(unknown_pid)
+    check("windows: unanswerable exit-code query falls back to the probe",
+          "no permission" in err, out + err)
+    check("windows: unanswerable query --kill still exits 1",
           rc == 1, "rc=%r %s" % (rc, out + err))
 
 
