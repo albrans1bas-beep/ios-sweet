@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 23% (19 of 82 tasks done, 25 in progress)
+**Overall:** 23% (19 of 82 tasks done, 26 in progress)
 
 ## Recent results
 
@@ -48,6 +48,7 @@
 | 2026-12-02 | CI results: qemu-build re-run `46776668895` SUCCESS (quota fix works, workflow green); rootfs run `46771187791` SUCCESS but produced no rootfs-logs artifact, so no screenshots or metrics from it; qemu-pgo re-run `46784848842` in progress | runs `46776668895`, `46771187791`, `46784848842` |
 | 2026-12-02 | Clipboard + drag-and-drop design prepared (W5): `docs/CLIPBOARD-DRAGDROP.md` — one virtio-console channel + guest helper for text both ways and host→guest files into `/var/mobile/Media`; keystroke typing (`sweet-keys.py`) is rung 1, build-time injection is the stopgap; signing question shared with the gestalt stand-in | commit `7923b363` |
 | 2026-12-02 | Reachability stub design prepared (W2): `docs/REACHABILITY-STUB.md` — patch `SCNetworkReachabilityGetFlags` + `NWPathMonitor` in the DSC (same technique as the gestalt stand-in) to report Reachable / satisfied Wi-Fi path; only build it if the usb-net adapter refuses to bind, off by default behind a `sweet-root-tweaks.py` flag, pass criterion is "fails fast, never hangs" | commit `41cb5417` |
+| 2026-12-02 | Battery / thermal / power-source stub design prepared (W2): `docs/BATTERY-THERMAL-STUBS.md` — fixed answers (battery 100% / charging / AC, thermal nominal) from a tiny kernel patch publishing a fake `IOPMPowerSource`; DSC-patching the client daemons is the fallback, a QEMU-side PMIC is not now | commit `c31ba3e5` |
 
 ---
 
@@ -133,7 +134,7 @@
 - [x] Touch and key events reach backboardd
 - [~] virtio-net → `ue0` + host NAT
 - [ ] Reachability stub ("online") so `NSURLSession` doesn't hang
-- [ ] Battery / thermal / power-source stubs
+- [~] Battery / thermal / power-source stubs
 - [ ] Silent audio sink
 
 ## W3 Services
@@ -213,12 +214,12 @@
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 2 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
-| W2 Devices | 2 | 1 | 6 | 33% |
+| W2 Devices | 2 | 2 | 6 | 33% |
 | W3 Services | 1 | 1 | 5 | 20% |
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
 | W5 Input & UX | 2 | 2 | 6 | 33% |
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 19 | 25 | 82 | **23%** |
+| **TOTAL** | 19 | 26 | 82 | **23%** |
 <!-- progress:end -->
