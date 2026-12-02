@@ -40,6 +40,11 @@ them as defaults; any flag given on the command line wins over the file.
 ram_gib only raises the RAM floor (the payload decides the real size) and
 scale is a viewer concern, so the launcher does not consume it. The
 effective settings land in result.json, so a CI log shows what ran.
+With --max-log MB, the launcher caps qemu.log: when the file passes MB
+(default 64, 0 disables), it asks QEMU to reopen its log (HMP `logfile`)
+and moves the closed file to qemu.log.1, so one forgotten -d flag can
+never cost 15 GB again (issue #7). The cap is best-effort: a failed
+rotation warns once and is not retried, and the run continues.
 """
 import argparse, importlib.util, json, os, platform, shlex, shutil, socket, struct, subprocess, sys, time, zlib
 
@@ -229,6 +234,67 @@ def qmp(sock_path, *cmds, pmemsaves=()):
             print(f'qmp pmemsave {filename}: {r["error"]}', file=sys.stderr)
     s.close()
     return out
+
+
+def rotate_log(mon, outdir, session_fn=None):
+    """Rotate qemu.log through QEMU's HMP `logfile` command (issue #7).
+
+    QEMU's `logfile <filename>` reopens the -d log at runtime (it has
+    existed since QEMU 2.7), so the launcher can move the file out from
+    under a running QEMU without restarting it:
+      1. `logfile <tmp>` moves QEMU's writes off qemu.log,
+      2. the now-closed qemu.log moves to qemu.log.1 (a rename of a
+         closed file works on Windows too, which a rename of QEMU's
+         open log would not),
+      3. `logfile <qemu.log>` reopens a fresh log,
+      4. anything QEMU wrote to the temp file in the switch window is
+         appended to qemu.log.1, so no log line is silently dropped.
+    Returns True on success, False on any failure — and a failure never
+    raises: a log that cannot be rotated is the old behaviour (it keeps
+    growing), not a reason to kill the run. main() stops retrying after
+    the first failure, so a path QEMU's monitor parser rejects (an
+    outdir with spaces is the known one) warns once instead of
+    truncating the temp log every 2 s.
+    """
+    log = os.path.join(outdir, 'qemu.log')
+    rotated = os.path.join(outdir, 'qemu.log.1')
+    tmp = os.path.join(outdir, 'qemu.log.rot')
+    if not os.path.exists(log):
+        return False
+    try:
+        open_session = session_fn or qmp_session
+        s, call = open_session(mon)
+        try:
+            r = call('human-monitor-command', **{'command-line': f'logfile {tmp}'})
+            if 'error' in r:
+                print(f'log rotate: QEMU refused logfile {tmp}: {r["error"]}',
+                      file=sys.stderr)
+                return False
+            os.replace(log, rotated)
+            r = call('human-monitor-command', **{'command-line': f'logfile {log}'})
+            if 'error' in r:
+                # QEMU is still logging to tmp; leave it there (content
+                # safe, odd name) instead of folding a live file away.
+                print(f'log rotate: QEMU refused logfile {log}: {r["error"]}',
+                      file=sys.stderr)
+                return False
+        finally:
+            s.close()
+    except Exception as e:  # noqa: BLE001 - best-effort rotation, never fatal
+        print(f'log rotate: {type(e).__name__}: {e}', file=sys.stderr)
+        return False
+    try:
+        if os.path.exists(tmp):
+            with open(tmp, 'rb') as fh:
+                tail = fh.read()
+            if tail:
+                with open(rotated, 'ab') as fh:
+                    fh.write(tail)
+            os.unlink(tmp)
+    except OSError as e:
+        print(f'log rotate: could not fold {tmp} into {rotated}: {e}',
+              file=sys.stderr)
+    return True
 
 
 def macho_symbols(path):
@@ -459,9 +525,17 @@ def main():
                          'the launcher; exit 4 with status watchdog_hung in '
                          'result.json; 0 disables (default); does not apply '
                          'with --gdb')
+    ap.add_argument('--max-log', type=int, default=64, metavar='MB',
+                    help='cap qemu.log at MB megabytes: when the file '
+                         'passes the cap the launcher rotates it to '
+                         'qemu.log.1 through QEMU (HMP logfile), keeping '
+                         'one previous log (issue #7: one forgotten -d flag '
+                         'grew a log to 14.68 GB); 0 disables the cap')
     a = ap.parse_args()
     if a.watchdog < 0:
         ap.error('--watchdog needs SECS >= 0')
+    if a.max_log < 0:
+        ap.error('--max-log needs MB >= 0')
     if a.fail_on_panic and not a.kernel:
         ap.error('--fail-on-panic requires --kernel')
     if a.dump_symbol and not a.kernel:
@@ -719,8 +793,31 @@ def main():
     next_snap = a.snap_every if a.snap_every > 0 else None
     hung, idle_s = False, 0.0
     last_progress, last_watch = t0, 0.0
+    log_rotations, last_log_check, log_rotate_ok = 0, t0, True
     while p.poll() is None and time.time() - t0 < a.secs:
         time.sleep(0.2)
+        if a.max_log and log_rotate_ok and time.time() - last_log_check >= 2:
+            # Throttle the stat the same way as the watchdog scan: a log
+            # passes the cap within 2 s of doing so, and a stat storm on
+            # a slow Windows disk is not worth sub-second precision.
+            last_log_check = time.time()
+            try:
+                log_size = os.path.getsize(f'{out}/qemu.log')
+            except OSError:
+                log_size = 0
+            if log_size > a.max_log * 1024 * 1024:
+                if rotate_log(mon, out):
+                    log_rotations += 1
+                    print(f'log rotate: qemu.log passed {a.max_log} MB '
+                          f'({log_size // 1048576} MB); rotated to '
+                          f'qemu.log.1 (rotation {log_rotations})',
+                          file=sys.stderr)
+                else:
+                    # Best-effort: the run continues with the old
+                    # behaviour (an unbounded log), just noisier.
+                    log_rotate_ok = False
+                    print('log rotate: failed; will not retry this run',
+                          file=sys.stderr)
         if a.watchdog and time.time() - last_watch >= 2:
             # Throttle the directory scan: a hung guest is found within
             # 2 s of the deadline, and a stat storm on a slow Windows
@@ -787,6 +884,10 @@ def main():
     # Issue #5: the run record says whether the guest had a NIC, so a
     # blank Safari page in the log is traceable to the launch, not the app.
     result['network'] = 'usb-net' if has_net else 'none'
+    # Issue #7: the run record says what the log cap was and whether it
+    # fired, so a small qemu.log.1 in the artifact is explained.
+    result['log_max_mb'] = a.max_log
+    result['log_rotations'] = log_rotations
     open(f'{out}/result.json', 'w').write(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result), file=sys.stderr)
     print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
