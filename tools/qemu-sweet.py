@@ -30,8 +30,14 @@ With --net, attach a USB CDC-Ethernet adapter on QEMU user NAT (guest
 With --bridge, attach the virtio-console channel the guest bridge
 (sweetbridge helper) talks on, at OUTDIR/bridge.sock (OUTDIR/bridge.txt
 holds the endpoint); see docs/GUEST-BRIDGE.md. Off until the helper ships.
+With --settings FILE, read the runner settings (tools/sweet-settings.py:
+RAM, vCPUs, panel, tb-size, GPU, input, display, CPU) from FILE and use
+them as defaults; any flag given on the command line wins over the file.
+ram_gib only raises the RAM floor (the payload decides the real size) and
+scale is a viewer concern, so the launcher does not consume it. The
+effective settings land in result.json, so a CI log shows what ran.
 """
-import argparse, json, os, platform, shutil, socket, struct, subprocess, sys, time, zlib
+import argparse, importlib.util, json, os, platform, shutil, socket, struct, subprocess, sys, time, zlib
 
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
@@ -329,15 +335,36 @@ def effective_tb_size(tb_size, machine):
     return tb_size
 
 
+def load_settings_module():
+    """The sweet-settings.py sibling (same importlib pattern as
+    tools/sweet-runner.py): its load()/validate() own the schema, so the
+    launcher never re-implements the key list or the ranges."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, 'sweet-settings.py')
+    if not os.path.exists(path):
+        raise SystemExit(f'--settings needs {path} next to qemu-sweet.py')
+    spec = importlib.util.spec_from_file_location('sweet_settings', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('payload'); ap.add_argument('outdir')
+    ap.add_argument('--settings', metavar='FILE',
+                    help='read runner settings (tools/sweet-settings.py) '
+                         'from FILE and use them as defaults; an explicit '
+                         'flag wins over the file. A missing file is an '
+                         'error — a typo must not silently boot with '
+                         'defaults; a bad file is refused by the settings '
+                         'module itself.')
     ap.add_argument('--secs', type=float, default=20)
     ap.add_argument('--gdb', action='store_true', help='start halted, gdb stub on :1234, no timeout')
     ap.add_argument('--hmp', action='append', default=[], help='extra monitor command run after stop (repeatable), e.g. "x /8gx 0xfffffe..."')
-    ap.add_argument('--smp', type=int, default=1,
+    ap.add_argument('--smp', type=int, default=None,
                     help='vCPUs (the guest kernel must also be told cpus=N)')
-    ap.add_argument('--tb-size', type=int, default=4096,
+    ap.add_argument('--tb-size', type=int, default=None,
                     help='TCG translation-cache size in MiB (default 4096; '
                          'docs/PERFORMANCE.md section 2: the laptop has the '
                          'RAM for 4 GiB, 2048 was the old value; on x86-64 '
@@ -346,17 +373,17 @@ def main():
                          'docs/TCG-TUNING.md section 3)')
     ap.add_argument('--panel', metavar='WxH',
                     help='panel geometry; must match the ADT (mkadt.py --panel) and the sweetpanel boot-arg')
-    ap.add_argument('--cpu', default='cortex-a76')	# ARMv8.2 like Kryo 470, same ID_AA64MMFR0
+    ap.add_argument('--cpu', default=None)	# ARMv8.2 like Kryo 470, same ID_AA64MMFR0
     ap.add_argument('--kernel', help='matching unstripped kernel, for exact framebuffer text decoding (uses llvm-nm)')
     ap.add_argument('--display', choices=('sdl', 'gtk', 'egl-headless', 'none'), default=None,
                     help='graphics backend instead of -nographic; gives QEMU a QemuConsole so a '
                          'virtio-input device can be bound to it and driven by QMP')
-    ap.add_argument('--gpu', action='store_true',
+    ap.add_argument('--gpu', action='store_true', default=None,
                     help='add virtio-gpu-pci,id=sweetgpu as an input injection entry point')
     ap.add_argument('--vnc', nargs='?', const=1, type=int, default=None, metavar='DISPLAY',
                     help='add a VNC console (127.0.0.1:DISPLAY) so pointer input has a handler; '
                          'required for QMP touch injection under -nographic')
-    ap.add_argument('--input', choices=('both', 'tablet', 'keyboard'), default='both',
+    ap.add_argument('--input', choices=('both', 'tablet', 'keyboard'), default=None,
                     help='which virtio-input device to attach (0082 binds only the first)')
     ap.add_argument('--net', action='store_true',
                     help='attach a USB CDC-Ethernet adapter (qemu-xhci + '
@@ -399,6 +426,30 @@ def main():
         ap.error('--fail-on-panic requires --kernel')
     if a.dump_symbol and not a.kernel:
         ap.error('--dump-symbol requires --kernel')
+    settings = None
+    if a.settings:
+        if not os.path.exists(a.settings):
+            ap.error(f'--settings: no such file: {a.settings}')
+        # load() exits on bad JSON, an unknown key or an out-of-range
+        # value, and fills in defaults for keys the file omits.
+        settings = load_settings_module().load(a.settings)
+        # Settings are defaults; an explicit flag wins over the file.
+        if a.smp is None: a.smp = settings['smp']
+        if a.tb_size is None: a.tb_size = settings['tb_size']
+        if a.panel is None: a.panel = settings['panel']
+        if a.cpu is None: a.cpu = settings['cpu']
+        if a.display is None: a.display = settings['display']
+        if a.input is None: a.input = settings['input']
+        if a.gpu is None: a.gpu = settings['gpu']
+        print(f'settings: {a.settings} (smp={a.smp}, panel={a.panel}, '
+              f'tb-size={a.tb_size}, input={a.input}, display={a.display}, '
+              f'cpu={a.cpu}, gpu={a.gpu}, ram_gib>={settings["ram_gib"]})',
+              file=sys.stderr)
+    if a.smp is None: a.smp = 1
+    if a.tb_size is None: a.tb_size = 4096
+    if a.cpu is None: a.cpu = 'cortex-a76'
+    if a.input is None: a.input = 'both'
+    if a.gpu is None: a.gpu = False
     payload = open(a.payload, 'rb').read()
     font = None
     symbols = {}
@@ -457,6 +508,10 @@ def main():
     # virt RAM starts at 0x40000000: cover the payload's RAM (mkadt.py --highmem needs 8G).
     mem_size = struct.unpack_from('<Q', payload, 0x40)[0]
     ram_gib = max(4, -(-(phys_base + mem_size - 0x40000000) // (1 << 30)))
+    if settings is not None:
+        # ram_gib is a floor, not the final size: the payload decides the
+        # real size, the settings file only asks for at least this much.
+        ram_gib = max(ram_gib, settings['ram_gib'])
     qemu = find_qemu()
     global FB_W, FB_H, FB_STRIDE
     if a.panel:
@@ -664,6 +719,12 @@ def main():
         # for diagnosis; only the verdict changes.
         result['status'] = 'watchdog_hung'
         result['watchdog_idle_s'] = round(idle_s, 1)
+    if settings is not None:
+        result['settings'] = {'file': a.settings, 'smp': a.smp,
+                              'panel': a.panel, 'tb_size': a.tb_size,
+                              'input': a.input, 'display': a.display,
+                              'cpu': a.cpu, 'gpu': a.gpu,
+                              'ram_gib': ram_gib}
     open(f'{out}/result.json', 'w').write(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result), file=sys.stderr)
     print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
