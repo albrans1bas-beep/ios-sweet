@@ -1,6 +1,6 @@
 # Launcher UI — `ios-sweet-runner` window design
 
-Status: design note (M3). Build-order steps 1–5 exist as a host-side
+Status: design note (M3). Build-order steps 1–6 exist as a host-side
 prototype: `tools/sweet-runner-ui.py` (Tkinter window shell +
 transport bar — Play/Pause, Reset, Screenshot — over
 `sweet-runner.py` / `sweet-reset.py` / `sweet-shot.py`, with a status
@@ -10,16 +10,24 @@ row per key, save via `set`, `qemu-args` preview, restart warning),
 step 3's Snapshots panel exists as a "Snapshots" button over
 `sweet-runner.py snapshot-*` (Save / Load / Delete / Rollback, newest
 labelled "last known good"), step 4's one-click bundle export exists
-as a "Log bundle" button over `tools/sweet-log-bundle.py`, and step
+as a "Log bundle" button over `tools/sweet-log-bundle.py`, step
 5's on-screen keyboard exists as a "Keyboard" button over
 `tools/sweet-keys.py` (reusing `tools/sweet-osk.py`'s `OskModel` —
 latching shift, double-tap caps lock, 123 / #+= pages — one
 short-lived `sweet-keys.py KEY` call per key press on the runner's
-`--mon`, never a second QMP client). `tools/test_sweet_runner_ui.py`
-covers the prototype (82 checks under xvfb, including a fake-QMP
-end-to-end run of the keyboard against the real `sweet-keys.py`).
+`--mon`, never a second QMP client), and step 6's Files panel exists
+as a "Files" button over `sweetctl.py file-put` / `clip-set` /
+`clip-get` (file picker + "Send to guest", clipboard entry + "Copy to
+guest" / "Paste from guest", all gated on the `sweetbridge` helper
+answering `ping` — while it does not answer the panel says so and the
+buttons stay disabled). `tools/test_sweet_runner_ui.py`
+covers the prototype (113 checks under xvfb, including a fake-QMP
+end-to-end run of the keyboard against the real `sweet-keys.py` and a
+fake framed bridge end-to-end run of the Files panel against the real
+`sweetctl.py`).
 The v1.0 Windows window is still WinUI 3; the prototype proves the
-button-to-tool mapping, and the Files area is still a later step. This
+button-to-tool mapping, and only the IPSW wizard (step 7) is still
+open in it. This
 note records the decisions so the runner window can be built in one
 pass once the host pieces exist.
 
@@ -123,7 +131,20 @@ window is open). All settings live in the one JSON file
    reusing `sweet-osk.py`'s `OskModel`; no persistent `--stdin` pipe,
    so no second QMP client. Hide taps outside the field via
    `sweet-input.py` (default 562,300 on 1125x2436).
-6. Drag-and-drop + clipboard, gated on the `sweetbridge` helper.
+6. Drag-and-drop + clipboard, gated on the `sweetbridge` helper —
+   done in the prototype (`tools/sweet-runner-ui.py`, `4d750366`):
+   "Files" button opens a panel with a file picker + "Send to guest"
+   over `sweetctl.py file-put`, and a clipboard entry + "Copy to
+   guest" / "Paste from guest" over `sweetctl.py clip-set` /
+   `clip-get`, all on the runner's own `--mon` / `--outdir` (no
+   second QMP client) and all ping-gated — while the helper does not
+   answer, the panel says "guest helper not installed yet" and the
+   buttons stay disabled. A send reports the guest destination
+   `sweetctl` prints; a paste loses leading/trailing whitespace
+   (`clip-get` prints the text — the exact-bytes form stays
+   `sweetctl clip-get --out FILE`). Guest side still unproven in a
+   booted guest: whether a root daemon can write `UIPasteboard` /
+   `/var/mobile/Media` (see `docs/CLIPBOARD-DRAGDROP.md`).
 7. IPSW wizard as the first-run screen.
 
 Each step ships with the CLI still working underneath it — the window must
