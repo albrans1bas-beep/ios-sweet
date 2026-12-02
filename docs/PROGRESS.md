@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (`--net` flag for W2 networking)
-**Overall:** 27% (23 of 86 tasks done, 34 in progress)
+**Last updated:** 2026-12-02 (Swift-for-Windows design note, W8)
+**Overall:** 27% (23 of 86 tasks done, 35 in progress)
 
 ## Recent results
 
@@ -72,6 +72,7 @@
 | 2026-12-02 | Networking flag prepared (W2): `tools/qemu-sweet.py --net` attaches `qemu-xhci` + `usb-net` on `-netdev user` (guest 10.0.2.15, no host setup), so iOS's AppleUSBEthernet can bind it as ue0 — the approach-1 device from `docs/VIRTIO-NET.md`; no `hostfwd` yet. Tested locally with a stubbed QEMU (device lines present with `--net`, absent without it). Still unverified in a booted guest: whether the adapter binds and Safari loads a page | tool `825780cd`; doc `f56f608c` |
 | 2026-12-02 | IDL stub generator prepared (S2): `tools/sweet-idl.py` — describe a leaf-library function in IDL, get a C marshalling stub (guest pointers translated through the guest-memory mapping, errno + FP env saved/restored, guest range checked before the host call); refuses callbacks and struct-by-value args per `docs/MIXED-MODE.md`. Sample IDL covers libm (sin/cos/sqrt/pow), zlib (compress/uncompress/crc32) and CommonCrypto one-shot (CC_SHA256/CC_MD5, guarded). Tested locally: generated stubs compile clean (-Wall -Wextra), compress/uncompress round-trip and crc32 match zlib, out-of-range guest buffer fails the stub; all five IDL error cases exit 2 | tool `66f7fae6`; sample `8e0bc86` |
 | 2026-12-02 | Bridge channel flag prepared (W8 rung 2, checklist item 1): `tools/qemu-sweet.py --bridge` attaches the virtio-console channel — socket chardev `id=sweetbridge` + `virtio-serial-device` + `virtserialport name=org.sweet.bridge`, separate from the serial log port; socket at `OUTDIR/bridge.sock`, endpoint in `OUTDIR/bridge.txt` (TCP on a free port on Windows, same dodge as the QMP monitor); off by default until the `sweetbridge` helper ships, stale socket unlinked first. Tested locally with a stubbed QEMU (bridge lines present with the flag, absent without it, bridge.txt endpoint correct, stale socket removed) | tool `b9d985e5` |
+| 2026-12-02 | Swift-for-Windows + SDK headers design prepared (W8): `docs/SWIFT-WINDOWS.md` — Swift for Windows is a host toolchain only (WinGet `Swift.Toolchain` + VS 2022, no Apple SDKs); the iOS SDK inputs come from the user's own IPSW via `ipsw extract --dyld` + `class-dump` headers + `.tbd` stubs generated from extracted dylibs; rung 1 is C helpers only (clang `-target arm64-apple-ios16.0`), Swift guest code deferred (no iOS Swift runtime/modules on Windows); signing is Mohamed's alone, on his machine, per the W11 decision — CI keeps building helpers on the macOS runner until the Windows path is proven in a booted guest | doc `454ea04d` |
 
 ---
 
@@ -220,7 +221,7 @@
 - [x] `sweetctl` host-side entry point (status, pause/resume, snapshots, shot, tap/swipe/long-press/back, type/key, logs, reset, settings)
 - [~] Guest bridge over virtio-console (guest-side helper answering the framed JSON protocol; design note `docs/GUEST-BRIDGE.md`, rung-2 checklist item 1 done: launcher `--bridge` attaches the channel)
 - [ ] `sweetctl launch` / `install` end-to-end (needs the helper)
-- [ ] Swift-for-Windows + SDK headers from the user's IPSW
+- [~] Swift-for-Windows + SDK headers from the user's IPSW
 
 ## W9 QA / CI
 
@@ -252,7 +253,7 @@
 | W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
-| W8 Toolchain bridge | 1 | 1 | 4 | 25% |
+| W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 23 | 34 | 86 | **27%** |
+| **TOTAL** | 23 | 35 | 86 | **27%** |
 <!-- progress:end -->
