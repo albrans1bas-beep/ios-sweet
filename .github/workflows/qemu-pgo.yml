@@ -10,15 +10,22 @@ name: qemu-pgo
 # No LTO here: -fprofile-use + LTO fails at link with a PIE
 # relocation error (run 46777398512). LTO is already covered by the
 # plain qemu-build workflow; PGO runs without it.
-# --disable-pie on both stages: the re-run (46784848842) failed with
-# the same PIE relocation error even without LTO, so force a non-PIE
-# link instead of letting the linker make a PIE out of non-PIE objects.
-# --disable-pie alone was not enough: run 46788275578 failed in
-# stage 1 because the link command carried no -no-pie at all
-# (Ubuntu cc defaults to PIE), so -no-pie is now also in
-# --extra-ldflags on both stages. The compile side was already
-# non-PIE via --disable-pie; the link side is the part that was
-# missing.
+# Root cause of the PIE link failures (runs 46777398512, 46784848842,
+# 46788275578, 46790676872), found by reading the logs and QEMU's
+# configure: stage 2's configure probes PIE with
+# `compile_prog "-Werror -fPIE -DPIE"`. With -fprofile-use and no
+# .gcda for the probe program, GCC warns -Wmissing-profile, -Werror
+# turns it into an error, and configure prints "Disabling PIE due to
+# missing toolchain support" — so stage 2 builds non-PIE objects
+# while the link still defaults to PIE (Ubuntu cc). Verified locally:
+# the probe fails with -Werror + -fprofile-use and passes with
+# -Wno-error=missing-profile added. So stage 2 carries
+# -Wno-error=missing-profile and stays PIE, like the working stage 1.
+# Earlier workarounds are reverted: --disable-pie only set the
+# compile flags (run 46788275578 still failed in stage 1), and
+# -no-pie in --extra-ldflags broke the plugin .so links (run
+# 46790676872: crt1.o / undefined reference to `main`), because
+# -no-pie also applies to -shared links — reproduced locally.
 # The training workload is `make check-tcg`, which runs real guest
 # programs under TCG — the same code paths the iOS guest exercises.
 # No artifact upload: the repo's Actions storage quota is full (see
@@ -62,10 +69,10 @@ jobs:
         working-directory: qemu-11.1.3
         run: |
           ./configure --target-list=aarch64-softmmu \
-            --disable-docs --disable-werror --disable-pie \
+            --disable-docs --disable-werror \
             --extra-cflags="-march=native -O3 -fprofile-generate" \
             --extra-cxxflags="-march=native -O3 -fprofile-generate" \
-            --extra-ldflags="-fprofile-generate -no-pie"
+            --extra-ldflags="-fprofile-generate"
           make -j"$(nproc)"
 
       - name: Train — TCG test suite
@@ -82,10 +89,10 @@ jobs:
         working-directory: qemu-11.1.3
         run: |
           ./configure --target-list=aarch64-softmmu \
-            --disable-docs --disable-werror --disable-pie \
-            --extra-cflags="-march=native -O3 -fprofile-use -fprofile-correction" \
+            --disable-docs --disable-werror \
+            --extra-cflags="-march=native -O3 -fprofile-use -fprofile-correction -Wno-error=missing-profile" \
             --extra-cxxflags="-march=native -O3 -fprofile-use -fprofile-correction" \
-            --extra-ldflags="-fprofile-use -no-pie"
+            --extra-ldflags="-fprofile-use"
           make -j"$(nproc)"
           ls -la build/qemu-system-aarch64
 
