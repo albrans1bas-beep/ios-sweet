@@ -74,8 +74,23 @@ def main():
             os.kill(a.pid, signal.SIGTERM)
         except ProcessLookupError:
             print("sweet-watchdog: pid %d already gone" % a.pid)
-        except PermissionError:
-            print("sweet-watchdog: no permission to kill pid %d" % a.pid, file=sys.stderr)
+        except OSError:
+            # Windows: TerminateProcess on an already-dead process
+            # fails with ERROR_ACCESS_DENIED instead of "no such
+            # process", so a dead pid looks like a permission problem
+            # and the "already gone" report never prints (the suite
+            # went red on windows-latest for exactly this). Re-probe
+            # liveness first — os.kill(pid, 0) raises
+            # ProcessLookupError for a dead process on both platforms,
+            # and succeeds for a live one even when we may not kill it.
+            try:
+                os.kill(a.pid, 0)
+            except ProcessLookupError:
+                print("sweet-watchdog: pid %d already gone" % a.pid)
+            except OSError:
+                print("sweet-watchdog: no permission to kill pid %d" % a.pid, file=sys.stderr)
+            else:
+                print("sweet-watchdog: no permission to kill pid %d" % a.pid, file=sys.stderr)
         else:
             print("sweet-watchdog: sent SIGTERM to pid %d" % a.pid)
     return 1
