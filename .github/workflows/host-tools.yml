@@ -27,7 +27,8 @@ name: host-tools
 # test_sweet_patch_ios_dsc.py, test_sweetctl.py,
 # test_sweet_ringprobe.py, test_sweet_gen_patches.py,
 # test_sweet_usbnet.py, test_sweet_log_pull.py,
-# test_sweet_local_build_image.py, test_sweet_mkiosroot.py) only ever ran on the
+# test_sweet_local_build_image.py, test_sweet_mkiosroot.py,
+# test_sweet_adt.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -268,6 +269,15 @@ name: host-tools
 # `fsck.hfsplus` / `mount` / `umount` / `python3` on PATH. The tool
 # needs loop mounts and hfsplus, so this suite runs on ubuntu-latest
 # here, not on Windows.
+# The ADT suite pins the Apple Device Tree tool the same way: the DER
+# lengths (short, 0x81, 0x82), the IM4P corners (a non-IM4P first item
+# refused, the KBAG encrypted flag, a bvx2 payload decoded through a
+# fake lzfse on PATH), the parse/serialize edges (an empty node, a
+# zero-length prop, a 3-byte value padded to 4, a prop name truncated
+# to 32 bytes), the fmt cases (hexall, 8- and 12-byte values, an empty
+# value, a >64-byte blob, a non-printable value), the dump placeholder
+# mark, and the dump / unwrap CLI end to end — against fake trees and
+# fake IM4P files only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -396,3 +406,5 @@ jobs:
         run: python3 tools/test_sweet_local_build_image.py
       - name: Image builder guard tests (13 checks, fake dmgs, no guest)
         run: python3 tools/test_sweet_mkiosroot.py
+      - name: ADT tool tests (28 checks, fake trees + fake IM4P, no guest)
+        run: python3 tools/test_sweet_adt.py
