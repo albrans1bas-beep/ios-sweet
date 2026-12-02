@@ -10,6 +10,17 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   stubbed QEMU (the three device lines appear with `--net`, absent
   without it). Still unverified in a booted guest: whether
   `AppleUSBEthernet` binds it as `ue0` and Safari loads a page.
+- Update: `tools/qemu-sweet.py --extra-args '...'` appends extra QEMU
+  arguments verbatim (issue #5) — the escape hatch for one-off device
+  variants, so experiments keep the launcher plumbing (`mon.txt`,
+  `fb.png`, `qemu.log`) instead of a hand-built QEMU line. The exact
+  test from issue #5 (`qemu-xhci` + `usb-net` on user NAT) is already
+  `--net`, so no new flag was needed for that test itself.
+- Update: the rootfs job now logs the ethernet drivers in the staged
+  image while it is mounted (`ls /System/Library/Extensions` for a
+  kext, `grep -r USBEthernet /System/Library/DriverExtensions` for a
+  DEXT) — that answers "is there a driver at all" on the next run,
+  and the booted test only has to answer the binding question.
 - Before that, `tools/qemu-sweet.py` attached no network device at all:
   no `-netdev`, no `virtio-net`, no USB bus. The guest had no NIC.
 - Safari opens but stays blank. iOS ships no virtio-net driver, so
