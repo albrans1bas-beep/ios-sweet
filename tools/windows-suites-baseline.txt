@@ -1,5 +1,5 @@
 # Checks that fail on Windows for a reason that is about the TEST HARNESS or a
-# POSIX-only tool, not a product regression (issue #9). 30 entries from a full
+# POSIX-only tool, not a product regression (issue #9). 19 entries from a full
 # sweep of tools/test_*.py on Windows 11 / CPython 3.11.9, 2026-12-02.
 #
 # Keyed <suite>::<check>; a suite that dies with no verdict is <suite>::EXIT<n>.
@@ -8,17 +8,6 @@
 # soon as its check passes.
 test_qemu_settings::EXIT1
 test_sweet_adt::EXIT1
-test_sweet_crash::EXIT1
-test_sweet_crash::a2s with no 0x line prints ?
-test_sweet_crash::bt line annotates each address (cache, main, out-of-range none)
-test_sweet_crash::cache low edge (unslid == 0x180000000) is annotated
-test_sweet_crash::ipsw called as: ipsw dyld a2s CACHE hex(unslid)
-test_sweet_crash::later header wins: new slide annotates, old slide does not
-test_sweet_crash::lr in cache range resolves like pc
-test_sweet_crash::no header: slide 0 resolves cache, mh 0 never annotates main
-test_sweet_crash::pc in cache range unslid and resolved to the last 0x line
-test_sweet_crash::report file (argv[3]) gives the same output as stdin
-test_sweet_crash::sp/fp out-of-range addresses get no annotation
 test_sweet_local_build_image::EXIT1
 test_sweet_log_pull::EXIT1
 test_sweet_patch_ios_dsc::EXIT1
