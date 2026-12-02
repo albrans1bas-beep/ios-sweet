@@ -192,3 +192,5 @@ jobs:
         run: python3 tools/test_sweet_image.py
       - name: Root tweaks tests (41 checks, fake roots, no guest)
         run: python3 tools/test_sweet_root_tweaks.py
+      - name: Payload packer tests (33 checks, fake Mach-O + ADT, no guest)
+        run: python3 tools/test_sweet_mkpayload.py
