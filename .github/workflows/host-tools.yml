@@ -2,11 +2,12 @@ name: host-tools
 
 # W9 QA/CI: the host-side Python tools and their committed test suites
 # must stay green on their own. Until this workflow existed the suites
-# (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py)
-# only ever ran on the author's host — a regression in a tool the runner
-# prototype shells out to would have shipped silently. The runner UI
-# window tests need a display, so they run under xvfb-run; the model
-# tests in the same file need none and are skipped without one.
+# (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py,
+# test_qemu_settings.py) only ever ran on the author's host — a regression
+# in a tool the runner prototype shells out to would have shipped
+# silently. The runner UI window tests need a display, so they run under
+# xvfb-run; the model tests in the same file need none and are skipped
+# without one.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -33,5 +34,7 @@ jobs:
         run: python3 tools/test_sweet_dmgs.py
       - name: DSC patch tests (29 checks)
         run: python3 tools/test_sweet_dsc_patch.py
-      - name: Runner UI tests (188 checks, window tests under xvfb)
+      - name: Launcher settings tests (31 checks)
+        run: python3 tools/test_qemu_settings.py
+      - name: Runner UI tests (211 checks, window tests under xvfb)
         run: xvfb-run -a python3 tools/test_sweet_runner_ui.py
