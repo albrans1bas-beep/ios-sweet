@@ -38,6 +38,7 @@
 | 2026-12-02 | Own QEMU build prepared (S1): `.github/workflows/qemu-build.yml` builds upstream QEMU 11.1.3 for aarch64-softmmu with -march=native -O3 + LTO, smoke-checks the binary and uploads it; build run in progress | commit `1ab46803`; run `46772303082` |
 | 2026-12-02 | Networking design prepared (W2): `docs/VIRTIO-NET.md` — QEMU usb-net + qemu-xhci + user NAT so iOS's AppleUSBEthernet binds it as ue0, no new guest driver; reachability stub as fallback, XNU virtio-net kext only as last resort | commit `1dfe9661` |
 | 2026-12-02 | Runner control CLI prepared (W6): `tools/sweet-runner.py` — status, pause, resume, snapshot save/load/list/delete, shutdown, log export over QMP; save/load pause the guest first for a consistent snapshot. Tested with a stubbed QMP session | commit `0d507b65` |
+| 2026-12-02 | Own QEMU build fixed (S1): first build run `46772303082` failed only on the artifact upload — 'storage quota has been hit'. The build itself passed. Removed the upload step (binary is for measurement, log its size + sha256 instead); fix pushed as `7a6bc2c1`, re-run triggered | commits `1ab46803`, `7a6bc2c1` |
 
 ---
 
