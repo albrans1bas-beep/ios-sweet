@@ -59,6 +59,10 @@ jobs:
         shell: pwsh
         run: python tools/test_sweet_progress.py
 
+      - name: sandbox-review suite (W3 denial scanner, fake logs + stdin only)
+        shell: pwsh
+        run: python tools/test_sweet_sandbox_review.py
+
       - name: upload the suite log
         if: always()
         uses: actions/upload-artifact@v4
