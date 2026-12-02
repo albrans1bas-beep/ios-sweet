@@ -426,9 +426,8 @@ jobs:
           # the guest and answering on org.sweet.bridge; until the
           # helper ships the ping exits 2 and this step only reports --
           # what it proves today is that the channel is attached
-          # (bridge.txt + bridge.sock exist). The socket is root-owned
-          # (QEMU runs under sudo), so chmod it like the monitor
-          # socket above; the 10 s ping timeout bounds the wait. The
+          # (bridge.txt holds the TCP loopback endpoint). The 10 s ping
+          # timeout bounds the wait. The
           # outcome lands in qemu-out/bridge-ping.txt so the Metric
           # gate step can record it in metrics.json; it is promoted
           # to a failing gate (like the app-exec check) once the
@@ -436,7 +435,6 @@ jobs:
           echo "--- guest bridge ping (tools/sweetctl.py ping) ---"
           if [ -f qemu-out/bridge.txt ]; then
             echo "bridge endpoint: $(cat qemu-out/bridge.txt)"
-            [ -S qemu-out/bridge.sock ] && sudo chmod 0666 qemu-out/bridge.sock || true
             if python3 tools/sweetctl.py --outdir qemu-out ping; then
               echo 'answered' > qemu-out/bridge-ping.txt
             else
