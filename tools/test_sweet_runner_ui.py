@@ -1437,6 +1437,127 @@ except Exception as e:
     print('SKIP - Limits panel window test (no display):',
           type(e).__name__, e)
 
+# 51. Boot report (LAUNCHER-UI.md build-order step 4, third part):
+# the W7 boot-time report in the UI. The model runs
+# sweet-boot-report.py over the run dir logs and reports the counts
+# in the status line; a panic in the log is named there.
+_br_dir = tempfile.mkdtemp()
+_br_run = os.path.join(_br_dir, 'run')
+_br_out = os.path.join(_br_dir, 'out')
+os.makedirs(_br_run)
+os.makedirs(_br_out)
+with open(os.path.join(_br_run, 'serial.txt'), 'w') as f:
+    f.write('Darwin Kernel Version 22.0.0\n'
+            'launchd started\n'
+            'SpringBoard started\n'
+            'SWEET FB: swap 1125x2436\n'
+            'SWEET INPUT: touch down\n'
+            'exec Preferences\n')
+with open(os.path.join(_br_run, 'qemu.log'), 'w') as f:
+    f.write('qemu: machine initialized\n')
+with open(os.path.join(_br_run, 'metrics.json'), 'w') as f:
+    f.write('{"boot_to_home": 2280, "tap_latency_ms": 9700, '
+            '"app_launch_s": 18.9}\n')
+_br_report = ('Boot report: serial.txt, qemu.log\n'
+              '  kernel start       t=--     no timestamp\n'
+              'Counts: 1 touches, 1 fb swaps, 1 app execs, 0 panics\n'
+              'Metrics: boot_to_home=2280, tap_latency_ms=9700, '
+              'app_launch_s=18.9\n')
+m, fake, logs = model({'default': _br_report},
+                      rundir=_br_run, outdir=_br_out)
+check('boot report status carries the counts',
+      m.boot_report()
+      == 'boot report: 1 touch(es), 1 frame(s), 1 app exec(s), 0 panic(s)')
+check('boot report calls sweet-boot-report.py with both logs',
+      'sweet-boot-report.py' in fake.cmds[0][1]
+      and fake.cmds[0][-4].endswith('serial.txt')
+      and fake.cmds[0][-3].endswith('qemu.log'))
+check('boot report passes --metrics when metrics.json exists',
+      fake.cmds[0][-1].endswith('metrics.json')
+      and '--metrics' in fake.cmds[0])
+check('boot report prints the timeline into the log pane',
+      any('Boot report:' in line for line in logs)
+      and any('Metrics: boot_to_home=2280' in line for line in logs))
+os.remove(os.path.join(_br_run, 'metrics.json'))
+m, fake, logs = model({'default': _br_report},
+                      rundir=_br_run, outdir=_br_out)
+m.boot_report()
+check('boot report skips --metrics when metrics.json is missing',
+      '--metrics' not in fake.cmds[0])
+m, fake, logs = model(rundir=_br_out, outdir=_br_out)
+check('boot report with no logs yet reports that, no tool call',
+      m.boot_report() == 'no boot logs yet — start the guest first'
+      and fake.cmds == []
+      and any('no boot logs in ' in line and _br_out in line
+              for line in logs))
+m, fake, logs = model({'default': 'sweet-boot-report: cannot read x\n'},
+                      fail_on={'sweet-boot-report.py'},
+                      rundir=_br_run, outdir=_br_out)
+check('failed boot report says so in the status line',
+      m.boot_report() == 'boot report failed — see the log pane')
+_br_panic = ('Boot report: serial.txt\n'
+             'Counts: 0 touches, 0 fb swaps, 0 app execs, 2 panics\n')
+m, fake, logs = model({'default': _br_panic},
+                      rundir=_br_run, outdir=_br_out)
+check('boot report names a panic in the status line',
+      m.boot_report()
+      == 'boot report: 0 touch(es), 0 frame(s), 0 app exec(s), '
+         '2 panic(s) — panic in the log, see the pane')
+m, fake, logs = model({'default': 'Boot report: serial.txt\n'},
+                      rundir=_br_run, outdir=_br_out)
+check('boot report without a Counts line still reports done',
+      m.boot_report() == 'boot report done — see the log pane')
+
+# 51b. The Boot report button in the window runs the real
+# sweet-boot-report.py over the run dir logs into the pane.
+# Needs a display; skipped headless.
+try:
+    import tkinter  # noqa: F401
+    _br_win_dir = tempfile.mkdtemp()
+    with open(os.path.join(_br_win_dir, 'serial.txt'), 'w') as f:
+        f.write('[    0.000000] Darwin Kernel Version 22.0.0\n'
+                '[    1.200000] launchd started\n'
+                '[   12.500000] SpringBoard started\n'
+                '[   13.000000] SWEET FB: swap 1125x2436\n'
+                '[   14.000000] SWEET INPUT: touch down\n'
+                '[   20.000000] exec Preferences\n')
+    with open(os.path.join(_br_win_dir, 'metrics.json'), 'w') as f:
+        f.write('{"boot_to_home": 2280}\n')
+    _br_model = ui.RunnerModel(log=lambda l: None,
+                               rundir=_br_win_dir, outdir=_br_win_dir)
+    _br_root = ui.build_window(_br_model)
+    _br_root.update()
+    _br_bar = _br_root.winfo_children()[0]
+    _br_texts = [w.cget('text') for w in _br_bar.winfo_children()]
+    check('window has a Boot report button',
+          'Boot report' in _br_texts)
+    _br_pane = None
+    _br_stack = list(_br_root.winfo_children())
+    while _br_stack and _br_pane is None:
+        _br_w = _br_stack.pop()
+        if _br_w.winfo_class() == 'Text':
+            _br_pane = _br_w
+        else:
+            _br_stack += list(_br_w.winfo_children())
+
+    def _br_pane_text():
+        return _br_pane.get('1.0', 'end')
+
+    _br_btn = [w for w in _br_bar.winfo_children()
+               if w.cget('text') == 'Boot report'][0]
+    _br_btn.invoke()
+    _br_root.update()
+    check('Boot report button runs the real tool into the pane',
+          'Boot report:' in _br_pane_text()
+          and 'SpringBoard' in _br_pane_text()
+          and 'Counts: 1 touches, 1 fb swaps, 1 app execs, 0 panics'
+          in _br_pane_text()
+          and 'Metrics: boot_to_home=2280' in _br_pane_text())
+    _br_root.destroy()
+except Exception as e:
+    print('SKIP - Boot report window test (no display):',
+          type(e).__name__, e)
+
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
 sys.exit(1 if failed else 0)
