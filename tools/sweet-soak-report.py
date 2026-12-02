@@ -32,7 +32,9 @@ Checks, in order:
    carries a soak duration (key "soak_s") it must be at least
    --expected-secs (default 3600). A soak that ended early is a
    failure of the run, not a pass: a 10-minute run cannot prove
-   60 minutes of stability.
+   60 minutes of stability. The duration may be a bare number or the
+   sweet-metrics.py {"value": ..., "unit": ...} shape the Metric gate
+   step in rootfs.yml writes; both are accepted.
 
 Default mode prints the human verdict and exits 0 on PASS, 1 on
 FAIL. --fail-on-warn also exits 1 when a warning was recorded, for a
@@ -200,8 +202,14 @@ def main():
         if isinstance(metrics, dict):
             for key in ("soak_s", "soak_seconds", "duration_s"):
                 if key in metrics:
+                    # metrics.json may carry a bare number or the
+                    # sweet-metrics.py {"value": ..., "unit": ...}
+                    # shape; unwrap the latter before converting.
+                    value = metrics[key]
+                    if isinstance(value, dict):
+                        value = value.get("value")
                     try:
-                        soak_s = int(metrics[key])
+                        soak_s = int(value)
                     except (TypeError, ValueError):
                         pass
                     break
