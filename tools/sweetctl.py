@@ -15,17 +15,18 @@
               launch BUNDLE_ID
               install APP_PATH
               clip-set TEXT | clip-get [--out FILE]
+              file-put FILE [--name NAME]
 
 Rung 1 of the W8 bridge: this is the host-side entry point. Everything
-except `ping` / `launch` / `install` / `clip-set` / `clip-get` is a thin
-passthrough to the tool that already does the job (sweet-runner,
+except `ping` / `launch` / `install` / `clip-set` / `clip-get` /
+`file-put` is a thin passthrough to the tool that already does the job (sweet-runner,
 sweet-shot, sweet-input, sweet-keys, sweet-log-bundle, sweet-reset,
 sweet-settings), so there is exactly one command to remember and one
 `--mon`/`--outdir` to pass. The child exit code is propagated, so
 `sweetctl` is safe in CI gates.
 
-`ping` / `launch` / `install` / `clip-set` / `clip-get` speak the guest
-bridge over the virtio-console socket (default OUTDIR/bridge.sock,
+`ping` / `launch` / `install` / `clip-set` / `clip-get` / `file-put`
+speak the guest bridge over the virtio-console socket (default OUTDIR/bridge.sock,
 override with --bridge), using the length-prefixed framing decided in
 `docs/GUEST-BRIDGE.md` — the same framing the W5 clipboard/file
 channel (`docs/CLIPBOARD-DRAGDROP.md`) uses, so the future
@@ -56,6 +57,24 @@ channel (`docs/CLIPBOARD-DRAGDROP.md`) uses, so the future
              "sha256": "<chunk hex>"}  -> {"ok": true} or error
   `clip-set` {"cmd": "clip-set", "text": "..."}   -> {"ok": true} or error
   `clip-get` {"cmd": "clip-get"}                  -> {"ok": true, "text": "..."} or error
+  `file-put` {"cmd": "file-put", "path": "name", "size": N,
+             "seq": i, "chunks": K,
+             "sha256": "<chunk hex>"}  -> {"ok": true, "sha256": "<whole-file hex>"} or error
+
+`file-put` is the W5 drag-and-drop host side (`docs/CLIPBOARD-DRAGDROP.md`):
+one file, streamed in 64 KiB chunk frames like `install`, with a
+per-chunk progress line on stderr so a stalled transfer is visible
+instead of silent. The helper routes photos (jpg/jpeg/png/heic/heics/
+mp4/mov) to `/var/mobile/Media` and everything else to
+`/var/mobile/Media/Downloads`; `file-put` prints that destination so
+the user knows where the file landed. The final ack carries the
+helper's whole-file sha256, which is checked against the local file's
+sha256 before reporting success — a mismatch exits 1 instead of
+claiming a transfer that did not land intact. A directory is rejected
+(directories go through `install`, which zips them first); the guest
+name defaults to the file's basename and `--name` overrides it, but a
+name with `/`, `\\` or `..` is rejected on the host before anything is
+sent (the helper rejects it too).
 
 Clipboard is the W5 half of the bridge: `clip-set` puts host text on
 the guest's general pasteboard (`UIPasteboard`, via the helper), and
@@ -70,7 +89,7 @@ as `sweet-log-bundle.py`) and streamed as `<Name>.app.zip`; a single
 file is streamed as-is under its own basename. The helper (W8 rung 3,
 `tools/sweetbridge.c`) unzips a `.zip` name and installs from it.
 
-`launch` / `install` / `clip-set` / `clip-get` first send `ping`:
+`launch` / `install` / `clip-set` / `clip-get` / `file-put` first send `ping`:
 they exit 2 only while the bridge does not answer it. The guest-side
 helper (`tools/sweetbridge.c`) is written and host-tested but unproven
 in a booted guest, so until it runs there these commands exit 2 with a
@@ -215,14 +234,17 @@ def bridge_call(sock_path, request, timeout=BRIDGE_TIMEOUT):
         return None
 
 
-def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT):
+def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT,
+                  on_chunk=None):
     """Stream a file to the helper as chunked install/file frames.
 
     header_base carries the command, name and total size; each chunk
     frame adds seq / chunks / sha256 of that chunk. The helper acks
     every chunk but the last (progress ack); the ack after the last
     chunk is the command's answer. Returns that final ack dict, or
-    None on a transport failure.
+    None on a transport failure. on_chunk, when given, is called as
+    on_chunk(seq, chunks) after each progress ack, so the caller can
+    report the transfer (a stalled transfer is visible, not silent).
     """
     total = os.path.getsize(path)
     chunks = max(1, math.ceil(total / CHUNK_SIZE))
@@ -246,6 +268,8 @@ def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT):
                         # Progress ack: must be ok and for this chunk.
                         if not ack.get('ok') or ack.get('seq') != i:
                             return ack
+                        if on_chunk is not None:
+                            on_chunk(i, chunks)
                     else:
                         return ack
         finally:
@@ -253,6 +277,31 @@ def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT):
     except OSError:
         return None
     return None
+
+
+def sha256_file(path):
+    """Whole-file SHA-256 hex digest (checked against the helper's ack)."""
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        while True:
+            data = f.read(1 << 20)
+            if not data:
+                break
+            h.update(data)
+    return h.hexdigest()
+
+
+# Photo/video extensions the helper routes to /var/mobile/Media itself;
+# everything else lands in /var/mobile/Media/Downloads (sweetbridge.c).
+PHOTO_EXTS = {'.jpg', '.jpeg', '.png', '.heic', '.heics', '.mp4', '.mov'}
+
+
+def guest_dest_dir(name):
+    """Where the helper will place `name` (mirrors sweetbridge.c)."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext in PHOTO_EXTS:
+        return '/var/mobile/Media'
+    return '/var/mobile/Media/Downloads'
 
 
 def bridge_or_die(a):
@@ -355,6 +404,11 @@ def main():
     cg.add_argument('--out', help='write the pasteboard text to FILE '
                     '(default: print it)')
 
+    fp = sub.add_parser('file-put')
+    fp.add_argument('path', help='host file to drop into the guest')
+    fp.add_argument('--name', help='guest-side file name '
+                    '(default: the file basename)')
+
     a = ap.parse_args()
     mon = ['--mon', a.mon] if a.mon else []
     outdir = ['--outdir', a.outdir]
@@ -442,6 +496,48 @@ def main():
                 f.write(text)
         else:
             print(text)
+        return 0
+
+    if a.cmd == 'file-put':
+        if not os.path.exists(a.path):
+            print(f'file-put: no such file: {a.path}', file=sys.stderr)
+            return 1
+        if os.path.isdir(a.path):
+            print(f'file-put: {a.path} is a directory; use install for '
+                  f'directories', file=sys.stderr)
+            return 1
+        name = a.name or os.path.basename(a.path)
+        if not name or '/' in name or '\\' in name or '..' in name:
+            print(f'file-put: bad guest name: {name!r}', file=sys.stderr)
+            return 1
+        size = os.path.getsize(a.path)
+        local_sha = sha256_file(a.path)
+        sock = bridge_ready(a)
+        if sock is None:
+            return 2
+
+        def _progress(i, chunks):
+            print(f'file-put {name}: chunk {i + 1}/{chunks}',
+                  file=sys.stderr)
+
+        resp = bridge_upload(sock,
+                             {'cmd': 'file-put', 'path': name, 'size': size},
+                             a.path, on_chunk=_progress)
+        if resp is None:
+            print('guest bridge did not answer', file=sys.stderr)
+            return 2
+        if not resp.get('ok'):
+            print(f"file-put failed: {resp.get('error', 'unknown error')}",
+                  file=sys.stderr)
+            return 1
+        guest_sha = resp.get('sha256')
+        if guest_sha is not None and guest_sha != local_sha:
+            print(f'file-put failed: guest sha256 {guest_sha} does not '
+                  f'match local {local_sha}', file=sys.stderr)
+            return 1
+        dest = f"{guest_dest_dir(name)}/{name}"
+        print(f'file-put {name} -> {dest} '
+              f'({size} bytes, sha256 {local_sha[:12]}…)')
         return 0
 
     if a.cmd == 'launch':
