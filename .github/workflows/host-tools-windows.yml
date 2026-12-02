@@ -67,6 +67,10 @@ jobs:
         shell: pwsh
         run: python tools/test_sweet_latency.py
 
+      - name: input suite (issue #4 - the slow swipe defaults, stubbed QMP, no socket at all)
+        shell: pwsh
+        run: python tools/test_sweet_input.py
+
       - name: upload the suite log
         if: always()
         uses: actions/upload-artifact@v4
