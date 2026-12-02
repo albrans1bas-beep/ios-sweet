@@ -66,10 +66,39 @@ def sleeper_proc():
 
 def killed_by_sigterm(proc):
     """True when proc died from the SIGTERM we sent: -SIGTERM on
-    POSIX, exit code 1 where SIGTERM is TerminateProcess."""
+    POSIX, exit code 15 on Windows — os.kill(pid, SIGTERM) there
+    calls TerminateProcess with the signal number as the exit code
+    (CPython issue 31863: os.kill gives 15, proc.terminate() gives
+    1). The old check expected 1, which would have failed every
+    Windows run; both 1 and 15 count, 0 means it exited cleanly."""
     if sys.platform == "win32":
-        return proc.returncode == 1
+        return proc.returncode in (1, 15)
     return proc.returncode == -signal.SIGTERM
+
+
+class _FakeProc:
+    def __init__(self, returncode):
+        self.returncode = returncode
+
+
+def test_killed_by_sigterm_win32(tmp):
+    # The win32 branch never runs on Linux CI, so pin it here by
+    # faking the platform: 15 is what os.kill(pid, SIGTERM) gives
+    # (TerminateProcess exit code = the signal number), 1 is what
+    # proc.terminate() gives, 0/None mean it was never killed.
+    real_platform = sys.platform
+    try:
+        sys.platform = "win32"
+        check("win32: os.kill SIGTERM exit 15 counts as killed",
+              killed_by_sigterm(_FakeProc(15)))
+        check("win32: terminate() exit 1 counts as killed",
+              killed_by_sigterm(_FakeProc(1)))
+        check("win32: clean exit 0 does not count as killed",
+              not killed_by_sigterm(_FakeProc(0)))
+        check("win32: still-running (None) does not count as killed",
+              not killed_by_sigterm(_FakeProc(None)))
+    finally:
+        sys.platform = real_platform
 
 
 def test_newest_mtime(tmp):
@@ -218,7 +247,8 @@ def test_cli_kill(tmp):
 
 def main():
     tests = [test_newest_mtime, test_cli_progressing_and_hung,
-             test_cli_no_progress_files, test_cli_kill]
+             test_cli_no_progress_files, test_cli_kill,
+             test_killed_by_sigterm_win32]
     for t in tests:
         with tempfile.TemporaryDirectory() as tmp:
             t(tmp)
