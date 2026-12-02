@@ -4,13 +4,15 @@ name: host-tools
 # must stay green on their own. Until this workflow existed the suites
 # (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py,
 # test_qemu_settings.py, test_sweetctl_bridge.py, test_sweet_idl.py,
-# test_sweet_artifact_prune.py) only ever ran on the
+# test_sweet_artifact_prune.py, test_sweet_shot.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
 # xvfb-run; the model tests in the same file need none and are skipped
 # without one. The artifact-prune suite runs in-process against a fake
-# GitHub API, so it needs no token and makes no network calls.
+# GitHub API, so it needs no token and makes no network calls. The shot
+# suite runs against a fake QMP server over a Unix socket, so it needs
+# no guest and no QEMU.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -49,3 +51,5 @@ jobs:
         run: python3 tools/test_sweet_idl.py
       - name: Artifact prune tests (38 checks, fake GitHub API, no token)
         run: python3 tools/test_sweet_artifact_prune.py
+      - name: Shot tests (39 checks, fake QMP server, no guest)
+        run: python3 tools/test_sweet_shot.py
