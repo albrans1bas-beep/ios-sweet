@@ -1,0 +1,116 @@
+# Launcher UI — `ios-sweet-runner` window design
+
+Status: design note (M3). No code yet; this records the decisions so the
+runner window can be built in one pass once the host pieces exist.
+
+## Problem
+
+Everything the user does today is a command line: `qemu-sweet.py` to boot,
+`sweet-runner.py` / `sweetctl.py` to control the guest, `sweet-shot.py` for a
+screenshot, `sweet-log-bundle.py` for logs, `sweet-reset.py` to go back to
+clean. A v1.0 Windows product needs one window that does all of that, and
+nothing the user cannot already do from the CLI — the window is a skin over
+the tools, not a second implementation.
+
+## Decision
+
+One window, one guest, five areas. The window never talks QMP itself and
+never re-implements a tool: every button shells out to (or imports) the
+existing tool and shows its stdout/stderr in the log pane. If a tool is
+missing or exits non-zero, the button shows the error, it does not guess.
+
+- **Display**: the guest framebuffer, from QEMU's own display path
+  (`--display sdl` on Windows; see `docs/DISPLAY-PATH.md`). Mouse down/move/up
+  on the display sends touch through the same path `sweet-input.py` uses
+  (QMP `sendkey` via the tablet device, panel-mapped). No separate viewer.
+- **Transport bar**: Play/Pause, Reset, Screenshot, Settings.
+  - Play/Pause = `sweet-runner.py pause` / `resume` (QMP `stop`/`cont`).
+  - Reset = `sweet-reset.py --force` then re-boot from the clean image
+    (overlay deleted, clean root untouched — the tool already enforces this).
+  - Screenshot = `sweet-shot.py` (QMP stop/grab/resume, lit-pixel fraction
+    reported; blank frame warns instead of saving a black PNG).
+  - Settings opens the settings panel (below).
+- **Settings panel**: the keys `tools/sweet-settings.py` already owns —
+  RAM, vCPUs, panel, scale, tb-size, GPU, input, display, CPU. The panel
+  edits the same JSON file (`sweet-settings.py set` validates before an
+  atomic write), and shows the `qemu-args` line it will pass to
+  `qemu-sweet.py` so the user sees exactly what the boot will do.
+  Changing RAM/vCPUs/panel requires a restart; the panel says so and offers
+  "Restart now" (shutdown + boot) instead of silently ignoring the change.
+- **Snapshots panel**: `sweet-runner.py snapshot-list` / `snapshot-save` /
+  `snapshot-load` / `snapshot-delete`, plus the `--resume` behaviour
+  (newest snapshot loads by itself). Save/load pause the guest first — the
+  tool already does that — so the panel never offers a save while paused
+  twice. Rollback = load the snapshot taken before the last change; the
+  panel keeps the newest snapshot labelled "last known good" automatically.
+- **Log pane**: tail of the QEMU log + ring dump (`sweet-runner.py logs`),
+  with "Export log bundle" running `tools/sweet-log-bundle.py` (ring dump,
+  QEMU log, screenshots, metrics.json, MANIFEST.txt — disk images excluded).
+  The pane is read-only; it never edits a log.
+- **Files (drag-and-drop)**: dropping a host file onto the window copies it
+  into the guest at `/var/mobile/Media` via the bridge channel
+  (`docs/CLIPBOARD-DRAGDROP.md`); until the `sweetbridge` helper ships
+  (W8 rung 2) the drop target shows "guest helper not installed yet" and
+  does nothing. Clipboard (text both ways) shares the same channel and the
+  same gate.
+
+## IPSW wizard entry point
+
+The window's first-run screen is the IPSW → image wizard (M3 item, still
+open): pick the user's own IPSW on their machine, build the kernel + root
+image with the CI-proven scripts, then land on the main window. The wizard
+runs on the user's machine only — no Apple bits ever leave it and none are
+redistributed (`docs/LICENSING.md`). The wizard is a separate build step;
+this note only reserves its entry point (a "Build from IPSW" button on the
+first-run screen) so the window does not have to be rearranged when it
+lands.
+
+## What is deliberately not in v1.0
+
+- No guest software keyboard tapping (see `docs/ONSCREEN-KEYBOARD.md` — the
+  host-side panel is the keyboard; the runner window hosts it, it does not
+  replace it).
+- No multi-window / multi-guest mode. One guest, one window.
+- No auto-update, no crash reporter, no telemetry. The log bundle is the
+  support channel.
+- No touch gestures beyond what `sweet-input.py` already does (tap, swipe,
+  long-press, edge-back). Pinch waits on multi-touch in the guest driver.
+
+## Stack
+
+Windows host, so the window is WinUI 3 (native, ships in the Windows App
+SDK) rather than a web view or Electron: it has to own a QEMU SDL window
+(or embed it) and stay light next to a TCG guest that already eats the CPU.
+The window spawns `qemu-sweet.py` as a child process and owns its lifetime
+(kill on window close; `--snap-every` autosnapshots keep running while the
+window is open). All settings live in the one JSON file
+`sweet-settings.py` reads — the window never keeps a second copy.
+
+## Build order
+
+1. Window shell + display embed + transport bar (Play/Pause/Reset/
+   Screenshot) over the existing tools. No settings, no snapshots yet.
+2. Settings panel (thin UI over `sweet-settings.py`).
+3. Snapshots panel + rollback label.
+4. Log pane + one-click bundle export.
+5. On-screen keyboard folded in (shares the runner's QMP session, per
+   `docs/ONSCREEN-KEYBOARD.md`).
+6. Drag-and-drop + clipboard, gated on the `sweetbridge` helper.
+7. IPSW wizard as the first-run screen.
+
+Each step ships with the CLI still working underneath it — the window must
+never become the only way to do something.
+
+## Open questions
+
+- SDL embed vs separate QEMU window: embedding is nicer, a separate window
+  is far less work and QEMU's SDL window already takes mouse input. Decide
+  at step 1 with a one-day spike; if embedding fights back, ship separate.
+- Signing: the runner ships as a signed installer only with Mohamed's key,
+  on his machine (W11 decision). CI never signs.
+
+## Stop rule
+
+If the window starts re-implementing a tool (its own QMP client, its own
+settings store, its own snapshot code), stop and move that logic into the
+tool first. One implementation, two front ends.
