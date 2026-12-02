@@ -49,6 +49,15 @@ Transport bar (docs/LAUNCHER-UI.md):
   missing log is reported ("no QEMU log yet — start the guest
   first"), never a crash; the tail reads at most the last 128 KiB, so
   a multi-megabyte `-d int` log cannot stall the window.
+- Boot report = `sweet-boot-report.py` (LAUNCHER-UI.md build-order step
+  4, third part: the W7 boot-time report in the UI): "Boot report"
+  runs the tool over `<rundir>/serial.txt` and `<rundir>/qemu.log`
+  (whichever exist) plus `metrics.json` when it is there, prints the
+  boot timeline — kernel start, panel, launchd, SpringBoard, first
+  frame, first input, app exec — with the counts (touches, framebuffer
+  swaps, app execs, panics) into the log pane, and the counts land in
+  the status line. No boot logs yet is reported, never a crash; a
+  panic in the log is named in the status line.
 - Status = `sweet-runner.py status`, polled on demand (no background
   polling yet — step 1 keeps the QMP session single-client and short).
 
@@ -472,6 +481,46 @@ class RunnerModel:
             self.log(line)
         return (f'{label}: {len(shown)} line(s) from '
                 f'{os.path.basename(path)}')
+
+    # Boot-time report (LAUNCHER-UI.md build-order step 4, third part):
+    # the W7 boot report in the UI. The tool does the parsing — the
+    # window only picks the logs. serial.txt carries the guest's own
+    # milestones (launchd, SpringBoard, app exec); qemu.log carries
+    # the QEMU-side ones; metrics.json adds boot_to_home / tap /
+    # app_launch when the run wrote one. A rundir with no boot logs
+    # yet is reported, never a crash, and the status line carries the
+    # counts so a panic is visible without scrolling the pane.
+    BOOT_REPORT_COUNT_RE = re.compile(
+        r'Counts:\s*(\d+) touches, (\d+) fb swaps, '
+        r'(\d+) app execs, (\d+) panics')
+
+    def boot_report(self):
+        """Run sweet-boot-report.py over the run dir logs into the log
+        pane. Returns the status line."""
+        logs = [p for p in (self.qemu_log_path('serial'),
+                            self.qemu_log_path('qemu')) if p]
+        if not logs:
+            self.log('no boot logs in %s yet — start the guest with '
+                     'qemu-sweet.py' % self.rundir)
+            return 'no boot logs yet — start the guest first'
+        cmd = [sys.executable, tool('sweet-boot-report.py')] + logs
+        for base in (self.rundir, self.outdir):
+            metrics = os.path.join(base, 'metrics.json')
+            if os.path.exists(metrics):
+                cmd += ['--metrics', metrics]
+                break
+        ok, text = self._call(cmd, 'boot report')
+        if not ok:
+            return 'boot report failed — see the log pane'
+        m = self.BOOT_REPORT_COUNT_RE.search(text)
+        if not m:
+            return 'boot report done — see the log pane'
+        summary = ('boot report: %s touch(es), %s frame(s), %s app '
+                   'exec(s), %s panic(s)'
+                   % (m.group(1), m.group(2), m.group(3), m.group(4)))
+        if int(m.group(4)):
+            summary += ' — panic in the log, see the pane'
+        return summary
 
     def reset(self):
         """Reset to clean. Asks first; returns the status line."""
@@ -1275,6 +1324,9 @@ def build_window(model):
         status_var.set(model.tail_qemu_log(
             errors_only=errors_var.get(), source='serial'))
 
+    def do_boot_report():
+        status_var.set(model.boot_report())
+
     def do_snapshots():
         names = model.snapshots_list()
         if names is None:
@@ -1757,6 +1809,7 @@ def build_window(model):
     tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
     tk.Button(bar, text='QEMU log', width=9, command=do_qemu_log).pack(side='left', padx=2)
     tk.Button(bar, text='Serial log', width=10, command=do_serial_log).pack(side='left', padx=2)
+    tk.Button(bar, text='Boot report', width=11, command=do_boot_report).pack(side='left', padx=2)
     errors_var = tk.BooleanVar(value=False)
     tk.Checkbutton(bar, text='Errors only', variable=errors_var).pack(side='left', padx=2)
     tk.Button(bar, text='Snapshots', width=10, command=do_snapshots).pack(side='left', padx=2)
@@ -1774,7 +1827,8 @@ def build_window(model):
              'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
     log_line('QEMU log / Serial log tail qemu.log / serial.txt from the '
              'run dir into this pane (Errors only keeps panic / error '
-             'lines); Settings panel over sweet-settings.py; Snapshots panel '
+             'lines); Boot report runs sweet-boot-report.py over them '
+             'with metrics.json; Settings panel over sweet-settings.py; Snapshots panel '
              'over sweet-runner.py snapshot-*; Keyboard panel over '
              'sweet-keys.py via sweet-osk.py; Files panel over '
              'sweetctl.py file-put / clip-set / clip-get, gated on the '
