@@ -200,7 +200,17 @@ without losing it. Order of arrival:
 4. `accel/dynarmic` — not a patch; it arrives as a vendored
    submodule (`subprojects/dynarmic/`, BSD-0) plus a new
    `accel/dynarmic/` directory, and only after the fork builds
-   green. That is a separate PROGRESS item.
+   green. That is a separate PROGRESS item. **Done 2026-12-02:**
+   dynarmic is vendored at `a4660158` (master, 2026-09-26),
+   commit `6dbcf77a` on `vphone`, with the stanza appended to
+   the upstream `.gitmodules` (its 13 `roms/*` / `util/mlib`
+   entries kept). Upstream moved since PLAN-V2 was written:
+   `github.com/dynarmic/dynarmic` is gone (404) and
+   `lioncash/dynarmic` is archived (last push 2024-03-05); the
+   pin tracks the maintained Azahar fork
+   `azahar-emu/dynarmic`, still BSD-0 (`LICENSE.txt`). Clone
+   with `--recurse-submodules`. The `accel/dynarmic/` skeleton
+   (guest memory + register mapping) is still open.
 
 ## 7. What the fork does not do (yet)
 
@@ -212,7 +222,9 @@ without losing it. Order of arrival:
 - It does not include the GPU: `apple-gfx-mmio` builds only
   with a `reims-vgpu` checkout, and the Rust toolchain for it
   is L2 work (`docs/GPU-RESEARCH.md`).
-- It does not vendor `dynarmic` yet (§6.4).
+- It vendors `dynarmic` since 2026-12-02 (§6.4) but has no
+  `accel/dynarmic/` skeleton yet — the JIT is checked out, not
+  wired in.
 
 ## 8. Acceptance
 
