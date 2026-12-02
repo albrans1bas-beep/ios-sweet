@@ -303,10 +303,12 @@ on:
   push:
     paths:
       - 'tools/**'
+      - 'packaging/**'
       - '.github/workflows/host-tools.yml'
   pull_request:
     paths:
       - 'tools/**'
+      - 'packaging/**'
       - '.github/workflows/host-tools.yml'
   workflow_dispatch:
 
@@ -441,3 +443,5 @@ jobs:
         run: python3 tools/test_sweet_m0_gate.py
       - name: QEMU cmdline tests (2 checks, real QEMU, no guest)
         run: python3 tools/test_qemu_cmdline.py
+      - name: Installer script tests (29 checks, static checks only, no guest)
+        run: python3 tools/test_sweet_packaging.py
