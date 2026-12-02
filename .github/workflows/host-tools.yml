@@ -1,0 +1,37 @@
+name: host-tools
+
+# W9 QA/CI: the host-side Python tools and their committed test suites
+# must stay green on their own. Until this workflow existed the suites
+# (test_sweet_dmgs.py, test_sweet_dsc_patch.py, test_sweet_runner_ui.py)
+# only ever ran on the author's host — a regression in a tool the runner
+# prototype shells out to would have shipped silently. The runner UI
+# window tests need a display, so they run under xvfb-run; the model
+# tests in the same file need none and are skipped without one.
+# Nothing here boots a guest or touches the image build.
+
+on:
+  push:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/host-tools.yml'
+  pull_request:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/host-tools.yml'
+  workflow_dispatch:
+
+jobs:
+  host-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tk and a virtual display
+        run: sudo apt-get install -y python3-tk xvfb
+      - name: Every host tool compiles
+        run: python3 -m py_compile tools/*.py
+      - name: DMG extract tests (30 checks)
+        run: python3 tools/test_sweet_dmgs.py
+      - name: DSC patch tests (29 checks)
+        run: python3 tools/test_sweet_dsc_patch.py
+      - name: Runner UI tests (188 checks, window tests under xvfb)
+        run: xvfb-run -a python3 tools/test_sweet_runner_ui.py
