@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
 """Tests for tools/sweet-shot.py. Runs the tool against a fake QMP
-server over a Unix socket — no guest, no QEMU needed. The fake server
+server over TCP loopback — no guest, no QEMU needed. The fake server
 answers qmp_capabilities / stop / pmemsave / cont and writes the frame
 itself, the way QEMU's pmemsave does, so the grab path (stop, pmemsave,
-cont, resume-even-on-error) is exercised for real. Run:
-python3 test_sweet_shot.py"""
+cont, resume-even-on-error) is exercised for real.
+
+TCP loopback on purpose, not a unix socket: AF_UNIX does not exist on
+Windows, where this suite has to run too (issue #9, pattern A), and the
+old unix-socket server only waited for the socket file to exist before
+letting a test connect — the file appears at bind(), before listen(),
+so a connect in that window failed with ConnectionRefusedError and
+crashed the suite. That is the host-tools flake at run 46947035663:
+the last check printed was "guest is resumed after a truncated
+frame", then the next test died in t(tmp) with a bare traceback.
+This server binds AND listens in __init__, so it is accepting before
+any test can connect, the way test_sweet_snap.py already does.
+Run: python3 test_sweet_shot.py"""
 import importlib.util
 import json
 import os
@@ -53,7 +64,15 @@ class FakeQMP:
 
     def __init__(self, tmp, frame=b"", fail=None, close_after=None,
                  short_by=0):
-        self.sock_path = os.path.join(tmp, "mon.sock")
+        # TCP loopback: works on Windows (no AF_UNIX there) and the
+        # socket is listening before __enter__ returns, so no test can
+        # connect before listen() the way the unix-socket version could.
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+        self.endpoint = "tcp:127.0.0.1:%d" % self.port
         self.frame = frame
         self.fail = fail or {}
         self.close_after = close_after
@@ -65,25 +84,19 @@ class FakeQMP:
     def __enter__(self):
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
-        for _ in range(100):  # the socket file must exist before connect
-            if os.path.exists(self.sock_path):
-                return self
-            threading.Event().wait(0.05)
-        raise RuntimeError("fake QMP server did not bind in time")
+        return self
 
     def __exit__(self, *exc):
         self._stop.set()
         self._thread.join(timeout=10)
-        try:  # so a second server can bind the same path afterwards
-            os.unlink(self.sock_path)
+        try:
+            self.srv.close()
         except OSError:
             pass
         return False
 
     def _serve(self):
-        srv = socket.socket(socket.AF_UNIX)
-        srv.bind(self.sock_path)
-        srv.listen(1)
+        srv = self.srv
         srv.settimeout(0.5)
         try:
             while not self._stop.is_set():
@@ -197,7 +210,10 @@ def test_grab_happy(tmp):
     frame = frame_bytes(16, 2, lit_pixels=[(0, 0)])
     raw_path = os.path.join(tmp, "fb.raw")
     with FakeQMP(tmp, frame=frame) as qmp:
-        raw = shot.grab(qs, qmp.sock_path, raw_path)
+        check("fake QMP is TCP loopback, not a unix socket",
+              qmp.endpoint.startswith("tcp:127.0.0.1:"),
+              qmp.endpoint)
+        raw = shot.grab(qs, shot.parse_endpoint(qmp.endpoint), raw_path)
     check("grab returns the frame bytes", raw == frame)
     check("grab writes the raw file",
           open(raw_path, "rb").read() == frame)
@@ -215,7 +231,7 @@ def test_grab_pmemsave_error(tmp):
                          "desc": "Could not open file"}}
     with FakeQMP(tmp, frame=frame_bytes(16, 2), fail=fail) as qmp:
         try:
-            shot.grab(qs, qmp.sock_path, raw_path)
+            shot.grab(qs, shot.parse_endpoint(qmp.endpoint), raw_path)
             raised = None
         except RuntimeError as e:
             raised = str(e)
@@ -234,7 +250,7 @@ def test_grab_stop_error(tmp):
     fail = {"stop": {"class": "GenericError", "desc": "already stopped"}}
     with FakeQMP(tmp, frame=frame_bytes(16, 2), fail=fail) as qmp:
         try:
-            shot.grab(qs, qmp.sock_path, raw_path)
+            shot.grab(qs, shot.parse_endpoint(qmp.endpoint), raw_path)
             raised = None
         except RuntimeError as e:
             raised = str(e)
@@ -251,7 +267,7 @@ def test_grab_truncated(tmp):
     raw_path = os.path.join(tmp, "fb.raw")
     with FakeQMP(tmp, frame=frame_bytes(16, 2), short_by=10) as qmp:
         try:
-            shot.grab(qs, qmp.sock_path, raw_path)
+            shot.grab(qs, shot.parse_endpoint(qmp.endpoint), raw_path)
             raised = None
         except RuntimeError as e:
             raised = str(e)
@@ -270,7 +286,7 @@ def test_grab_qmp_closed(tmp):
     with FakeQMP(tmp, frame=frame_bytes(16, 2),
                  close_after="stop") as qmp:
         try:
-            shot.grab(qs, qmp.sock_path, raw_path)
+            shot.grab(qs, shot.parse_endpoint(qmp.endpoint), raw_path)
             raised = None
         except TimeoutError as e:
             raised = str(e)
@@ -305,7 +321,7 @@ def test_cli_lit(tmp):
     out = os.path.join(outdir, "shot.png")
     with FakeQMP(tmp, frame=frame) as qmp:
         with open(os.path.join(outdir, "mon.txt"), "w") as fh:
-            fh.write(qmp.sock_path)
+            fh.write(qmp.endpoint)
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x2"], tmp)
     check("lit shot exits 0", r.returncode == 0, r.stderr)
@@ -325,7 +341,7 @@ def test_cli_keep_raw(tmp):
     out = os.path.join(outdir, "shot.png")
     with FakeQMP(tmp, frame=frame) as qmp:
         with open(os.path.join(outdir, "mon.txt"), "w") as fh:
-            fh.write(qmp.sock_path)
+            fh.write(qmp.endpoint)
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x2", "--keep-raw"], tmp)
     check("keep-raw exits 0", r.returncode == 0, r.stderr)
@@ -341,7 +357,7 @@ def test_cli_blank(tmp):
     out = os.path.join(outdir, "shot.png")
     with FakeQMP(tmp, frame=frame) as qmp:
         with open(os.path.join(outdir, "mon.txt"), "w") as fh:
-            fh.write(qmp.sock_path)
+            fh.write(qmp.endpoint)
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x2"], tmp)
         check("blank shot exits 0 without the flag", r.returncode == 0,
@@ -364,14 +380,14 @@ def test_cli_min_lit(tmp):
     out = os.path.join(outdir, "shot.png")
     with FakeQMP(tmp, frame=frame) as qmp:
         with open(os.path.join(outdir, "mon.txt"), "w") as fh:
-            fh.write(qmp.sock_path)
+            fh.write(qmp.endpoint)
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x2", "--min-lit", "60",
                             "--fail-on-blank"], tmp)
     check("50% lit fails a 60% bar", r.returncode == 3, r.stderr)
     with FakeQMP(tmp, frame=frame) as qmp:
         with open(os.path.join(outdir, "mon.txt"), "w") as fh:
-            fh.write(qmp.sock_path)
+            fh.write(qmp.endpoint)
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x2", "--min-lit", "40",
                             "--fail-on-blank"], tmp)
@@ -393,7 +409,7 @@ def test_cli_errors(tmp):
     frame = frame_bytes(16, 2, lit_pixels=[(0, 0)])
     with FakeQMP(tmp, frame=frame) as qmp:
         with open(os.path.join(outdir, "mon.txt"), "w") as fh:
-            fh.write(qmp.sock_path)
+            fh.write(qmp.endpoint)
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x"], tmp)
         check("bad --panel exits 1", r.returncode == 1, r.stderr)
@@ -403,7 +419,7 @@ def test_cli_errors(tmp):
         os.unlink(os.path.join(outdir, "mon.txt"))
         r = run_cli(stage, ["--outdir", outdir, "--out", out,
                             "--panel", "16x2",
-                            "--mon", qmp.sock_path], tmp)
+                            "--mon", qmp.endpoint], tmp)
         check("--mon endpoint works without mon.txt",
               r.returncode == 0, r.stderr)
     r = run_cli(stage, ["--help"], tmp)
