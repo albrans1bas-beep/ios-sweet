@@ -9,7 +9,8 @@ This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2, 3,
 4, 5, 6 and 7 from docs/LAUNCHER-UI.md: a window shell + transport bar over
 the existing tools, a Settings panel over `sweet-settings.py`, a
 Snapshots panel over `sweet-runner.py snapshot-*`, a one-click
-log bundle export, an on-screen keyboard panel folded in from
+log bundle export, a QEMU-log tail in the log pane, an on-screen
+keyboard panel folded in from
 `tools/sweet-osk.py`, a Files panel over `sweetctl.py file-put` /
 `clip-set` / `clip-get` (drag-and-drop + clipboard, gated on the
 `sweetbridge` helper answering `ping`), and an IPSW wizard panel
@@ -39,6 +40,15 @@ Transport bar (docs/LAUNCHER-UI.md):
   images excluded). The zip lands in --outdir as `log-bundle.zip` and
   the file count it prints lands in the status line; a run with no log
   files at all (exit 2) is reported, not hidden.
+- QEMU log tail = the log pane itself (LAUNCHER-UI.md build-order step
+  4, second half): "QEMU log" prints the last 50 lines of
+  `<rundir>/qemu.log` (the `-D` log `qemu-sweet.py` writes) into the
+  pane, "Serial log" the last 50 of `<rundir>/serial.txt` (the guest's
+  own output, where panics appear), and "Errors only" keeps only the
+  lines matching panic / error / fail / corrupt / unhandled. A
+  missing log is reported ("no QEMU log yet — start the guest
+  first"), never a crash; the tail reads at most the last 128 KiB, so
+  a multi-megabyte `-d int` log cannot stall the window.
 - Status = `sweet-runner.py status`, polled on demand (no background
   polling yet — step 1 keeps the QMP session single-client and short).
 
@@ -385,6 +395,83 @@ class RunnerModel:
             return (f'log bundle: {m.group(2)} files → '
                     f'{ntpath.basename(m.group(1))}')
         return 'log bundle saved'
+
+    # QEMU-log tail (LAUNCHER-UI.md build-order step 4, second half):
+    # the log pane shows tool output; the tail shows what QEMU and the
+    # guest actually did. qemu.log is the -D log qemu-sweet.py writes
+    # (TCG / guest-error traces); serial.txt is the guest's own
+    # kprintf output, where panics appear. The tail reads only the
+    # last 128 KiB — a -d int log can be megabytes — and the first
+    # line is dropped when the read started mid-line.
+    QEMU_LOG_TAIL_LINES = 50
+    QEMU_LOG_TAIL_BYTES = 131072
+    QEMU_LOG_ERROR_RE = re.compile(
+        r'panic|error|fail|corrupt|unhandled', re.I)
+
+    def qemu_log_path(self, source='qemu'):
+        """The log file to tail, or None. The rundir wins; the outdir
+        is the fallback (they are the same dir by default). A
+        Windows-style rundir on a Linux dev host simply matches
+        nothing, so the caller reports "no log yet" honestly."""
+        name = 'serial.txt' if source == 'serial' else 'qemu.log'
+        seen = set()
+        for base in (self.rundir, self.outdir):
+            if base in seen:
+                continue
+            seen.add(base)
+            path = os.path.join(base, name)
+            if os.path.exists(path):
+                return path
+        return None
+
+    def tail_qemu_log(self, n=QEMU_LOG_TAIL_LINES, errors_only=False,
+                      source='qemu'):
+        """Print the last n lines of the QEMU log (or the guest serial
+        log) into the log pane. Returns the status line. A missing or
+        empty log is reported, never a crash; errors_only keeps only
+        the panic / error / fail / corrupt / unhandled lines."""
+        label = 'serial log' if source == 'serial' else 'QEMU log'
+        path = self.qemu_log_path(source)
+        if path is None:
+            self.log(f'no {label} in {self.rundir} yet — start the '
+                     'guest with qemu-sweet.py')
+            return f'no {label} yet — start the guest first'
+        try:
+            with open(path, 'rb') as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                start = max(0, size - self.QEMU_LOG_TAIL_BYTES)
+                f.seek(start)
+                raw = f.read()
+        except OSError as e:
+            self.log(f'could not read {label} {path}: {e}')
+            return f'{label} unreadable — see the log pane'
+        lines = raw.decode('utf-8', 'replace').splitlines()
+        if start:
+            # The read started mid-line; the first fragment is not a
+            # real line.
+            lines = lines[1:]
+        if not lines:
+            self.log(f'{label} {os.path.basename(path)} is empty')
+            return f'{label} is empty'
+        if errors_only:
+            lines = [l for l in lines
+                     if self.QEMU_LOG_ERROR_RE.search(l)]
+            if not lines:
+                self.log(f'{label}: no error lines in the tail '
+                         f'window ({os.path.basename(path)})')
+                return (f'{label}: no error lines in the last '
+                        f'{self.QEMU_LOG_TAIL_BYTES // 1024} KiB')
+        shown = lines[-n:] if n else []
+        if not shown:
+            self.log(f'{label} {os.path.basename(path)} is empty')
+            return f'{label} is empty'
+        self.log(f'--- {label} ({os.path.basename(path)}): '
+                 f'last {len(shown)} line(s) ---')
+        for line in shown:
+            self.log(line)
+        return (f'{label}: {len(shown)} line(s) from '
+                f'{os.path.basename(path)}')
 
     def reset(self):
         """Reset to clean. Asks first; returns the status line."""
@@ -1145,6 +1232,14 @@ def build_window(model):
     def do_bundle():
         status_var.set(model.log_bundle())
 
+    def do_qemu_log():
+        status_var.set(
+            model.tail_qemu_log(errors_only=errors_var.get()))
+
+    def do_serial_log():
+        status_var.set(model.tail_qemu_log(
+            errors_only=errors_var.get(), source='serial'))
+
     def do_snapshots():
         names = model.snapshots_list()
         if names is None:
@@ -1605,6 +1700,10 @@ def build_window(model):
     tk.Button(bar, text='Screenshot', width=10, command=do_shot).pack(side='left', padx=2)
     tk.Button(bar, text='Status', width=8, command=do_status).pack(side='left', padx=2)
     tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
+    tk.Button(bar, text='QEMU log', width=9, command=do_qemu_log).pack(side='left', padx=2)
+    tk.Button(bar, text='Serial log', width=10, command=do_serial_log).pack(side='left', padx=2)
+    errors_var = tk.BooleanVar(value=False)
+    tk.Checkbutton(bar, text='Errors only', variable=errors_var).pack(side='left', padx=2)
     tk.Button(bar, text='Snapshots', width=10, command=do_snapshots).pack(side='left', padx=2)
     tk.Button(bar, text='Keyboard', width=9, command=do_keyboard).pack(side='left', padx=2)
     tk.Button(bar, text='Files', width=8, command=do_files).pack(side='left', padx=2)
@@ -1617,7 +1716,9 @@ def build_window(model):
     pane.pack(fill='both', expand=True, padx=8, pady=(0, 8))
     log_line('Sweet Runner — transport bar over sweet-runner.py, '
              'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
-    log_line('Settings panel over sweet-settings.py; Snapshots panel '
+    log_line('QEMU log / Serial log tail qemu.log / serial.txt from the '
+             'run dir into this pane (Errors only keeps panic / error '
+             'lines); Settings panel over sweet-settings.py; Snapshots panel '
              'over sweet-runner.py snapshot-*; Keyboard panel over '
              'sweet-keys.py via sweet-osk.py; Files panel over '
              'sweetctl.py file-put / clip-set / clip-get, gated on the '
@@ -1675,6 +1776,8 @@ def main():
         print('status ->', model.status())
         print('screenshot ->', model.screenshot())
         print('log bundle ->', model.log_bundle())
+        print('qemu log ->', model.tail_qemu_log())
+        print('serial log ->', model.tail_qemu_log(source='serial'))
         print('snapshots list ->', model.snapshots_list())
         print('keyboard a ->', model.keyboard_press('a'))
         print('keyboard shift+a ->', model.keyboard_press('shift'),
