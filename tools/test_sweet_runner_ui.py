@@ -154,6 +154,7 @@ try:
     bar = root.winfo_children()[0]
     texts = [w.cget('text') for w in bar.winfo_children()]
     check('window has a Settings button', 'Settings' in texts)
+    check('window has a Snapshots button', 'Snapshots' in texts)
     root.destroy()
     check('window builds with title Sweet Runner', title == 'Sweet Runner')
 except Exception as e:
@@ -203,6 +204,92 @@ check('failed qemu-args returns empty string',
 m, fake, logs = model({'default': 'all settings reset to defaults\n'})
 check('settings reset calls sweet-settings.py reset',
       m.settings_reset() is True and fake.cmds[0][-1] == 'reset')
+
+# 18. Snapshot list parses `info snapshots`, newest last is the last
+# known good; empty and failure are distinct.
+INFO = ('List of snapshots present on all disks:\n'
+        'ID        TAG                       VM SIZE                DATE       VM CLOCK\n'
+        '1         clean                     1.1G 2026-12-01 08:00:00   00:00:10.000\n'
+        '2         after                     1.2G 2026-12-01 09:00:00   00:01:00.000\n')
+m, fake, logs = model({'snapshot-list': INFO})
+check('snapshot list parses names oldest first',
+      m.snapshots_list() == ['clean', 'after'])
+check('newest snapshot is the last known good',
+      m.last_known_good == 'after')
+check('snapshot list calls sweet-runner.py snapshot-list',
+      fake.cmds[0][-1] == 'snapshot-list')
+m, fake, logs = model({'snapshot-list': '(no snapshots)\n'})
+check('snapshot list with none returns empty list',
+      m.snapshots_list() == [] and m.last_known_good is None)
+m, fake, logs = model({'snapshot-list': ''}, fail_on={'snapshot-list'})
+check('failed snapshot list returns None',
+      m.snapshots_list() is None)
+m, fake, logs = model({'snapshot-list':
+                       'There is no snapshot available.\n'})
+check('QEMU empty-list wording parses to no snapshots',
+      m.snapshots_list() == [])
+
+# 19. Snapshot save calls snapshot-save and refreshes the list; a bad
+# name never reaches the tool.
+m, fake, logs = model({'snapshot-list': INFO,
+                       'default': 'snapshot saved: clean\n'})
+check('snapshot save calls sweet-runner.py snapshot-save NAME',
+      m.snapshot_save('clean') == 'snapshot saved: clean'
+      and fake.cmds[0][-2:] == ['snapshot-save', 'clean'])
+check('snapshot save refreshes the list afterwards',
+      fake.cmds[1][-1] == 'snapshot-list'
+      and m.last_known_good == 'after')
+m, fake, logs = model()
+check('blank snapshot name is refused without calling the tool',
+      m.snapshot_save('  ') == 'snapshot name must be one word, no spaces'
+      and fake.cmds == [])
+check('snapshot name with a space is refused without calling the tool',
+      m.snapshot_save('my snap') == 'snapshot name must be one word, no spaces'
+      and fake.cmds == [])
+
+# 20. Snapshot load asks first, calls snapshot-load, clears paused.
+m, fake, logs = model({'default': 'snapshot loaded: clean\n'})
+m.paused = True
+check('snapshot load calls sweet-runner.py snapshot-load NAME',
+      m.snapshot_load('clean') == 'snapshot loaded: clean'
+      and fake.cmds[0][-2:] == ['snapshot-load', 'clean'])
+check('snapshot load clears the paused flag', m.paused is False)
+m, fake, logs = model()
+m.confirm = lambda msg: False
+check('snapshot load cancelled on No runs nothing and says so',
+      m.snapshot_load('clean') == 'snapshot load cancelled'
+      and fake.cmds == [])
+
+# 21. Snapshot delete asks first and refreshes the list afterwards.
+m, fake, logs = model({'snapshot-list': INFO,
+                       'default': 'snapshot deleted: clean\n'})
+check('snapshot delete calls sweet-runner.py snapshot-delete NAME',
+      m.snapshot_delete('clean') == 'snapshot deleted: clean'
+      and fake.cmds[0][-2:] == ['snapshot-delete', 'clean'])
+check('snapshot delete refreshes the list afterwards',
+      fake.cmds[1][-1] == 'snapshot-list')
+m, fake, logs = model()
+m.confirm = lambda msg: False
+check('snapshot delete cancelled on No runs nothing and says so',
+      m.snapshot_delete('clean') == 'snapshot delete cancelled'
+      and fake.cmds == [])
+
+# 22. Rollback loads the newest snapshot; with none it says so.
+m, fake, logs = model({'snapshot-list': INFO,
+                       'default': 'snapshot loaded: after\n'})
+check('rollback loads the last known good snapshot',
+      m.snapshot_rollback() == 'snapshot loaded: after'
+      and fake.cmds[0][-1] == 'snapshot-list'
+      and fake.cmds[1][-2:] == ['snapshot-load', 'after'])
+m, fake, logs = model({'snapshot-list': '(no snapshots)\n'})
+check('rollback with no snapshots says so and loads nothing',
+      m.snapshot_rollback() == 'no snapshots to roll back to'
+      and len(fake.cmds) == 1)
+m, fake, logs = model({'snapshot-list': INFO})
+m.confirm = lambda msg: False
+check('rollback cancelled on No runs no load',
+      m.snapshot_rollback() == 'rollback cancelled'
+      and all('snapshot-load' not in ' '.join(c) for c in fake.cmds))
 
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
