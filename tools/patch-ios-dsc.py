@@ -16,8 +16,20 @@ import sys
 VADDR = 0x189089614
 PATCH = struct.pack('<II', 0x52800000, 0xd65f03c0)  # mov w0,#0 ; ret
 
+USAGE = "usage: patch-ios-dsc.py <dir-with-dyld_shared_cache_arm64*>"
+
+
+def fail(msg, code):
+    print(msg, file=sys.stderr)
+    raise SystemExit(code)
+
 
 def main():
+    if len(sys.argv) < 2:
+        fail(USAGE, 2)
+    if sys.argv[1] in ("-h", "--help"):
+        print(USAGE)
+        return
     cdir = sys.argv[1]
     hit = None
     for path in sorted(glob.glob(cdir + '/dyld_shared_cache_arm64*')):
@@ -43,10 +55,13 @@ def main():
                 hit = (path, f, fsize, fo + (VADDR - vm))
         if hit is None or hit[0] != path:
             f.close()
-    assert hit is not None, 'no cache mapping covers the vaddr'
+    if hit is None:
+        fail('no cache mapping covers the vaddr', 1)
     path, f, fsize, foff = hit
     print('patching', path, 'at', hex(foff))
-    assert foff + 8 <= fsize, 'patch outside cache file'
+    if foff + 8 > fsize:
+        f.close()
+        fail('patch outside cache file', 1)
     f.seek(foff)
     old = f.read(8)
     print('old bytes:', old.hex())
@@ -59,7 +74,9 @@ def main():
         f.seek(foff)
         nb = f.read(8)
         print('new bytes:', nb.hex())
-        assert nb == PATCH
+        if nb != PATCH:
+            f.close()
+            fail('patch did not stick', 1)
         print('PATCHED UIScreen _boundingPathUtilities -> mov w0,#0; ret in', path)
     else:
         print('first word', hex(w), 'is not a known prologue; refusing')
