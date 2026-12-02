@@ -1,11 +1,22 @@
 # IPSW → image wizard — design note (M3, build-order step 7)
 
-Status: design note. This is the last open step of the runner prototype
-(`docs/LAUNCHER-UI.md` build order): the first-run screen that turns the
+Status: implemented in the runner prototype (`tools/sweet-runner-ui.py`,
+"Wizard" button, `RunnerModel` wizard methods, 158 checks in
+`tools/test_sweet_runner_ui.py`). This is the last prototype step of
+the `docs/LAUNCHER-UI.md` build order: the first-run screen that turns the
 user's own IPSW into a bootable image on their Windows machine, then lands
-on the main window. No code yet — the decisions below are what the wizard
+on the main window. The decisions below are what the wizard
 implements, in this order, and the stop rules say when it must refuse
 instead of guessing.
+
+Two steps have no standalone tool yet, so the wizard reports them as
+"no tool yet" instead of running them: the dmg extract and the DSC
+patch are both inline Python in rootfs.yml — extracting them into
+`tools/sweet-dmgs.py` and `tools/sweet-dsc-patch.py` is the next
+piece, and until then path A stops at the dmgs step. The WSL2
+prerequisite check is implemented but still unverified on the user's
+machine (it only runs on Windows), and the `--wsl-tools` checkout
+path must be set before any path-A step runs.
 
 ## What the wizard produces
 
@@ -160,9 +171,15 @@ for this note.
 
 1. Run the WSL2 prerequisite check on the user's machine
    (`hfsplus`, FUSE, loop mounts, `sudo`) — decides whether path A
-   is real or closed.
+   is real or closed. The check is implemented (`wizard_check_wsl`,
+   `sudo -n` so a password prompt fails instead of hanging) but
+   still unverified on the user's machine — it only runs on Windows.
 2. Confirm a `rootfs` image artifact exists (or dispatch rootfs.yml
    with `keep_image`) so path B has something to download.
-3. Implement the wizard UI in the runner (Tkinter prototype first,
-   WinUI 3 for v1.0) over the steps above.
+3. ~~Implement the wizard UI in the runner (Tkinter prototype first,
+   WinUI 3 for v1.0) over the steps above.~~ Done in the prototype
+   (`tools/sweet-runner-ui.py`, "Wizard" button, 158 checks in
+   `tools/test_sweet_runner_ui.py`); WinUI 3 for v1.0 still open.
+   Two steps (dmg extract, DSC patch) report "no tool yet" until
+   `tools/sweet-dmgs.py` and `tools/sweet-dsc-patch.py` exist.
 4. Decide whether image paths belong in `sweet-settings.py`.
