@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4; pinch gesture design note, W5; S2 mixed-mode stubs generated + CI check, S2; bridge install wired into rootfs.yml, W8)
+**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4; pinch gesture design note, W5; S2 mixed-mode stubs generated + CI check, S2; bridge install wired into rootfs.yml, W8; wallpaper-trim design note, S1)
 **Overall:** 30% (27 of 89 tasks done, 43 in progress)
 
 ## Recent results
@@ -124,7 +124,7 @@
 - [~] `-accel tcg,tb-size=4096`
 - [~] Own QEMU build with `-march=native` + LTO
 - [~] PGO build of QEMU
-- [~] Animation/wallpaper trimming defaults in the image
+- [~] Animation/wallpaper trimming defaults in the image (design note `docs/WALLPAPER-TRIM.md`, `1b62ff0a`; Reduce Motion + Reduce Transparency already in `tools/sweet-root-tweaks.py reduce_motion()`, unmeasured; solid-colour poster replacement still open — needs a booted guest)
 - [x] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps` (`tools/sweet-metrics.py`)
 - [x] First measured baseline table published in `docs/PERFORMANCE.md`
 
