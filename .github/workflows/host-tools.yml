@@ -391,7 +391,7 @@ jobs:
         run: python3 tools/test_sweet_mkpayload.py
       - name: Launcher tests (20 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_sweet_qemu.py
-      - name: Ring extract tests (21 checks, fake rings, no guest)
+      - name: Ring extract tests (23 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
       - name: Ring probe tests (16 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_ringprobe.py
