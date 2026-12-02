@@ -6,13 +6,14 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4; pinch gesture design note, W5; S2 mixed-mode stubs generated + CI check, S2; bridge install wired into rootfs.yml, W8; wallpaper-trim design note, S1; runner window skeleton prototype (Tkinter), M3; log bundle export button in the runner prototype, M3; QEMU fork imported (S3): qemu-vphone forked as ios-sweet-qemu at pin 74a7cda5, README pin + fork build workflow added, first build run 46824256103 in progress; Settings panel in the runner prototype, M3 step 2; Snapshots panel in the runner prototype, M3 step 3; first fork build run 46824256103 GREEN, S3 create item closed; on-screen keyboard folded into the runner prototype, M3 step 5; Windows smoke test GREEN on run 3 (QEMU 11.1.0); Files panel in the runner prototype, M3 step 6; IPSW wizard design note, M3 step 7; dynarmic vendored as a submodule in ios-sweet-qemu, S3; IPSW wizard UI in the runner prototype, M3 step 7; dmg extract tool (sweet-dmgs.py), M3; dmgs step wired into the IPSW wizard, M3 step 7; DSC patch tool (sweet-dsc-patch.py), M3; DSC step wired into the IPSW wizard, M3 step 7; dynarmic accel skeleton design note, S3; overlay rollback wired into the runner prototype, W7/M3; QEMU-log tail in the runner prototype, M3 step 4); host tool tests in CI, W9)
-**Overall:** 35% (32 of 91 tasks done, 46 in progress)
+**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4; pinch gesture design note, W5; S2 mixed-mode stubs generated + CI check, S2; bridge install wired into rootfs.yml, W8; wallpaper-trim design note, S1; runner window skeleton prototype (Tkinter), M3; log bundle export button in the runner prototype, M3; QEMU fork imported (S3): qemu-vphone forked as ios-sweet-qemu at pin 74a7cda5, README pin + fork build workflow added, first build run 46824256103 in progress; Settings panel in the runner prototype, M3 step 2; Snapshots panel in the runner prototype, M3 step 3; first fork build run 46824256103 GREEN, S3 create item closed; on-screen keyboard folded into the runner prototype, M3 step 5; Windows smoke test GREEN on run 3 (QEMU 11.1.0); Files panel in the runner prototype, M3 step 6; IPSW wizard design note, M3 step 7; dynarmic vendored as a submodule in ios-sweet-qemu, S3; IPSW wizard UI in the runner prototype, M3 step 7; dmg extract tool (sweet-dmgs.py), M3; dmgs step wired into the IPSW wizard, M3 step 7; DSC patch tool (sweet-dsc-patch.py), M3; DSC step wired into the IPSW wizard, M3 step 7; dynarmic accel skeleton design note, S3; overlay rollback wired into the runner prototype, W7/M3; QEMU-log tail in the runner prototype, M3 step 4); host tool tests in CI, W9; 750×1334 default panel profile design note, W4/S1)
+**Overall:** 35% (32 of 91 tasks done, 47 in progress)
 
 ## Recent results
 
 | When | Result | Evidence |
 | --- | --- | --- |
+| 2026-12-02 | Panel profile design prepared (W4/S1): `docs/PANEL-PROFILE.md` — the 750×1334 default is blocked on the guest-side surface (backboardd / SpringBoard): ADT canvas and DSC UIScreen patch are cleared by the Dec 1 experiment, the SweetFramebuffer default is still unseparated from the surface; the switch itself is one change (`sweet-settings.py` default → `750x1334`, launcher / mkadt / `sweetpanel` follow), with four booted-guest experiments to split the suspects and a stop rule (ship 1125×2436 default, 750×1334 opt-in, revisit when the fork-side console lands). All current defaults verified against repo HEAD (settings, `qemu-sweet.py`, `mkadt.py` all 1125×2436) | doc `8b5653b5` |
 | 2026-12-02 | Host tool tests in CI (W9): `.github/workflows/host-tools.yml` runs on push/PR touching `tools/**` — `py_compile` of every `tools/*.py`, plus the three committed suites (`test_sweet_dmgs.py` 30 checks, `test_sweet_dsc_patch.py` 29, `xvfb-run test_sweet_runner_ui.py` 188) — so a regression in a tool the runner shells out to can no longer ship silently; the suites had only ever run on the author's host. First run still to confirm the `python3-tk` + `xvfb` install on ubuntu-latest | workflow `9c1f51c1` |
 | 2026-12-02 | QEMU-log tail in the runner prototype (M3, LAUNCHER-UI.md build-order step 4 — the last open half of the step): "QEMU log" / "Serial log" buttons tail the last 50 lines of `<rundir>/qemu.log` / `<rundir>/serial.txt` into the log pane, "Errors only" keeps panic / error / fail / corrupt / unhandled lines; a missing log is reported instead of crashing, the tail reads at most the last 128 KiB; on-demand only, no background polling — the WinUI 3 window is still the v1.0 target | tool `2e478c20`, test `6d7a3466`, docs `87649ad4` |
 | 2026-12-01 | Viewer mouse input fixed — clicks now reach the guest | `0cdf917`, ring shows `SWEET INPUT: touch down` from the window |
@@ -137,7 +138,7 @@
 **Progress:**
 
 - [~] Kernel `sweet_panel=<W>x<H>` boot-arg + 750×1334 profile (patch 0097 written; **blocked**: FB still 1125x2436 — SweetFramebuffer default + DSC UIScreen patch also set the size)
-- [~] Default panel 750×1334 in the launcher/payload
+- [~] Default panel 750×1334 in the launcher/payload (design note `docs/PANEL-PROFILE.md`, `8b5653b5`; the switch is one settings-default change, blocked until the guest-side surface follows the profile)
 - [~] Viewer uses QEMU's own display path (drop the 11 MB/frame copy)
 - [x] `savevm`/`loadvm` + `--resume` switch (instant-on; `--resume` now picks the newest snapshot by itself)
 - [~] `-accel tcg,tb-size=4096`
@@ -222,7 +223,7 @@
 
 - [x] Framebuffer panel + host viewer
 - [~] QEMU TCG tuning (`tb-size`) (design note `docs/TCG-TUNING.md`, commit `7be96018`; `--tb-size` 4096 + MTTCG/smp/split-wx rationale and A/B plan recorded — still unmeasured in a booted guest. The 2 GiB ceiling is now **verified** from QEMU 11.1.3 source: 4096 is silently clamped to 2048 on x86-64, honoured on aarch64; the launcher passes the effective size and the A/B now tests 2048 vs 1024 on x86-64)
-- [ ] 750×1334 default profile
+- [~] 750×1334 default profile (design note `docs/PANEL-PROFILE.md`, `8b5653b5` — ADT canvas + DSC UIScreen patch cleared, guest-side surface is the remaining suspect; switch is one settings-default change once the surface follows; still unproven in a booted guest)
 - [~] Display path without per-frame copies
 - [ ] S2 mixed-mode libs
 - [ ] S3 dynarmic accel
@@ -306,12 +307,12 @@ Quick start + troubleshooting are tracked under M3 (done).
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 4 | 6 | 33% |
 | W3 Services | 1 | 3 | 5 | 20% |
-| W4 Graphics & performance | 1 | 3 | 7 | 14% |
+| W4 Graphics & performance | 1 | 4 | 7 | 14% |
 | W5 Input & UX | 2 | 4 | 6 | 33% |
 | W6 Builder & installer | 1 | 3 | 5 | 20% |
 | W7 Observability & recovery | 4 | 2 | 6 | 67% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 5 | 3 | 8 | 62% |
 | W10 Docs & release | 2 | 0 | 2 | 100% |
-| **TOTAL** | 32 | 46 | 91 | **35%** |
+| **TOTAL** | 32 | 47 | 91 | **35%** |
 <!-- progress:end -->
