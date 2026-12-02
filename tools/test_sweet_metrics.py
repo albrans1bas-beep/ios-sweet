@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-metrics.py (the W9 measurement tool).
+
+The metric gate and the rootfs smoke step both trust what this tool writes
+into metrics.json, and until now it had no suite at all. These checks pin
+the behaviour that matters:
+
+  * endpoint parsing: tcp:, unix: and the mon.txt file the launcher writes;
+  * touch events: panel pixels map onto the tablet range, down then up;
+  * the framebuffer fingerprint: identical content hashes the same, changed
+    content hashes differently, the lit fraction is 0% dark / 100% lit;
+  * save(): metrics.json merges across calls and a corrupt file resets
+    instead of crashing the run;
+  * the four subcommands against stubbed QMP/frames: watch finds content,
+    tap-latency measures the change, scroll-fps counts visual frames,
+    report prints the table — and each one fails loudly when nothing
+    changes instead of recording a number it never measured;
+  * the CLI end to end: `watch` against a fake QMP server over TCP.
+
+24 checks. No QEMU is needed: the QMP side is stubbed in-process or served by a fake
+server on TCP loopback, so the suite runs on Windows too (issue #2) — the
+only AF_UNIX in the tool is the unix: endpoint the launcher no longer
+passes on Windows.
+
+Run: python tools/test_sweet_metrics.py
+"""
+import argparse
+import importlib.util
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, 'sweet-metrics.py')
+
+spec = importlib.util.spec_from_file_location('sweet_metrics', TOOL)
+M = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(M)
+
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+
+
+class StubQmp:
+    """Records input-send-event calls; answers pmemsave by writing bytes."""
+
+    def __init__(self, pattern=b'\xff', fail_pmemsave=False):
+        self.pattern = pattern
+        self.fail_pmemsave = fail_pmemsave
+        self.events = []
+
+    def cmd(self, execute, **args):
+        if execute == 'pmemsave':
+            if self.fail_pmemsave:
+                return {'error': {'class': 'GenericError', 'desc': 'no fb'}}
+            with open(args['filename'], 'wb') as f:
+                f.write(self.pattern * args['size'])
+            return {'return': {}}
+        if execute == 'input-send-event':
+            self.events.append(args['events'])
+            return {'return': {}}
+        return {'return': {}}
+
+
+class ScriptedFrames:
+    """Frames whose grab() returns a script, then repeats the last frame."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.i = 0
+
+    def grab(self):
+        if self.i < len(self.script):
+            out = self.script[self.i]
+            self.i += 1
+        else:
+            out = self.script[-1]
+        return out
+
+
+class CountingFrames:
+    """Frames whose fingerprint changes on every grab (a live screen)."""
+
+    def __init__(self):
+        self.n = 0
+
+    def grab(self):
+        self.n += 1
+        return (self.n, 50.0)
+
+
+class StillFrames:
+    """Frames that never change (a hung guest)."""
+
+    def grab(self):
+        return (7, 0.0)
+
+
+def ns(**kw):
+    a = argparse.Namespace(outdir=kw.pop('outdir'), timeout=kw.pop('timeout', 5),
+                           poll=kw.pop('poll', 0.001), threshold=kw.pop('threshold', 12.0))
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def main():
+    # 1-4: endpoint parsing
+    check('parse_ep reads tcp:HOST:PORT',
+          M.parse_ep('tcp:127.0.0.1:4444') == ('tcp', '127.0.0.1', 4444))
+    check('parse_ep reads unix:PATH',
+          M.parse_ep('unix:/tmp/mon.sock') == ('unix', '/tmp/mon.sock'))
+    tmp = tempfile.mkdtemp()
+    with open(os.path.join(tmp, 'mon.txt'), 'w') as f:
+        f.write('tcp:127.0.0.1:9999\n')
+    check('parse_ep reads the mon.txt file the launcher writes',
+          M.parse_ep(tmp) == ('tcp', '127.0.0.1', 9999))
+    try:
+        M.parse_ep('not-an-endpoint')
+        check('parse_ep refuses garbage instead of guessing', False)
+    except SystemExit:
+        check('parse_ep refuses garbage instead of guessing', True)
+
+    # 5-7: touch events map panel pixels onto the tablet range
+    q = StubQmp()
+    M.touch(q, 562, 2380, True)
+    M.touch(q, 562, 2380, False)
+    x0 = int(562 * M.AXIS_MAX / 1124)
+    y0 = int(2380 * M.AXIS_MAX / 2435)
+    ev = q.events[0]
+    check('touch scales x onto the tablet range',
+          ev[0]['data']['value'] == x0, f'got {ev[0]["data"]["value"]} want {x0}')
+    check('touch scales y onto the tablet range',
+          ev[1]['data']['value'] == y0, f'got {ev[1]["data"]["value"]} want {y0}')
+    check('touch sends down then up on device sweetgpu',
+          q.events[0][2]['data']['down'] is True
+          and q.events[1][2]['data']['down'] is False
+          and all(e[0]['type'] == 'abs' for e in q.events)
+          and len(q.events) == 2)
+
+    # 8-12: the framebuffer fingerprint and lit fraction
+    outdir = tempfile.mkdtemp()
+    dark = M.Frames(StubQmp(pattern=b'\x00'), outdir, width=4, rows=80)
+    fp1, lit1 = dark.grab()
+    fp2, lit2 = dark.grab()
+    check('a dark framebuffer is 0% lit', lit1 == 0.0, f'lit={lit1}')
+    check('identical content hashes the same', fp1 == fp2, f'{fp1} vs {fp2}')
+    lit = M.Frames(StubQmp(pattern=b'\xff'), outdir, width=4, rows=80)
+    fp3, lit3 = lit.grab()
+    check('a lit framebuffer is 100% lit', lit3 == 100.0, f'lit={lit3}')
+    check('changed content hashes differently', fp3 != fp1)
+    broken = M.Frames(StubQmp(fail_pmemsave=True), outdir, width=4, rows=80)
+    check('a failed pmemsave returns no frame instead of a stale one',
+          broken.grab() == (None, 0.0))
+
+    # 13-14: save() merges and survives a corrupt metrics.json
+    outdir = tempfile.mkdtemp()
+    M.save(outdir, 'home_s', 12.5, 's')
+    M.save(outdir, 'tap_ms', 9700.0, 'ms')
+    data = json.load(open(os.path.join(outdir, 'metrics.json')))
+    check('save() merges metrics across calls',
+          data['home_s']['value'] == 12.5 and data['tap_ms']['value'] == 9700.0)
+    with open(os.path.join(outdir, 'metrics.json'), 'w') as f:
+        f.write('{not json')
+    M.save(outdir, 'home_s', 9.0, 's')
+    data = json.load(open(os.path.join(outdir, 'metrics.json')))
+    check('save() resets a corrupt metrics.json instead of crashing',
+          data == {'home_s': {'value': 9.0, 'unit': 's', 'at': data['home_s']['at']}})
+
+    # 15-16: report prints the table, and fails with no metrics
+    outdir = tempfile.mkdtemp()
+    try:
+        M.cmd_report(ns(outdir=outdir), None, None)
+        check('report with no metrics exits instead of printing an empty table', False)
+    except SystemExit:
+        check('report with no metrics exits instead of printing an empty table', True)
+    M.save(outdir, 'home_s', 12.5, 's')
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        M.cmd_report(ns(outdir=outdir), None, None)
+    check('report prints the saved metric as a table row',
+          '| home_s | 12.50 s |' in buf.getvalue(), buf.getvalue().strip().splitlines()[-1])
+
+    # 17-18: watch finds content, and times out on a dark screen
+    outdir = tempfile.mkdtemp()
+    M.cmd_watch(ns(outdir=outdir, timeout=5, threshold=12.0, poll=0.001),
+                None, ScriptedFrames([(1, 0.0), (2, 60.0)]))
+    data = json.load(open(os.path.join(outdir, 'metrics.json')))
+    check('watch records home_s when the screen gets content',
+          'home_s' in data and data['home_s']['value'] >= 0)
+    outdir = tempfile.mkdtemp()
+    try:
+        M.cmd_watch(ns(outdir=outdir, timeout=0.05, threshold=12.0, poll=0.001),
+                    None, StillFrames())
+        check('watch times out on a screen that never lights up', False)
+    except SystemExit:
+        check('watch times out on a screen that never lights up', True)
+
+    # 19-20: tap-latency measures the change, and fails when nothing changes
+    outdir = tempfile.mkdtemp()
+    M.cmd_tap(ns(outdir=outdir, x=562, y=400, panel_w=1125, timeout=5, poll=0.001),
+              StubQmp(), ScriptedFrames([(1, 0.0), (2, 60.0)]))
+    data = json.load(open(os.path.join(outdir, 'metrics.json')))
+    check('tap-latency records tap_ms when the screen changes after the tap',
+          'tap_ms' in data and data['tap_ms']['value'] >= 0)
+    try:
+        M.cmd_tap(ns(outdir=tempfile.mkdtemp(), x=562, y=400, panel_w=1125,
+                    timeout=0.05, poll=0.001), StubQmp(), StillFrames())
+        check('tap-latency fails when the tap changes nothing', False)
+    except SystemExit:
+        check('tap-latency fails when the tap changes nothing', True)
+
+    # 21-22: scroll-fps counts visual frames, and fails on a still screen
+    outdir = tempfile.mkdtemp()
+    M.cmd_scroll(ns(outdir=outdir, x0=562, y0=1800, x1=562, y1=600,
+                    panel_w=1125, timeout=5, poll=0.001),
+                 StubQmp(), CountingFrames())
+    data = json.load(open(os.path.join(outdir, 'metrics.json')))
+    check('scroll-fps records a frame rate while the screen moves',
+          'scroll_fps' in data and data['scroll_fps']['value'] > 0)
+    try:
+        M.cmd_scroll(ns(outdir=tempfile.mkdtemp(), x0=562, y0=1800, x1=562, y1=600,
+                       panel_w=1125, timeout=0.05, poll=0.001),
+                     StubQmp(), StillFrames())
+        check('scroll-fps fails when the swipe changes nothing', False)
+    except SystemExit:
+        check('scroll-fps fails when the swipe changes nothing', True)
+
+    # 23: --help exits 0 before any QMP connection is attempted
+    r = subprocess.run([sys.executable, TOOL, '--help'],
+                       capture_output=True, text=True, timeout=60)
+    check('--help exits 0 without a guest', r.returncode == 0)
+
+    # 24: CLI end to end — `watch` against a fake QMP server over TCP
+    fake = FakeQmpServer()
+    fake.start()
+    outdir = tempfile.mkdtemp()
+    try:
+        r = subprocess.run([sys.executable, TOOL, '--mon', f'tcp:127.0.0.1:{fake.port}',
+                            '--outdir', outdir, '--poll', '0.01', '--timeout', '5',
+                            'watch'], capture_output=True, text=True, timeout=60)
+        data = json.load(open(os.path.join(outdir, 'metrics.json'))) if r.returncode == 0 else {}
+        check('CLI watch against a fake QMP server records home_s',
+              r.returncode == 0 and 'home_s' in data,
+              f'rc={r.returncode} {r.stderr.strip()[:80]}')
+    finally:
+        fake.close()
+
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+class FakeQmpServer(threading.Thread):
+    """Minimal QMP: greeting, capabilities, pmemsave writing a lit frame."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind(('127.0.0.1', 0))
+        self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+
+    def run(self):
+        try:
+            conn, _ = self.srv.accept()
+        except OSError:
+            return
+        f = conn.makefile('rw')
+        f.write(json.dumps({'QMP': {'version': {}, 'capabilities': []}}) + '\n')
+        f.flush()
+        while True:
+            line = f.readline()
+            if not line:
+                return
+            msg = json.loads(line)
+            ex = msg.get('execute')
+            if ex == 'qmp_capabilities':
+                f.write(json.dumps({'return': {}}) + '\n')
+            elif ex == 'pmemsave':
+                args = msg['arguments']
+                with open(args['filename'], 'wb') as out:
+                    out.write(b'\xff' * args['size'])
+                f.write(json.dumps({'return': {}}) + '\n')
+            else:
+                f.write(json.dumps({'return': {}}) + '\n')
+            f.flush()
+
+    def close(self):
+        self.srv.close()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
