@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8)
-**Overall:** 29% (25 of 87 tasks done, 40 in progress)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10)
+**Overall:** 29% (26 of 89 tasks done, 40 in progress)
 
 ## Recent results
 
@@ -87,6 +87,7 @@
 | 2026-12-02 | Clipboard host commands prepared (W5): `tools/sweetctl.py` gained `clip-set TEXT` and `clip-get [--out FILE]` over the framed bridge (text travels in the frame header, `clip-get` prints or writes the exact bytes with `--out`); both ping first and exit 2 while the bridge does not answer, exit 1 on a helper error, matching `launch`/`install`. Tested locally (16 checks against a fake framed bridge: set/get round-trip incl. quotes/newlines/unicode, empty clipboard, helper errors, no-socket exit 2) and against the real `sweetbridge.c` host-test build (clip round-trip through the actual helper). Still unproven in a booted guest: whether a root daemon can write the `UIPasteboard` (see `docs/GUEST-BRIDGE.md`); drag-and-drop `file-put` host side still open | tool `ff695769` |
 | 2026-12-02 | Log bundle wired into the CI smoke (W7): rootfs.yml 'Stage and compress artifacts' now copies `qemu-out/metrics.json` into `stage-logs/` and runs `tools/sweet-log-bundle.py --rundir stage-logs --out stage-logs/log-bundle.zip`, so one zip (logs + screenshots + metrics + MANIFEST.txt) rides inside the existing `rootfs-logs` artifact for a single-download diagnosis of a failed run; the step never fails the build (empty stage prints a note and continues). Tested locally (YAML parses; stubbed stage yields a zip with MANIFEST.txt + metrics.json + screenshots, empty stage exits 0) | workflow `776eb5fe` |
 | 2026-12-02 | CI smoke bridge ping gate prepared (W8 rung 2, checklist item 5, report-only stage): rootfs.yml smoke now attaches `--bridge`, pings with `sweetctl ping` while QEMU is alive (before `wait $QPID`), writes `qemu-out/bridge-ping.txt` (`answered` / `no-answer` / `no-channel`) and never fails the build; the Metric gate step records `bridge_ping` in `metrics.json` (a string value, so the gate skips it). Tested locally (14 checks: no channel, a fake framed bridge answering, a listener that never answers — the 10 s ping timeout bounds the wait — plus the real Metric-gate block and the gate itself). Promote to a failing gate once the helper is installed and answering in a booted guest | workflow (rootfs.yml) + doc `docs/GUEST-BRIDGE.md` |
+| 2026-12-02 | Per-track performance expectations prepared (W10): `docs/PERFORMANCE-EXPECTATIONS.md` — targets vs measured per track (A/S1–S4, B, H) from the PLAN-V2 §5 ladder, the measured baseline (boot 2280 s, tap 9700 ms, app launch 18.9 s), and honest limits (no GPU on x86, no pinch, no B/C numbers until a boot test runs). Every number verified against PLAN-V2, `docs/PERFORMANCE.md` and `docs/metrics-baseline.json` before push; targets are labelled targets per the §7 no-projections rule | doc `561ce1a8` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -248,6 +249,15 @@
 - [~] Metric gates (fail on >20 % regression)
 - [~] Nightly 60-min soak
 
+## W10 Docs & release
+
+**Progress:**
+
+- [x] Per-track performance expectations (`docs/PERFORMANCE-EXPECTATIONS.md`: targets vs measured per track A/S1–S4, B, H; honest limits — no GPU on x86, no pinch, no B/C numbers until a boot test runs)
+- [ ] Legal notice
+
+Quick start + troubleshooting are tracked under M3 (done).
+
 ---
 
 ## Summary
@@ -269,5 +279,6 @@
 | W7 Observability & recovery | 4 | 2 | 6 | 67% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 25 | 40 | 87 | **29%** |
+| W10 Docs & release | 1 | 0 | 2 | 50% |
+| **TOTAL** | 26 | 40 | 89 | **29%** |
 <!-- progress:end -->
