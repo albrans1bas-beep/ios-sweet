@@ -5,6 +5,7 @@
   sweet-input.py [--mon ...] swipe X1 Y1 X2 Y2 [--steps N] [--ms M]
   sweet-input.py [--mon ...] long-press X Y [--hold SECS]
   sweet-input.py [--mon ...] back
+  sweet-input.py [--mon ...] home
   sweet-input.py [--mon ...] key home|power|volumeup|volumedown
 
 Pinch is NOT here on purpose: the virtio-tablet path carries one pointer,
@@ -12,15 +13,55 @@ so a two-finger pinch cannot be expressed through input-send-event.
 It needs multi-touch support in the guest input driver first (W5 open
 question), not a second sequential swipe pretending to be a pinch.
 
+Measured on live7 (kernel p0097b, 1125x2436 panel) — a fast short swipe
+is silently ignored by SpringBoard:
+
+  gesture | sent as                              | guest reaction
+  tap     | down, 50 ms, up                      | works everywhere
+  swipe   | 16 steps x 12 ms                     | ignored
+  swipe   | 30 steps x 30 ms                     | ignored
+  swipe   | 60 steps x 45 ms (562,2380->562,400) | Home gesture fires
+  swipe   | same distance, from y=2150           | ignored: must start
+          |                                      | at the very bottom edge
+
+That is why the defaults are the slow values: --ms 45, and steps scaled
+with distance. A default that silently does nothing is worse than a
+slow default — the user concludes the UI is frozen (40 minutes on
+live7, and a retracted NOTES.md entry). Anyone who measured something
+faster can still pass --steps/--ms explicitly.
+
 Coordinates are panel pixels (1080x2400). The guest side is patch 0082:
 qemu-sweet.py attaches virtio-tablet-device/virtio-keyboard-device and the
 kernel polls them, so QEMU's input layer reaches backboardd's HID services.
 Without --mon the endpoint is read from OUTDIR/mon.txt (default D:\\ios\\run\\out).
 """
-import argparse, importlib.util, os, re, sys, time
+import argparse, importlib.util, math, os, re, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AXIS_MAX = 0x7fff
+
+# The working gesture, measured (see the table in the docstring). The
+# Home gesture only fires from the very bottom edge, slow and stepped.
+SWIPE_MS_DEFAULT = 45
+SWIPE_STEPS_MIN = 12
+SWIPE_STEPS_DIVISOR = 25
+HOME_GESTURE = (562, 2380, 562, 400, 60, 45)
+
+
+def default_steps(x1, y1, x2, y2):
+    """Steps for a swipe of this distance: slow enough for SpringBoard
+    to see it, scaled so short drags stay quick. The 1980 px home drag
+    gets 79 steps; anything under 300 px gets the 12-step minimum."""
+    dist = int(math.hypot(x2 - x1, y2 - y1))
+    return max(SWIPE_STEPS_MIN, dist // SWIPE_STEPS_DIVISOR)
+
+
+def resolve_swipe(steps, ms, x1, y1, x2, y2):
+    """Effective (steps, ms) for a swipe: explicit flags win, otherwise
+    the slow defaults. Kept as a function so the test suite can assert
+    the defaults match the documented constants."""
+    return (steps if steps is not None else default_steps(x1, y1, x2, y2),
+            ms if ms is not None else SWIPE_MS_DEFAULT)
 
 
 def load_qemu_sweet():
@@ -88,10 +129,21 @@ class Touch:
         time.sleep(hold)
         self.send([{'type': 'btn', 'data': {'down': False, 'button': 'left'}}])
 
-    def back(self, steps=12, ms=16):
+    def back(self, steps=None, ms=None):
         # Edge-back: swipe in from the left edge at mid-height, the
-        # gesture iOS uses to go back in navigation stacks.
-        self.swipe(0, self.panel_h // 2, 300, self.panel_h // 2, steps, ms)
+        # gesture iOS uses to go back in navigation stacks. It used to
+        # hard-code 12 steps x 16 ms — the same fast values SpringBoard
+        # silently ignores — so it now takes the same slow defaults as
+        # swipe (12 steps x 45 ms for its 300 px distance).
+        y = self.panel_h // 2
+        steps, ms = resolve_swipe(steps, ms, 0, y, 300, y)
+        self.swipe(0, y, 300, y, steps, ms)
+
+    def home(self):
+        # The measured Home gesture, whole: bottom edge to mid-screen,
+        # 60 steps x 45 ms. One call so the CI gate, the runner and any
+        # scripted demo never re-derive it.
+        self.swipe(*HOME_GESTURE)
 
     def key(self, qcode):
         r = self.sess[1]('send-key', keys=[{'type': 'qcode', 'data': qcode}],
@@ -101,7 +153,14 @@ class Touch:
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        epilog='Measured on live7 (1125x2436): 16 steps x 12 ms ignored, '
+               '30 steps x 30 ms ignored, 60 steps x 45 ms from the very '
+               'bottom edge (562,2380 -> 562,400) fires the Home gesture; '
+               'starting at y=2150 instead of y=2380 is ignored. A fast '
+               'short swipe is silently ignored by SpringBoard, so the '
+               'defaults are the slow values: --ms 45 and steps scaled '
+               'with distance (max(12, distance // 25)).')
     ap.add_argument('--mon', help='QMP endpoint (default: OUTDIR/mon.txt)')
     ap.add_argument('--device', default='sweetgpu',
                     help='QMP device id to inject into: the graphics device that owns a '
@@ -110,8 +169,11 @@ def main():
     ap.add_argument('--outdir', default=r'D:\ios\run\out')
     ap.add_argument('--panel', metavar='WxH', default='1125x2436',
                     help='panel geometry, must match the sweetpanel boot-arg')
-    ap.add_argument('--steps', type=int, default=12)
-    ap.add_argument('--ms', type=int, default=16, help='delay between swipe points')
+    ap.add_argument('--steps', type=int, default=None,
+                    help='swipe steps (default: auto, scaled with distance: '
+                         'max(12, distance // 25))')
+    ap.add_argument('--ms', type=int, default=None,
+                    help='delay between swipe points in ms (default 45)')
     sub = ap.add_subparsers(dest='cmd', required=True)
     t = sub.add_parser('tap')
     t.add_argument('x', type=int)
@@ -125,6 +187,7 @@ def main():
     lp.add_argument('--hold', type=float, default=0.8,
                     help='seconds held down (default 0.8; iOS needs ~0.5)')
     sub.add_parser('back')
+    sub.add_parser('home', help='the measured Home gesture: 562,2380 -> 562,400, 60 steps, 45 ms')
     k = sub.add_parser('key')
     k.add_argument('qcode')
     a = ap.parse_args()
@@ -138,14 +201,18 @@ def main():
         print(f'tap {a.x},{a.y}')
         touch.tap(a.x, a.y)
     elif a.cmd == 'swipe':
-        print(f'swipe {a.x1},{a.y1} -> {a.x2},{a.y2} in {a.steps} steps')
-        touch.swipe(a.x1, a.y1, a.x2, a.y2, a.steps, a.ms)
+        steps, ms = resolve_swipe(a.steps, a.ms, a.x1, a.y1, a.x2, a.y2)
+        print(f'swipe {a.x1},{a.y1} -> {a.x2},{a.y2} in {steps} steps x {ms} ms')
+        touch.swipe(a.x1, a.y1, a.x2, a.y2, steps, ms)
     elif a.cmd == 'long-press':
         print(f'long-press {a.x},{a.y} hold {a.hold}s')
         touch.long_press(a.x, a.y, a.hold)
     elif a.cmd == 'back':
         print('back (edge swipe from the left edge)')
         touch.back(a.steps, a.ms)
+    elif a.cmd == 'home':
+        print('home (edge swipe 562,2380 -> 562,400, 60 steps x 45 ms)')
+        touch.home()
     else:
         print(f'key {a.qcode}')
         touch.key(a.qcode)
