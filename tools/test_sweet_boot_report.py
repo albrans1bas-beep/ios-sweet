@@ -240,6 +240,10 @@ def main():
     check('an empty log says no milestones and still exits 0',
           r.returncode == 0 and 'no boot milestones found' in r.stdout,
           f'rc={r.returncode}')
+    check('report text is pure ASCII (issue #7: em dash rendered as ? on '
+          'a Windows console)',
+          r.returncode == 0 and all(ord(c) < 128 for c in r.stdout),
+          'non-ASCII in: ' + repr(r.stdout[:120]))
 
     # 25: case-insensitive matching
     r = run_cli(['-'], stdin_text='darwin kernel version 21.0.0\nsweet virtio: panel 1125x2436\n')
@@ -336,7 +340,7 @@ def main():
     check('a panic buried in the dropped middle is not counted',
           d['counts']['panics'] == 0,
           f"panics={d['counts']['panics']} (the line is at ~100 MB, "
-          f"outside the window — documented, not hidden)")
+          f"outside the window - documented, not hidden)")
     try:
         import resource
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
