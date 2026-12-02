@@ -312,8 +312,12 @@ jobs:
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
             "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1"
           mkdir -p qemu-out
+          # #1: --overlay so the boot writes through a qcow2 overlay:
+          # savevm needs qcow2 (a raw disk cannot hold an internal
+          # snapshot), and the base image stays pristine for the gate
+          # job, which downloads it as the overlay's backing file.
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
-            --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img \
+            --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
             --gpu --input both --smp 2 --bridge --fail-on-panic > qemu-out/smoke.log 2>&1 &
           QPID=$!
@@ -355,6 +359,33 @@ jobs:
                 sleep 5
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 60 --ms 45 swipe 562 2380 562 400 || true
                 sleep 25
+                # #1: snapshot point. The gate resumes from a snapshot
+                # taken after unlock, on the home screen, with Settings
+                # never launched -- the state test-guest-m0.py enforces
+                # with its 20:45 home band. Save it here, before the
+                # Settings tap below, and only when the probe says we
+                # are in that band; a snapshot taken at any other moment
+                # makes the cold-launch assertion meaningless
+                # (FAIL-warm). One attempt per pass: pass 1 usually runs
+                # before the guest reaches the home screen, so pass 2
+                # gets the second chance. sweet-runner.py snapshot-save
+                # pauses the guest first and resumes it after, so the
+                # tap drive below is unaffected.
+                if [ -z "$SNAPSHOT_TAKEN" ]; then
+                  LIT=$(python3 tools/sweet-latency.py --mon "$MON" --probe 2>/dev/null | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1)
+                  echo "snapshot-point probe: lit ${LIT:-?}% (home band 20-45%)"
+                  if [ -n "$LIT" ] && python3 -c "import sys; sys.exit(0 if 20 <= float('$LIT') <= 45 else 1)"; then
+                    if python3 tools/sweet-runner.py --mon "$MON" snapshot-save resume1; then
+                      echo "SNAPSHOT_TAKEN=1" >> "$GITHUB_ENV"
+                      SNAPSHOT_TAKEN=1
+                      echo "snapshot resume1 saved -- the gate can resume from this run"
+                    else
+                      echo "snapshot-save failed -- continuing the smoke without a snapshot"
+                    fi
+                  else
+                    echo "not in the home band -- no snapshot this pass"
+                  fi
+                fi
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true   # Settings
                 sleep 25
                 python3 tools/sweet-latency.py --mon "$MON" --probe || true
@@ -459,6 +490,70 @@ jobs:
           grep -a 'SWEET EXIT:' sweetlog.txt | awk '{print $8}' | sort | uniq -c | sort -rn | head -20 || true
           echo "--- host priv trace ---"
           grep -a 'SWEET SECTOK:\|SWEET MULTIUSER:' sweetlog.txt | head -40 || true
+
+      - name: Attach the boot overlay (qemu-nbd)
+        if: always() && !inputs.skip_smoke
+        run: |
+          # #1: the smoke boot now writes through a qcow2 overlay
+          # (qemu-out/rootfs-overlay.qcow2), so the post-boot state the
+          # diagnostics read -- mgprobe.txt, the gestalt cache, crash
+          # reports -- lives in the overlay, not the base image. Expose
+          # the overlay as a block device so the steps below mount the
+          # booted state instead of the pre-boot image. Everything reads
+          # it read-only: fsck runs -n and mounts run -o ro, so the
+          # overlay (and the resume1 snapshot inside it) is never
+          # modified by diagnostics. If NBD is unavailable on this
+          # runner the steps fall back to the base image and say so
+          # loudly -- a stale read is worse than a missing one only
+          # when it pretends to be fresh.
+          if [ ! -f qemu-out/rootfs-overlay.qcow2 ]; then
+            echo "no overlay file -- diagnostics read the base image"
+            exit 0
+          fi
+          sudo apt-get install -y qemu-utils 2>&1 | tail -1 || true
+          if sudo modprobe nbd max_part=16 2>/dev/null && sudo qemu-nbd --connect=/dev/nbd0 qemu-out/rootfs-overlay.qcow2; then
+            echo "POSTBOOT_IMG=/dev/nbd0" >> "$GITHUB_ENV"
+            echo "POSTBOOT_OPTS=ro,force" >> "$GITHUB_ENV"
+            echo "POSTBOOT_FSCK=-f -n" >> "$GITHUB_ENV"
+            echo "boot overlay attached at /dev/nbd0 (read-only diagnostics)"
+          else
+            echo "WARNING: qemu-nbd unavailable -- post-smoke diagnostics will read the PRE-BOOT base image, not the booted state"
+          fi
+
+      - name: Snapshot artifact key
+        if: always() && !inputs.skip_smoke && env.SNAPSHOT_TAKEN == '1'
+        run: |
+          # #1: name the snapshot artifact by everything that decides
+          # what it contains, so a kernel / rootfs / QEMU / payload
+          # change can never silently test an old image. The gate job
+          # downloads by this exact name and fails loudly on no match.
+          # The overlay's backing file is the base image, so the gate
+          # job must also download the ios-rootfs artifact and
+          # `qemu-img rebase -b` the overlay onto it before --resume.
+          ls -la qemu-out/rootfs-overlay.qcow2
+          if command -v qemu-img >/dev/null 2>&1; then
+            qemu-img snapshot -l qemu-out/rootfs-overlay.qcow2 || true
+            if ! qemu-img snapshot -l qemu-out/rootfs-overlay.qcow2 | grep -q 'resume1'; then
+              echo "WARNING: resume1 not in the overlay -- snapshot artifact will NOT be published"
+              echo "SNAPSHOT_TAKEN=" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          else
+            echo "WARNING: qemu-img not on PATH -- publishing on the strength of the save call alone"
+          fi
+          sudo chmod 644 qemu-out/rootfs-overlay.qcow2 || true
+          KERNEL_SHA=$(sha256sum kernel/kernel.development.sweet | cut -c1-12)
+          ROOTFS_SHA=$(sha256sum "$BIG"/rootfs.img | cut -c1-12)
+          PAYLOAD_SHA=$(sha256sum "$BIG"/payload.bin | cut -c1-12)
+          if [ "${{ inputs.qemu_vphone }}" = "true" ] && [ -d "$BIG/qemu-vphone" ]; then
+            QEMU_SHA=$(git -C "$BIG"/qemu-vphone rev-parse --short=12 HEAD)
+          else
+            QEMU_SHA=$(qemu-system-aarch64 --version 2>/dev/null | head -1 | sha256sum | cut -c1-12)
+          fi
+          SNAP_NAME="sweet-snapshot-${KERNEL_SHA}-${ROOTFS_SHA}-${QEMU_SHA}-${PAYLOAD_SHA}"
+          echo "SNAP_NAME=$SNAP_NAME" >> "$GITHUB_ENV"
+          echo "snapshot artifact: $SNAP_NAME"
+          echo "  kernel=$KERNEL_SHA rootfs=$ROOTFS_SHA qemu=$QEMU_SHA payload=$PAYLOAD_SHA"
 
       - name: Metric gate
         if: always() && !inputs.skip_smoke
@@ -590,8 +685,8 @@ jobs:
           EOF
           if [ ! -s sample-addrs.txt ]; then echo "no sample addresses"; exit 0; fi
           sudo mkdir -p /mnt/dsc
-          sudo fsck.hfsplus -fy "$BIG"/rootfs.img >/dev/null 2>&1 || true
-          sudo mount -o loop,force "$BIG"/rootfs.img /mnt/dsc || exit 0
+          sudo fsck.hfsplus ${POSTBOOT_FSCK:--fy} "${POSTBOOT_IMG:-$BIG/rootfs.img}" >/dev/null 2>&1 || true
+          sudo mount -o "${POSTBOOT_OPTS:-loop,force}" "${POSTBOOT_IMG:-$BIG/rootfs.img}" /mnt/dsc || exit 0
           trap 'sudo umount /mnt/dsc' EXIT
           CDIR=/mnt/dsc/System/Library/Caches/com.apple.dyld
           echo "--- cache dir ---"; sudo ls -la "$CDIR" | head -25 || true
@@ -629,8 +724,8 @@ jobs:
         if: always() && !inputs.skip_smoke
         run: |
           sudo mkdir -p /mnt/crash
-          sudo fsck.hfsplus -fy "$BIG"/rootfs.img >/dev/null 2>&1 || true
-          sudo mount -o loop,force "$BIG"/rootfs.img /mnt/crash || exit 0
+          sudo fsck.hfsplus ${POSTBOOT_FSCK:--fy} "${POSTBOOT_IMG:-$BIG/rootfs.img}" >/dev/null 2>&1 || true
+          sudo mount -o "${POSTBOOT_OPTS:-loop,force}" "${POSTBOOT_IMG:-$BIG/rootfs.img}" /mnt/crash || exit 0
           trap 'sudo umount /mnt/crash' EXIT
           DSC=/mnt/crash/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64
           [ -f "$DSC" ] || DSC=$(sudo find /mnt/crash -name 'dyld_shared_cache_arm64' -type f | head -1)
@@ -680,14 +775,14 @@ jobs:
       - name: fsck after boot
         if: always()
         run: |
-          fsck.hfsplus -f -n "$BIG"/rootfs.img 2>&1 | tail -30 | tee fsck-after.txt || true
+          fsck.hfsplus -f -n "${POSTBOOT_IMG:-$BIG/rootfs.img}" 2>&1 | tail -30 | tee fsck-after.txt || true
           echo "--- fsck-after ---"; tail -12 fsck-after.txt || true
 
       - name: Collect crash reports from the image
         if: always()
         run: |
           sudo mkdir -p /mnt/post
-          sudo mount -o ro,loop "$BIG"/rootfs.img /mnt/post || exit 0
+          sudo mount -o "${POSTBOOT_OPTS:-ro,loop}" "${POSTBOOT_IMG:-$BIG/rootfs.img}" /mnt/post || exit 0
           echo "--- LaunchServices state in the image ---"
           for d in /mnt/post/private/var/db/lsd \
                    /mnt/post/private/var/mobile/Library/Preferences/com.apple.MobileCoreServices; do
@@ -889,9 +984,14 @@ jobs:
           cp fsck-after.txt stage-logs/ 2>/dev/null || true
           cp /tmp/newest.ips stage-logs/crash-newest.ips 2>/dev/null || true
           cp "$BIG"/payload.bin "$BIG"/sweet-qemu.adt stage-logs/ 2>/dev/null || true
-          if [ "${{ inputs.keep_image }}" = "true" ]; then
+          # #1: gzip the image for hand-off when asked -- and whenever a
+          # snapshot was taken, because the snapshot artifact's overlay
+          # needs this image as its backing file in the gate job.
+          if [ "${{ inputs.keep_image }}" = "true" ] || [ "$SNAPSHOT_TAKEN" = "1" ]; then
             # The smoke boot is SIGKILLed, so boot writes are unflushed: repair
             # the volume before it is handed to a local QEMU (no hfsprogs there).
+            # With --overlay the smoke no longer writes to the base image at
+            # all, so this is now a safeguard only, not a repair of boot damage.
             sudo fsck.hfsplus -f -y "$BIG"/rootfs.img || true
             # ...and drop the state that smoke boot half-wrote. SpringBoard
             # restores its UIKit saved-application state with
@@ -918,14 +1018,38 @@ jobs:
           python3 tools/sweet-log-bundle.py --rundir stage-logs --out stage-logs/log-bundle.zip || echo "log bundle not written (no log files staged)"
           ls -la stage-logs/log-bundle.zip 2>/dev/null || true
           ls -la "$BIG"/rootfs.img.gz stage-logs 2>/dev/null || ls -la stage-logs
+          # #1: release the overlay device now that the diagnostics are
+          # done; the snapshot artifact upload below reads the file.
+          [ -n "$POSTBOOT_IMG" ] && sudo qemu-nbd --disconnect "$POSTBOOT_IMG" 2>/dev/null || true
 
+      # #1: the image rides along whenever a snapshot was taken, not
+      # only when keep_image is set -- the snapshot artifact is an
+      # overlay, and the gate job needs its backing file to resume it.
+      # (path uses env.BIG: the image is gzipped wherever the big
+      # volume landed, /mnt/heavy or /home/runner/heavy.)
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.keep_image
+        if: always() && (inputs.keep_image || env.SNAPSHOT_TAKEN == '1')
         with:
           name: ios-rootfs
-          path: /mnt/heavy/rootfs.img.gz
+          path: ${{ env.BIG }}/rootfs.img.gz
           retention-days: 3
           if-no-files-found: warn
+
+      # #1: the snapshot artifact. The gate job downloads this exact
+      # name (kernel + rootfs + QEMU + payload shas) and fails loudly
+      # when there is no match, never falling back to a stale snapshot.
+      # It rides with the ios-rootfs artifact above: the overlay's
+      # backing file is the base image, so the gate job rebases the
+      # overlay onto its downloaded copy before --resume. Retention is
+      # short (3 days, like the image); superseded snapshots are pruned
+      # the way tools/sweet-artifact-prune.py prunes rootfs images.
+      - uses: actions/upload-artifact@v4
+        if: always() && env.SNAPSHOT_TAKEN == '1' && env.SNAP_NAME != ''
+        with:
+          name: ${{ env.SNAP_NAME }}
+          path: qemu-out/rootfs-overlay.qcow2
+          retention-days: 3
+          if-no-files-found: error
 
       # No continue-on-error here on purpose: on 2026-12-02 the logs upload
       # failed with "Artifact storage quota has been hit" while the step
