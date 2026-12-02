@@ -1,9 +1,13 @@
 # Regenerate 0096: on a dead-port eat, log the message size and a 16-byte hex
 # dump of the body so the message can be identified offline.
 import difflib
+import os
 
 path = 'D:/ios/buildtree/xnu/osfmk/ipc/ipc_kmsg.c'
-src = open(path, encoding='utf-8', errors='replace').read().split('\n')
+try:
+    src = open(path, encoding='utf-8', errors='replace').read().split('\n')
+except OSError:
+    raise SystemExit('cannot read ' + path) from None
 
 NL = chr(92) + 'n'
 
@@ -71,5 +75,6 @@ new[j2 + 1:j2 + 1] = ins2
 diff = difflib.unified_diff(src, new, 'a/osfmk/ipc/ipc_kmsg.c',
     'b/osfmk/ipc/ipc_kmsg.c', lineterm='', n=3)
 out = 'xnu/patches/0096-sweet-ipc-inactive-eat-trace.patch'
+os.makedirs(os.path.dirname(out), exist_ok=True)
 open(out, 'w', encoding='utf-8', newline='\n').write('\n'.join(diff) + '\n')
 print('regenerated', out)
