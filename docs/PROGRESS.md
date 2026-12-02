@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (guest bridge design note for W8 rung 2)
+**Last updated:** 2026-12-02 (`--net` flag for W2 networking)
 **Overall:** 26% (22 of 86 tasks done, 34 in progress)
 
 ## Recent results
@@ -69,6 +69,7 @@
 | 2026-12-02 | App-exec check wired into the smoke as the M0 gate (W9): the rootfs.yml smoke step now runs `tools/sweet-app-check.py sweetlog.txt --app Preferences` instead of only grepping for `exec Preferences`; on a full run (secs ≥ 2400, where the tap drive runs) a missing touch or exec fails the build, on a short smoke it only reports. Tested locally (YAML parses; extracted gate snippet exits 0 with the chain, 1 without it on a full run, 0 on a short run) | workflow `1aedf3f3` |
 | 2026-12-02 | Soak report wired into the smoke as the R8 verdict (W9): rootfs.yml now runs `tools/sweet-soak-report.py` on the ring dump + QEMU log after the Metric gate step; on a full 3600 s soak a panic, HFS+ damage, daemon spiral or short coverage fails the build, on shorter runs it only reports. Also fixed the tool to read `soak_s` from the `{value, unit}` metrics shape the gate step writes (it only accepted a bare number, so the coverage check was silently skipped) and the gate step now records `soak_s`. Tested locally (YAML parses; gate snippet writes soak_s; clean soak passes, panic fails a full soak and only reports on a short run) | tool `4bf522b8`, workflow `2ab6b508` |
 | 2026-12-02 | Guest bridge design prepared (W8 rung 2): `docs/GUEST-BRIDGE.md` — one `sweetbridge` helper (`/usr/local/bin/sweetbridge`, C/arm64e like `mgprobe`) serving `launch`/`install`/`ping` plus the W5 clipboard and file-drop commands over a single virtio-console channel (`org.sweet.bridge`, QEMU chardev socket at `OUTDIR/bridge.sock`); reconciles the two protocol sketches by deciding on length-prefixed frames everywhere (clipboard note wins, `sweetctl bridge_call` to be updated when rung 2 lands), so `install` can stream the bundle instead of base64-ing it. Records the QEMU-side flags, the launchd install via `sweet-root-tweaks.py`, the signing question shared with `sweetgestalthelp` (not solved twice), and the stop rule (one kernel-patch attempt for enumeration, then ship QMP-only control). Also corrects the clipboard note: gestalt stays a separate Mach XPC service, only the helper binary/install/signing is shared | doc `bdc24350` |
+| 2026-12-02 | Networking flag prepared (W2): `tools/qemu-sweet.py --net` attaches `qemu-xhci` + `usb-net` on `-netdev user` (guest 10.0.2.15, no host setup), so iOS's AppleUSBEthernet can bind it as ue0 — the approach-1 device from `docs/VIRTIO-NET.md`; no `hostfwd` yet. Tested locally with a stubbed QEMU (device lines present with `--net`, absent without it). Still unverified in a booted guest: whether the adapter binds and Safari loads a page | tool `825780cd`; doc `f56f608c` |
 
 ---
 
