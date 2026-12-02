@@ -1,0 +1,9 @@
+Copyright (c) 2026 Mohamed Ahmed. All rights reserved.
+
+The code in this repository (albrans1bas-beep/ios-sweet) is proprietary.
+Nobody may use, copy, modify, distribute, or sublicense it, in whole or
+in part, without the express written permission of the copyright holder.
+
+This does not change the licences of third-party components used by the
+project; see docs/LICENSING.md for the component table (the QEMU fork
+is GPLv2, dynarmic is BSD-0, lzfse is BSD-3, apfs-fuse is GPLv2).
