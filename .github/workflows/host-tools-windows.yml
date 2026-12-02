@@ -32,23 +32,6 @@ jobs:
         run: |
           python -c "import platform,sys;print(platform.platform());print(sys.version)"
 
-      - name: put bash on PATH
-        shell: pwsh
-        run: |
-          # tools/mkiosroot.sh and the usb-net launcher are shell scripts, and
-          # their suites run them through bash/sh.  Git ships bash on the runner
-          # but does not put it on PATH, so those suites failed with
-          # FileNotFoundError instead of testing anything (15 checks in the
-          # first sweep).  Windows 11 also has C:\Windows\System32\bash.exe
-          # (WSL), which is the wrong bash - Git's comes first on purpose.
-          $gitBash = "C:\Program Files\Git\bin"
-          if (Test-Path "$gitBash\bash.exe") {
-            "$gitBash" | Out-File -Append -Encoding ascii $env:GITHUB_PATH
-            Write-Host "added $gitBash to PATH"
-          } else {
-            Write-Host "no Git bash on this runner; shell-script suites will be skipped"
-          }
-
       - name: run every suite (headless sweep)
         shell: pwsh
         run: |
@@ -56,7 +39,7 @@ jobs:
           # failing on Windows while passing on Linux CI, and a job that runs two
           # of them cannot see that.
           # Git's bash must come FIRST: GITHUB_PATH appends, and
-          # C:\Windows\System32ash.exe (WSL) would otherwise win and cannot
+          # C:\Windows\System32bash.exe (WSL) would otherwise win and cannot
           # run a script that lives at a Windows path.  Run 46968262546 showed
           # the 13 mkiosroot checks still failing with bash "on PATH".
           $gitBash = "C:/Program Files/Git/bin"
