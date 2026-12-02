@@ -40,6 +40,18 @@ Checks:
  13. a usb-net attached through --extra-args counts as a NIC too — the
      escape hatch is how the binding test itself is run, so it must not
      print a notice that is not true.
+ 14. the default run records log_max_mb 64 and log_rotations 0 in
+     result.json; --max-log 0 records 0;
+ 15. a negative cap is refused (exit 2);
+ 16. rotate_log() moves a too-big qemu.log to qemu.log.1 through a
+     stubbed QMP session, in logfile order, folding what QEMU wrote to
+     the temp file in the switch window into the rotated log;
+ 17. rotate_log() returns False and leaves the log alone when QMP
+     errors or refuses the connection — a failed rotation never raises;
+ 18. end to end: a fake QEMU that stays up, serves QMP on the monitor
+     socket and grows qemu.log past 1 MB is rotated once by the launcher
+     loop under --max-log 1 (result.json says so, qemu.log.1 holds the
+     old bytes).
 
 Run: python tools/test_sweet_qemu.py
 """
@@ -120,14 +132,120 @@ class FakeQemu:
         return out
 
 
-def run_launcher(tmp, fake, extra, outname='out'):
+def run_launcher(tmp, fake, extra, outname='out', secs='1'):
     payload = os.path.join(tmp, 'payload.bin')
     with open(payload, 'wb') as fh:
         fh.write(fake_payload())
     outdir = os.path.join(tmp, outname)
-    r = subprocess.run([sys.executable, TOOL, payload, outdir, '--secs', '1'] + extra,
-                       capture_output=True, text=True, env=fake.env, timeout=60)
+    r = subprocess.run([sys.executable, TOOL, payload, outdir, '--secs', secs] + extra,
+                       capture_output=True, text=True, env=fake.env, timeout=120)
     return r, outdir
+
+
+FAKE_QEMU_SLEEPING = '''#!/usr/bin/env python3
+"""Stay up, serve QMP on the monitor socket, grow qemu.log past 1 MB.
+
+The launcher only rotates a log it can see growing while QEMU runs, so
+this fake (unlike FAKE_QEMU) has to live through --secs: it parses -D
+and -qmp out of its argv, writes 1.1 MB to the log path at startup, then
+answers QMP until killed. human-monitor-command replies are recorded
+in FAKE_QEMU_CMDS_LOG; pmemsave writes size zero bytes to the file.
+"""
+import json, os, socket, sys, time
+
+argv = sys.argv[1:]
+log_path = argv[argv.index('-D') + 1]
+qmp_arg = argv[argv.index('-qmp') + 1]
+sock_path = qmp_arg[len('unix:'):].split(',server,nowait')[0]
+cmds_log = os.environ['FAKE_QEMU_CMDS_LOG']
+with open(log_path, 'wb') as fh:
+    fh.write(b'Taking exception 5 [IRQ] on CPU 0\\n' * 40000)  # ~1.1 MB
+srv = socket.socket(socket.AF_UNIX)
+srv.bind(sock_path)
+srv.listen(5)
+srv.settimeout(0.5)
+while True:
+    try:
+        conn, _ = srv.accept()
+    except socket.timeout:
+        continue
+    f = conn.makefile('rw')
+    f.write(json.dumps({'QMP': {'version': {'qemu': {'major': 11,
+              'minor': 1, 'micro': 0}, 'package': 'fake'},
+              'capabilities': []}}) + '\\n')
+    f.flush()
+    for line in f:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get('execute') == 'qmp_capabilities':
+            f.write(json.dumps({'return': {}}) + '\\n')
+        elif msg.get('execute') == 'human-monitor-command':
+            cmd = msg.get('arguments', {}).get('command-line', '')
+            with open(cmds_log, 'a') as fh:
+                fh.write(cmd + '\\n')
+            f.write(json.dumps({'return': ''}) + '\\n')
+        elif msg.get('execute') == 'pmemsave':
+            args = msg.get('arguments', {})
+            with open(args['filename'], 'wb') as fh:
+                fh.write(b'\\0' * args['size'])
+            f.write(json.dumps({'return': {}}) + '\\n')
+        else:
+            f.write(json.dumps({'return': {}}) + '\\n')
+        f.flush()
+    conn.close()
+'''
+
+
+class FakeQemuSleeping(FakeQemu):
+    """A qemu-system-aarch64 that stays up and serves QMP (see above)."""
+
+    def __init__(self, tmp):
+        super().__init__(tmp)
+        self.cmds = os.path.join(tmp, 'cmds.log')
+        path = os.path.join(self.bindir, 'qemu-system-aarch64')
+        with open(path, 'w') as fh:
+            fh.write(FAKE_QEMU_SLEEPING)
+        os.chmod(path, 0o755)
+        self.env['FAKE_QEMU_CMDS_LOG'] = self.cmds
+
+    def commands(self):
+        try:
+            with open(self.cmds) as fh:
+                return [ln for ln in fh.read().splitlines() if ln.strip()]
+        except OSError:
+            return []
+
+
+class StubSession:
+    """A qmp_session stand-in: records logfile commands, answers ''."""
+
+    def __init__(self, fail_first=False, refuse=False):
+        self.commands = []
+        self.fail_first = fail_first
+        self.refuse = refuse
+
+    def __call__(self, mon):
+        if self.refuse:
+            raise ConnectionRefusedError('fake QMP server is down')
+
+        class Sock:
+            def close(self):
+                pass
+
+        def call(execute, **args):
+            cmd = args.get('command-line', '')
+            self.commands.append(cmd)
+            if self.fail_first:
+                return {'error': {'class': 'GenericError', 'desc': 'nope'}}
+            if cmd.startswith('logfile ') and cmd.endswith('qemu.log.rot'):
+                # QEMU writes a line to the temp file in the switch window
+                with open(cmd[len('logfile '):], 'ab') as fh:
+                    fh.write(b'window\n')
+            return {'return': ''}
+
+        return Sock(), call
 
 
 def main():
@@ -280,6 +398,92 @@ def main():
               'guest has no network device' not in r6.stderr
               and result6.get('network') == 'usb-net',
               f'network={result6.get("network")!r}')
+
+        # 14: the log cap is recorded; the default is 64 MB, 0 disables it,
+        # and a negative cap is refused (issue #7)
+        check('default run records log_max_mb 64 and log_rotations 0',
+              result.get('log_max_mb') == 64
+              and result.get('log_rotations') == 0,
+              f'result={result!r}')
+        r7, outdir7 = run_launcher(tmp, fake, ['--max-log', '0'], 'out-nolog')
+        result7 = {}
+        try:
+            result7 = json.load(open(os.path.join(outdir7, 'result.json')))
+        except (OSError, ValueError):
+            pass
+        check('--max-log 0 records log_max_mb 0 and never rotates',
+              result7.get('log_max_mb') == 0
+              and result7.get('log_rotations') == 0,
+              f'result7={result7!r}')
+        r8, _ = run_launcher(tmp, fake, ['--max-log', '-1'], 'out-neglog')
+        check('--max-log -1 is refused (exit 2)',
+              r8.returncode == 2 and '--max-log needs MB >= 0' in r8.stderr,
+              f'rc={r8.returncode}')
+
+        # 15: rotate_log() through a stubbed QMP session — the real helper,
+        # no guest, no socket
+        logdir = os.path.join(tmp, 'rotate-unit')
+        os.makedirs(logdir)
+        with open(os.path.join(logdir, 'qemu.log'), 'wb') as fh:
+            fh.write(b'old log\n')
+        stub = StubSession()
+        ok = mod.rotate_log('unused-mon', logdir, session_fn=stub)
+        rotated = b''
+        try:
+            rotated = open(os.path.join(logdir, 'qemu.log.1'), 'rb').read()
+        except OSError:
+            pass
+        check('rotate_log moves qemu.log to qemu.log.1 in logfile order, '
+              'folding the switch-window line in',
+              ok and rotated == b'old log\nwindow\n'
+              and not os.path.exists(os.path.join(logdir, 'qemu.log'))
+              and not os.path.exists(os.path.join(logdir, 'qemu.log.rot'))
+              and stub.commands == [
+                  f'logfile {logdir}/qemu.log.rot',
+                  f'logfile {logdir}/qemu.log'],
+              f'rotated={rotated!r} commands={stub.commands!r}')
+
+        # 16: rotate_log() never raises and never touches the log when
+        # QMP fails — a failed rotation is the old behaviour, not a crash
+        logdir2 = os.path.join(tmp, 'rotate-fail')
+        os.makedirs(logdir2)
+        with open(os.path.join(logdir2, 'qemu.log'), 'wb') as fh:
+            fh.write(b'stays\n')
+        stub_fail = StubSession(fail_first=True)
+        ok_fail = mod.rotate_log('unused-mon', logdir2, session_fn=stub_fail)
+        stub_down = StubSession(refuse=True)
+        ok_down = mod.rotate_log('unused-mon', logdir2, session_fn=stub_down)
+        kept = open(os.path.join(logdir2, 'qemu.log'), 'rb').read()
+        check('rotate_log returns False and leaves the log alone on a QMP '
+              'error and on a refused connection',
+              ok_fail is False and ok_down is False and kept == b'stays\n'
+              and not os.path.exists(os.path.join(logdir2, 'qemu.log.1')),
+              f'fail={ok_fail} down={ok_down} kept={kept!r}')
+
+        # 17: end to end — a live fake QEMU growing qemu.log past 1 MB is
+        # rotated once by the launcher loop under --max-log 1
+        sleepy = FakeQemuSleeping(tmp)
+        r9, outdir9 = run_launcher(tmp, sleepy, ['--max-log', '1'],
+                                   'out-rotate', secs='6')
+        result9 = {}
+        try:
+            result9 = json.load(open(os.path.join(outdir9, 'result.json')))
+        except (OSError, ValueError):
+            pass
+        rotated9 = os.path.join(outdir9, 'qemu.log.1')
+        rotated9_size = (os.path.getsize(rotated9)
+                         if os.path.exists(rotated9) else -1)
+        cmds9 = sleepy.commands()
+        check('live run rotates qemu.log once past 1 MB (logfile, move, '
+              'logfile) and records it',
+              r9.returncode == 0 and result9.get('log_rotations') == 1
+              and result9.get('log_max_mb') == 1
+              and rotated9_size > 1024 * 1024
+              and cmds9 == [f'logfile {outdir9}/qemu.log.rot',
+                            f'logfile {outdir9}/qemu.log',
+                            'stop', 'info registers'],
+              f'rc={r9.returncode} result9={result9!r} '
+              f'rotated9={rotated9_size} cmds={cmds9!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
