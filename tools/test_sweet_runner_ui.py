@@ -386,6 +386,92 @@ check('keyboard without sweet-osk.py reports unavailable',
       and fake.cmds == [])
 ui.load_osk = _orig_load_osk
 
+# 30b. Host keys: off by default, toggle on, physical keys forward
+# as one short-lived sweet-keys.py call each.
+m, fake, logs = model(mon='tcp:127.0.0.1:5555')
+check('host keys are off by default',
+      m.host_keys is False)
+check('host key while off sends nothing and says nothing',
+      m.host_key('a', 'a') is None and fake.cmds == [])
+check('host keys toggle on reports it',
+      m.host_keys_toggle()
+      == 'host keys on — typing in this window goes to the guest'
+      and m.host_keys is True)
+check('host key a calls sweet-keys.py with a last',
+      m.host_key('a', 'a') == 'host key a'
+      and fake.cmds[-1][-1] == 'a')
+check('host key Return maps to ret',
+      m.host_key('Return') == 'host key ret'
+      and fake.cmds[-1][-1] == 'ret')
+check('host key BackSpace maps to backspace',
+      m.host_key('BackSpace') == 'host key backspace'
+      and fake.cmds[-1][-1] == 'backspace')
+check('host key Prior maps to pgup',
+      m.host_key('Prior') == 'host key pgup'
+      and fake.cmds[-1][-1] == 'pgup')
+check('host key Next maps to pgdn',
+      m.host_key('Next') == 'host key pgdn'
+      and fake.cmds[-1][-1] == 'pgdn')
+check('host key F5 maps to f5',
+      m.host_key('F5') == 'host key f5' and fake.cmds[-1][-1] == 'f5')
+check('host key Delete maps to delete',
+      m.host_key('Delete') == 'host key delete'
+      and fake.cmds[-1][-1] == 'delete')
+check('host key capital A goes as the capital',
+      m.host_key('A', 'A') == 'host key A'
+      and fake.cmds[-1][-1] == 'A')
+check('host key ! goes as the shifted symbol',
+      m.host_key('exclam', '!') == 'host key !'
+      and fake.cmds[-1][-1] == '!')
+check('host key ctrl+c goes as one combo call',
+      m.host_key('c', '\x03', 4) == 'host key ctrl+c'
+      and fake.cmds[-1][-1] == 'ctrl+c')
+check('host key alt+x goes as one combo call',
+      m.host_key('x', 'x', 8) == 'host key alt+x'
+      and fake.cmds[-1][-1] == 'alt+x')
+check('host key bare Shift_L sends nothing',
+      m.host_key('Shift_L') is None
+      and fake.cmds[-1][-1] == 'alt+x')
+check('host key unknown media key sends nothing',
+      m.host_key('XF86AudioPlay') is None
+      and fake.cmds[-1][-1] == 'alt+x')
+check('host key accented letter sends nothing',
+      m.host_key('eacute', 'é') is None
+      and fake.cmds[-1][-1] == 'alt+x')
+check('host keys toggle off stops forwarding again',
+      m.host_keys_toggle() == 'host keys off'
+      and m.host_keys is False
+      and m.host_key('a', 'a') is None)
+m, fake, logs = model(fail_on={'sweet-keys.py'})
+m.host_keys_toggle()
+check('failed host key says so in the status line',
+      m.host_key('a', 'a') == 'key failed — see the log pane')
+
+# 30c. The Host keys toggle in the window flips the model.
+# Needs a display; skipped headless.
+try:
+    import tkinter  # noqa: F401
+    _hk_model = ui.RunnerModel(run=FakeRun(), log=lambda l: None)
+    _hk_root = ui.build_window(_hk_model)
+    _hk_root.update()
+    _hk_bar = _hk_root.winfo_children()[0]
+    _hk_texts = [w.cget('text') for w in _hk_bar.winfo_children()]
+    check('window has a Host keys toggle', 'Host keys' in _hk_texts)
+    _hk_toggle = [w for w in _hk_bar.winfo_children()
+                  if w.cget('text') == 'Host keys'][0]
+    _hk_toggle.invoke()
+    _hk_root.update()
+    check('Host keys toggle turns forwarding on',
+          _hk_model.host_keys is True)
+    _hk_toggle.invoke()
+    _hk_root.update()
+    check('Host keys toggle turns forwarding off again',
+          _hk_model.host_keys is False)
+    _hk_root.destroy()
+except Exception as e:
+    print('SKIP - Host keys window test (no display):',
+          type(e).__name__, e)
+
 # 31. Real end-to-end: the model drives the REAL sweet-keys.py and
 # sweet-input.py against a fake QMP server (unix socket). Skipped
 # where AF_UNIX is unavailable. Needs sweet-keys.py, sweet-input.py
@@ -444,6 +530,10 @@ try:
     _real.keyboard_press('page-digits')
     _real.keyboard_press('!')
     _real.keyboard_press('hide')
+    _real.host_keys_toggle()
+    _real.host_key('a', 'a')
+    _real.host_key('Return')
+    _real.host_key('Delete')
     _qmp.stop_flag.set()
     _qmp.join(timeout=5)
     _sends = [m for m in _fake_qmp_received
@@ -464,6 +554,12 @@ try:
           _taps[0]['arguments']['events'][0]['data']['value'] == 16383
           and _taps[0]['arguments']['events'][1]['data']['value'] == 4037
           and _taps[1]['arguments']['events'][0]['data']['down'] is False)
+    check('real host key a sends qcode a',
+          _sends[-3]['arguments']['keys'] == [{'type': 'qcode', 'data': 'a'}])
+    check('real host key Return sends qcode ret',
+          _sends[-2]['arguments']['keys'] == [{'type': 'qcode', 'data': 'ret'}])
+    check('real host key Delete sends qcode delete',
+          _sends[-1]['arguments']['keys'] == [{'type': 'qcode', 'data': 'delete'}])
 except Exception as e:
     print('SKIP - fake-QMP end-to-end test:', type(e).__name__, e)
 
