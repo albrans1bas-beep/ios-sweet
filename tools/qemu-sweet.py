@@ -12,7 +12,7 @@ virt RAM starts at 0x40000000; with 4G it covers the phone's framebuffer
 After N seconds (or when the guest stops) it writes into OUTDIR:
   fb.png     the 1125x2436 framebuffer (what the phone screen would show)
   regs.txt   QEMU's view of CPU state
-  qemu.log   exceptions with ESR/FAR/ELR (-d int,guest_errors)
+  qemu.log   guest faults and unimplemented accesses (-d guest_errors,unimp)
 
 With --kernel KERNEL (the matching unstripped Mach-O), also decode the
 framebuffer using its iso_font into fb.txt and write result.json. This is a
@@ -582,7 +582,11 @@ def main():
         display_args += ['-device', 'virtio-gpu-pci,id=sweetgpu']
     cmd += display_args + [
            '-nodefaults', '-serial', f'file:{q_out}/serial.txt', '-qmp', mon_arg,
-           '-d', 'int,guest_errors,unimp', '-D', f'{out}/qemu.log', '-no-reboot',
+           # -d int is gone on purpose (issue #7): it logs every IRQ
+           # exception entry, and this guest takes interrupts constantly,
+           # so qemu.log grew 44 MB/min to 1.47 GB in one session.
+           # guest_errors,unimp still catch the faults that matter.
+           '-d', 'guest_errors,unimp', '-D', f'{out}/qemu.log', '-no-reboot',
            '-device', f'loader,file={out}/ram.bin,addr={phys_base:#x},force-raw=on',
            '-device', f'loader,file={out}/stub.bin,addr={STUB_PA:#x},force-raw=on',
            '-device', f'loader,addr={STUB_PA:#x},cpu-num=0']
