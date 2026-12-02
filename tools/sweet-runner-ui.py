@@ -839,6 +839,41 @@ class RunnerModel:
             return 'guest clipboard is empty'
         return 'pasted from guest'
 
+    # -- Limits panel (PLAN-V2 R11) --
+
+    @staticmethod
+    def limits():
+        """What this build cannot do yet, in plain words. The list is
+        the R11 section of docs/LEGAL-NOTICE.md, which is itself the
+        honest-limits section of docs/PERFORMANCE-EXPECTATIONS.md:
+        no GPU on x86, no pinch, no measured scroll/resume baseline,
+        no ARM-track numbers. It is a static list on purpose — a limit
+        leaves it only when the track that removes it lands and the
+        doc is updated first, so the window can never promise what
+        the docs do not."""
+        return [
+            'No GPU acceleration on x86 — the guest rasterises on '
+            'the CPU, so the panel stays small and animations are '
+            'trimmed.',
+            'No pinch gesture — the tablet path carries one pointer; '
+            'multi-touch needs a guest driver first.',
+            'Scroll fps and resume time have no measured baseline '
+            'yet — the metric gate skips them until one is published.',
+            'ARM64 Windows and ARM-host streaming numbers do not '
+            'exist yet — the ladder\u2019s later rows are targets, not '
+            'promises, until a boot test runs on those tracks.',
+        ]
+
+    def limits_text(self):
+        """The Limits panel text: one line per limit, plus the pointer
+        to the doc that owns the list."""
+        lines = ['What this build cannot do yet — stated honestly, '
+                 'current as of 2026-12-02:']
+        lines += ['- ' + item for item in self.limits()]
+        lines.append('The full per-track expectations are in '
+                     'docs/PERFORMANCE-EXPECTATIONS.md.')
+        return '\n'.join(lines)
+
     # -- IPSW wizard (LAUNCHER-UI.md build-order step 7) --
 
     @staticmethod
@@ -1694,6 +1729,26 @@ def build_window(model):
         wsl_check()
         do_ci_check()
 
+    def do_limits():
+        # PLAN-V2 R11: the window states what is not supported yet,
+        # from the model's static list (docs/LEGAL-NOTICE.md R11).
+        # Read-only text, no tool call — the list only changes when
+        # the doc does.
+        win = tk.Toplevel(root)
+        win.title('What is not supported yet')
+        tk.Label(win, text='What this build cannot do yet — stated '
+                 'honestly, current as of 2026-12-02:', anchor='w',
+                 wraplength=560, justify='left').pack(
+                     fill='x', padx=8, pady=(8, 4))
+        for item in model.limits():
+            tk.Label(win, text='- ' + item, anchor='w',
+                     wraplength=560, justify='left').pack(
+                         fill='x', padx=8, pady=2)
+        tk.Label(win, text='The full per-track expectations are in '
+                 'docs/PERFORMANCE-EXPECTATIONS.md.', anchor='w',
+                 wraplength=560, justify='left').pack(
+                     fill='x', padx=8, pady=(4, 8))
+
     play_btn.configure(command=do_play_pause)
     play_btn.pack(side='left', padx=2)
     tk.Button(bar, text='Reset', width=8, command=do_reset).pack(side='left', padx=2)
@@ -1709,6 +1764,7 @@ def build_window(model):
     tk.Button(bar, text='Files', width=8, command=do_files).pack(side='left', padx=2)
     tk.Button(bar, text='Settings', width=8, command=do_settings).pack(side='left', padx=2)
     tk.Button(bar, text='Wizard', width=8, command=do_wizard).pack(side='left', padx=2)
+    tk.Button(bar, text='Limits', width=8, command=do_limits).pack(side='left', padx=2)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
         fill='x', padx=8, pady=(0, 4))
@@ -1723,7 +1779,8 @@ def build_window(model):
              'sweet-keys.py via sweet-osk.py; Files panel over '
              'sweetctl.py file-put / clip-set / clip-get, gated on the '
              'guest bridge answering ping; IPSW wizard over gh + the '
-             'rootfs.yml build steps under WSL2.')
+             'rootfs.yml build steps under WSL2; Limits panel states '
+             'what is not supported yet (PLAN-V2 R11).')
     return root
 
 
@@ -1797,6 +1854,7 @@ def main():
         print('wizard steps ->',
               [(s['key'], s['state']) for s in model.wizard_steps()])
         print('wizard handoff ->', model.wizard_handoff())
+        print('limits ->', model.limits())
         print('reset ->', model.reset())
         return 0
 
