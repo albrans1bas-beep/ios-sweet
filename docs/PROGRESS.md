@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Boot report wired into rootfs.yml, W7; signing key fingerprint, W11)
-**Overall:** 28% (24 of 87 tasks done, 36 in progress)
+**Last updated:** 2026-12-02 (QEMU fork design note, S3; signing key fingerprint, W11)
+**Overall:** 28% (24 of 87 tasks done, 37 in progress)
 
 ## Recent results
 
@@ -76,6 +76,7 @@
 | 2026-12-02 | Release signing key fingerprint recorded (W11): the owner generated the signing key on his own machine; public fingerprint RSA 4096, key ID 43142DDDF524E033, fingerprint 9A433AEE78EDD38218A5C6B843142DDDF524E033, created 2026-12-02, expires 2046-11-27 — recorded in `docs/LICENSING.md` | doc `e89c972d` |
 | 2026-12-02 | Boot-time report wired into the smoke as the W7 verdict (W7): rootfs.yml now runs `tools/sweet-boot-report.py` on the ring dump + QEMU log after the Soak report step, printing the boot timeline (kernel start, panel, launchd, SpringBoard, first frame, first input, app exec) and quoting boot_to_home / tap_latency_ms / app_launch_s from metrics.json; on a full run (secs ≥ 2400) a panic line in the ring dump fails the build via --fail-on-panic, on a short smoke it only reports. Tested locally (YAML parses; extracted gate snippet exits 0 with a clean boot, 1 on a panic in a full run, 0 on a short run) | workflow `e6e40cae` |
 | 2026-12-02 | Boot-time report tool prepared (W7): `tools/sweet-boot-report.py` — turns a captured ring dump / QEMU log into a boot timeline (kernel start, panel, launchd, SpringBoard, first frame, first input, app exec) with per-file timestamps, durations between milestones, counts (touches, fb swaps, app execs, panics) and stall warnings for gaps >= 300 s; --json for CI, --fail-on-panic, --metrics reports boot_to_home / tap_latency_ms / app_launch_s. Tested locally on stubbed logs (untimestamped ring, timestamped QEMU log with a 400 s stall flagged, stdin + --json, panic exit 1, missing file and bad metrics exit 2) | tool `d1b75ec4` |
+| 2026-12-02 | QEMU fork design prepared (S3): `docs/QEMU-FORK.md` — import `YahiaAngelo/qemu-vphone` branch `vphone` (QEMU 10.2.2, `-M vresearch101`, `-cpu apple-gxf`, TCG work) pinned to commit `74a7cda5`, public GPLv2 repo, nettle ≥ 3.10 blocker solved by copying upstream CI's nettle-3.10.2 source build (Ubuntu 24.04 ships 3.9.1), CI plan copied from upstream `build.yaml`, `patches/sweet/` numbering with the RAM-framebuffer console first; repo creation itself is the next step | doc `aeedb16c` |
 | 2026-12-02 | Launcher UI design prepared (M3): `docs/LAUNCHER-UI.md` — one WinUI 3 window over the existing tools (display + transport bar + settings panel over `sweet-settings.py` + snapshots panel + log pane + one-click bundle export), drag-and-drop and clipboard gated on the `sweetbridge` helper, IPSW wizard reserved as the first-run screen, build order in 7 steps, stop rule that the window never re-implements a tool; every tool flag and subcommand name verified against the repo before push | doc `c5b3b8e5` |
 
 ---
@@ -120,7 +121,7 @@
 
 **Progress:**
 
-- [ ] Create `ios-sweet-qemu` repo from `qemu-vphone`
+- [~] Create `ios-sweet-qemu` repo from `qemu-vphone` (design note `docs/QEMU-FORK.md`: import procedure, nettle fix, CI plan, patch layout; repo creation itself is the next step)
 - [ ] Build it in CI (nettle ≥ 3.10 blocker cleared)
 - [ ] Vendor `dynarmic` (BSD-0) as a submodule
 - [ ] `accel/dynarmic` skeleton: guest memory + register mapping
@@ -249,7 +250,7 @@
 | M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
 | S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
 | S2 — mixed-mode shared libraries (milestone) | 1 | 1 | 5 | 20% |
-| S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
+| S3 — dynarmic accelerator (milestone) | 0 | 1 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
@@ -260,5 +261,5 @@
 | W7 Observability & recovery | 3 | 3 | 6 | 50% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 24 | 36 | 87 | **28%** |
+| **TOTAL** | 24 | 37 | 87 | **28%** |
 <!-- progress:end -->
