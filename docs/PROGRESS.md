@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10)
-**Overall:** 29% (26 of 89 tasks done, 40 in progress)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10)
+**Overall:** 30% (27 of 89 tasks done, 40 in progress)
 
 ## Recent results
 
@@ -88,6 +88,7 @@
 | 2026-12-02 | Log bundle wired into the CI smoke (W7): rootfs.yml 'Stage and compress artifacts' now copies `qemu-out/metrics.json` into `stage-logs/` and runs `tools/sweet-log-bundle.py --rundir stage-logs --out stage-logs/log-bundle.zip`, so one zip (logs + screenshots + metrics + MANIFEST.txt) rides inside the existing `rootfs-logs` artifact for a single-download diagnosis of a failed run; the step never fails the build (empty stage prints a note and continues). Tested locally (YAML parses; stubbed stage yields a zip with MANIFEST.txt + metrics.json + screenshots, empty stage exits 0) | workflow `776eb5fe` |
 | 2026-12-02 | CI smoke bridge ping gate prepared (W8 rung 2, checklist item 5, report-only stage): rootfs.yml smoke now attaches `--bridge`, pings with `sweetctl ping` while QEMU is alive (before `wait $QPID`), writes `qemu-out/bridge-ping.txt` (`answered` / `no-answer` / `no-channel`) and never fails the build; the Metric gate step records `bridge_ping` in `metrics.json` (a string value, so the gate skips it). Tested locally (14 checks: no channel, a fake framed bridge answering, a listener that never answers — the 10 s ping timeout bounds the wait — plus the real Metric-gate block and the gate itself). Promote to a failing gate once the helper is installed and answering in a booted guest | workflow (rootfs.yml) + doc `docs/GUEST-BRIDGE.md` |
 | 2026-12-02 | Per-track performance expectations prepared (W10): `docs/PERFORMANCE-EXPECTATIONS.md` — targets vs measured per track (A/S1–S4, B, H) from the PLAN-V2 §5 ladder, the measured baseline (boot 2280 s, tap 9700 ms, app launch 18.9 s), and honest limits (no GPU on x86, no pinch, no B/C numbers until a boot test runs). Every number verified against PLAN-V2, `docs/PERFORMANCE.md` and `docs/metrics-baseline.json` before push; targets are labelled targets per the §7 no-projections rule | doc `561ce1a8` |
+| 2026-12-02 | Legal notice prepared (W10): `docs/LEGAL-NOTICE.md` — the short user-facing notice for the runner's About box and installer (not affiliated with Apple; no Apple software shipped, image built from the user's own IPSW; our code proprietary, all rights reserved; QEMU fork GPLv2 with written source offer; dynarmic BSD-0, lzfse BSD-3, apfs-fuse GPLv2; signed releases, key fingerprint 9A433AEE78EDD38218A5C6B843142DDDF524E033; no warranty; honest limits — no GPU on x86, no pinch, scroll/resume unmeasured, track B/C unmeasured). Every claim verified against `docs/LICENSING.md`, `docs/PERFORMANCE-EXPECTATIONS.md` and PLAN-V2 §2 before push; full licensing design stays in `docs/LICENSING.md` | doc `1a09c3b0` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -254,7 +255,7 @@
 **Progress:**
 
 - [x] Per-track performance expectations (`docs/PERFORMANCE-EXPECTATIONS.md`: targets vs measured per track A/S1–S4, B, H; honest limits — no GPU on x86, no pinch, no B/C numbers until a boot test runs)
-- [ ] Legal notice
+- [x] Legal notice
 
 Quick start + troubleshooting are tracked under M3 (done).
 
@@ -279,6 +280,6 @@ Quick start + troubleshooting are tracked under M3 (done).
 | W7 Observability & recovery | 4 | 2 | 6 | 67% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| W10 Docs & release | 1 | 0 | 2 | 50% |
-| **TOTAL** | 26 | 40 | 89 | **29%** |
+| W10 Docs & release | 2 | 0 | 2 | 100% |
+| **TOTAL** | 27 | 40 | 89 | **30%** |
 <!-- progress:end -->
