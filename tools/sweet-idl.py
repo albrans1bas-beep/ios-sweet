@@ -59,6 +59,7 @@ Exit codes: 0 generated (or --list/--check passed), 1 usage/IO error,
 """
 
 import argparse
+import os
 import re
 import sys
 
@@ -450,7 +451,7 @@ def main(argv=None):
                         for a in func.args)))
         return 0
 
-    text = gen_file(libs, args.idl)
+    text = gen_file(libs, os.path.basename(args.idl))
     if args.output:
         try:
             with open(args.output, "w", encoding="utf-8", newline="\n") as f:
