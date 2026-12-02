@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Soak report tool prepared)
-**Overall:** 26% (21 of 82 tasks done, 32 in progress)
+**Last updated:** 2026-12-02 (Licensing & packaging design prepared)
+**Overall:** 26% (21 of 82 tasks done, 33 in progress)
 
 ## Recent results
 
@@ -63,6 +63,7 @@
 | 2026-12-02 | Artifact storage quota fixed (W9): repo held 42.61 GiB, seven ~5.9 GiB `ios-rootfs` images from Nov 29; the rootfs-logs upload failed silently (`continue-on-error: true`), so runs `46771187791` / `46771389383` produced no screenshots or metrics. New `tools/sweet-artifact-prune.py` (dry-run default, keeps the newest image, prunes `rootfs-logs` older than 7 d, never touches xnu-kernel/buildtree) deleted the 6 superseded images, freeing 34.80 GiB; storage now 7.82 GiB. If the next rootfs run still uploads no logs, prune xnu-kernel/buildtree next | tool `7d7ddefc`; deleted artifacts `15332053946`, `15330176341`, `15328136074`, `15325216839`, `15322744555`, `15321264126` |
 | 2026-12-02 | Soak report tool prepared (W9): `tools/sweet-soak-report.py` judges a nightly soak against PLAN-V2 R8 — panic lines, HFS+ damage lines, daemon-spiral restarts (≥5 per service or ≥20 total), and coverage (soak_s ≥ 3600 s from metrics.json); --json for CI, exit 0 pass / 1 fail / 2 input error. Tested locally on stubbed logs (clean pass, panic/HFS/spiral/short-soak all fail correctly, missing file and bad metrics JSON exit 2) | commit `bdf71364` |
 | 2026-12-02 | Display path design prepared (W4): `docs/DISPLAY-PATH.md` — the guest draws into a fixed RAM framebuffer at `0x9c000000` (1125x2436 BGRA, ~11 MB/frame), so QEMU's own display cannot show it until a QEMU-side RAM-framebuffer console exists in the `ios-sweet-qemu` fork; recommended route is that console, guest virtio-gpu driver deferred to S3-adjacent work, mitigations (750x1334 panel, RGB565, 30 fps cap) meanwhile; the display console must stay because QMP pointer input routes through it | commit `dba20c2b` |
+| 2026-12-02 | Licensing & packaging design prepared (W11): `docs/LICENSING.md` — component licence table (QEMU fork + apfs-fuse GPLv2, dynarmic BSD-0, lzfse BSD-3, our code unlicensed — no LICENSE file in the repo yet, verified 404), GPLv2 written-offer mechanism via the separate `ios-sweet-qemu` repo, Apple-bits hard line (user IPSW only, never redistributed), checksums + signed artifacts, and a release audit checklist that gates any release; owner decisions open: licence for our code, signing key holder | commit `2f9791c7` |
 
 ---
 
@@ -125,7 +126,7 @@
 - [~] Snapshot management + reset-to-clean + rollback
 - [ ] Log bundle export (one click)
 - [~] Screenshot + drag-and-drop file (screenshot CLI done; drag-and-drop still open)
-- [ ] Packaging + installer + GPLv2 notices
+- [~] Packaging + installer + GPLv2 notices
 - [x] Quick start / troubleshooting docs
 
 ---
@@ -226,7 +227,7 @@
 | S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 1 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
-| M3 — v1.0 Windows product (milestone) | 1 | 3 | 8 | 12% |
+| M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
 | W3 Services | 1 | 1 | 5 | 20% |
@@ -235,5 +236,5 @@
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 21 | 32 | 82 | **26%** |
+| **TOTAL** | 21 | 33 | 82 | **26%** |
 <!-- progress:end -->
