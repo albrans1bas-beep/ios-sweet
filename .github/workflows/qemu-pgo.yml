@@ -1,0 +1,100 @@
+name: qemu-pgo
+
+# S1: PGO build of QEMU (PLAN-V2 S1, docs/PERFORMANCE.md section 2).
+# Two-stage profile-guided build: instrument, train on the TCG test
+# suite, rebuild with the profile.
+#
+# QEMU 11.1.3 has no built-in PGO switch (checked: no "pgo" in
+# configure or meson.build), so this uses GCC directly: -fprofile-
+# generate / -fprofile-use through --extra-cflags/--extra-ldflags.
+# The training workload is `make check-tcg`, which runs real guest
+# programs under TCG — the same code paths the iOS guest exercises.
+# No artifact upload: the repo's Actions storage quota is full (see
+# qemu-build.yml); the binary is for measurement, not release.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/qemu-pgo.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/qemu-pgo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config ninja-build python3 \
+            libglib2.0-dev libfdt-dev libpixman-1-dev zlib1g-dev \
+            libslirp-dev gcc-aarch64-linux-gnu
+
+      - name: Download QEMU 11.1.3
+        run: |
+          curl -fsSL -o qemu.tar.xz https://download.qemu.org/qemu-11.1.3.tar.xz
+          tar xf qemu.tar.xz
+          ls qemu-11.1.3/configure
+
+      - name: Stage 1 — instrumented build
+        working-directory: qemu-11.1.3
+        run: |
+          ./configure --target-list=aarch64-softmmu \
+            --enable-lto --disable-docs --disable-werror \
+            --extra-cflags="-march=native -O3 -fprofile-generate" \
+            --extra-cxxflags="-march=native -O3 -fprofile-generate" \
+            --extra-ldflags="-fprofile-generate"
+          make -j"$(nproc)"
+
+      - name: Train — TCG test suite
+        working-directory: qemu-11.1.3
+        run: |
+          # Training is a workload, not a gate: some tests may fail on the
+          # runner, but the profile data is still collected. The .gcda
+          # count below is the real check.
+          timeout 1500 make check-tcg || true
+          echo "profile files collected: $(find build -name '*.gcda' | wc -l)"
+          test "$(find build -name '*.gcda' | wc -l)" -gt 100
+
+      - name: Stage 2 — rebuild with the profile
+        working-directory: qemu-11.1.3
+        run: |
+          ./configure --target-list=aarch64-softmmu \
+            --enable-lto --disable-docs --disable-werror \
+            --extra-cflags="-march=native -O3 -fprofile-use -fprofile-correction" \
+            --extra-cxxflags="-march=native -O3 -fprofile-use -fprofile-correction" \
+            --extra-ldflags="-fprofile-use"
+          make -j"$(nproc)"
+          ls -la build/qemu-system-aarch64
+
+      - name: Smoke check
+        working-directory: qemu-11.1.3
+        run: |
+          ./build/qemu-system-aarch64 --version
+          file ./build/qemu-system-aarch64
+          timeout 10 ./build/qemu-system-aarch64 -M virt -cpu cortex-a76 \
+            -m 256 -nographic -display none -serial none || [ $? -eq 124 ]
+
+      - name: Measure — TCG test suite on the PGO binary
+        working-directory: qemu-11.1.3
+        run: |
+          # Wall time of the same training workload, now on the optimized
+          # binary. Compare with the stage-1 run above, not with the plain
+          # qemu-build binary (different machine, different day).
+          time timeout 1500 make check-tcg || true
+
+      - name: Record build output
+        working-directory: qemu-11.1.3
+        run: |
+          ls -lh build/qemu-system-aarch64
+          sha256sum build/qemu-system-aarch64
