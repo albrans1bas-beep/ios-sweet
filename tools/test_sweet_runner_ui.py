@@ -1149,6 +1149,126 @@ except Exception as e:
     print('SKIP - Wizard panel window test (no display):',
           type(e).__name__, e)
 
+# 48. Offline overlay rollback: one click in the Snapshots panel
+# rolls the overlay disk back to the newest snapshot (R9, W7) — the
+# recovery path when QEMU is stopped or wedged and QMP cannot help.
+_RB_OK = ('sweet-rollback: roll D:\\\\ios\\\\run\\\\out\\\\'
+          'rootfs-overlay.qcow2 back to snapshot \'after\'\n'
+          '  guest writes after \'after\' are discarded; the snapshot '
+          'itself is kept\n'
+          'sweet-rollback: D:\\\\ios\\\\run\\\\out\\\\rootfs-overlay.qcow2 '
+          "is back at 'after'\n"
+          '  next boot: qemu-sweet.py ... --overlay --loadvm after '
+          '(restores RAM too) or a plain boot from the rolled-back disk\n')
+m, fake, logs = model({'default': _RB_OK})
+m.paused = True
+check('overlay rollback runs sweet-rollback.py rollback --newest --force on the rundir',
+      m.overlay_rollback() == 'overlay rolled back to after — next boot: '
+      '--loadvm after (or --resume)'
+      and fake.cmds[0][1].endswith('sweet-rollback.py')
+      and fake.cmds[0][-5:] == ['--rundir', m.rundir, 'rollback',
+                                '--newest', '--force'])
+check('overlay rollback clears the paused flag', m.paused is False)
+m, fake, logs = model()
+m.confirm = lambda msg: False
+check('overlay rollback cancelled on No runs nothing and says so',
+      m.overlay_rollback() == 'overlay rollback cancelled'
+      and fake.cmds == [])
+m, fake, logs = model(
+    {'default': 'sweet-rollback: QEMU is still running for D:\\\\ios\\\\run\\\\out '
+                '— stop it first (sweet-runner.py shutdown, or kill the '
+                'QEMU process); rolling back a live image corrupts it\n'},
+    fail_on={'sweet-rollback.py'})
+check('overlay rollback refused while QEMU runs, naming the fix',
+      m.overlay_rollback() == 'overlay rollback refused — QEMU is still '
+      'running; stop it first')
+m, fake, logs = model(
+    {'default': 'sweet-rollback: D:\\\\ios\\\\run\\\\out\\\\'
+                'rootfs-overlay.qcow2 holds no snapshots\n'},
+    fail_on={'sweet-rollback.py'})
+check('overlay rollback with no snapshots says so',
+      m.overlay_rollback() == 'no snapshots to roll back to')
+m, fake, logs = model({'default': 'sweet-rollback: qemu-img snapshot -a failed\n'},
+                      fail_on={'sweet-rollback.py'})
+check('overlay rollback failure surfaces in the status line',
+      m.overlay_rollback() == 'overlay rollback failed — see the log pane')
+
+# 48b. The Snapshots panel opens even when the list fails (QEMU down),
+# so the offline rollback button stays reachable exactly when it is
+# needed. Needs a display; skipped headless.
+try:
+    import tkinter  # noqa: F401
+    _rb_model = ui.RunnerModel(
+        run=FakeRun({}, fail_on={'snapshot-list'}), log=lambda l: None)
+    _rb_root = ui.build_window(_rb_model)
+    _rb_root.update()
+    _rb_bar = _rb_root.winfo_children()[0]
+    _rb_btn = [w for w in _rb_bar.winfo_children()
+               if w.cget('text') == 'Snapshots'][0]
+    _rb_btn.invoke()
+    _rb_root.update()
+    _rb_tops = [w for w in _rb_root.winfo_children()
+                if w.winfo_class() == 'Toplevel']
+
+    def _rb_texts(widget):
+        out = []
+        for child in widget.winfo_children():
+            if child.winfo_class() in ('Button', 'Label'):
+                out.append(child.cget('text'))
+            out += _rb_texts(child)
+        return out
+
+    check('Snapshots panel opens with QEMU down',
+          len(_rb_tops) == 1 and _rb_tops[0].title() == 'Snapshots')
+    check('Snapshots panel offers the offline rollback button',
+          'Roll back overlay to newest snapshot' in _rb_texts(_rb_tops[0]))
+    _rb_root.destroy()
+except Exception as e:
+    print('SKIP - Snapshots offline-rollback window test (no display):',
+          type(e).__name__, e)
+
+# 48c. Real end-to-end: the model drives the REAL sweet-rollback.py
+# against a fake qemu-img on PATH. Needs sweet-rollback.py next to the
+# runner (it lives with it in tools/).
+try:
+    _rb_dir = tempfile.mkdtemp()
+    _rb_bin = os.path.join(_rb_dir, 'bin')
+    os.makedirs(_rb_bin)
+    _rb_rundir = os.path.join(_rb_dir, 'run')
+    os.makedirs(_rb_rundir)
+    open(os.path.join(_rb_rundir, 'rootfs-overlay.qcow2'), 'w').close()
+    _rb_marker = os.path.join(_rb_dir, 'rollback-called.txt')
+    _rb_fake_img = os.path.join(_rb_bin, 'qemu-img')
+    with open(_rb_fake_img, 'w') as f:
+        f.write('#!/usr/bin/env python3\n'
+                'import sys\n'
+                'if sys.argv[1:3] == ["snapshot", "-l"]:\n'
+                '    print("Snapshot list:")\n'
+                '    print("ID TAG VM SIZE DATE TIME VM CLOCK")\n'
+                '    print("1 after 123456 2026-12-02 09:00:00 00:00:00.000")\n'
+                'elif sys.argv[1:3] == ["snapshot", "-a"]:\n'
+                '    open(%r, "w").write(" ".join(sys.argv) + "\\n")\n'
+                'else:\n'
+                '    sys.exit(1)\n' % _rb_marker)
+    os.chmod(_rb_fake_img, 0o755)
+    _rb_old_path = os.environ.get('PATH', '')
+    os.environ['PATH'] = _rb_bin + os.pathsep + _rb_old_path
+    try:
+        _rb_real = ui.RunnerModel(rundir=_rb_rundir, outdir=_rb_rundir)
+        _rb_status = _rb_real.overlay_rollback()
+    finally:
+        os.environ['PATH'] = _rb_old_path
+    check('real sweet-rollback.py rolls back to the newest snapshot',
+          _rb_status == 'overlay rolled back to after — next boot: '
+          '--loadvm after (or --resume)')
+    check('real rollback called qemu-img snapshot -a after on the overlay',
+          os.path.isfile(_rb_marker)
+          and 'snapshot -a after' in open(_rb_marker).read()
+          and 'rootfs-overlay.qcow2' in open(_rb_marker).read())
+except Exception as e:
+    print('SKIP - real overlay-rollback end-to-end test:',
+          type(e).__name__, e)
+
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
 sys.exit(1 if failed else 0)
