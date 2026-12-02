@@ -12,7 +12,8 @@ name: host-tools
 # test_sweet_sandbox_review.py, test_sweet_latency.py,
 # test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py,
 # test_sweet_reset.py, test_sweet_runner.py,
-# test_sweet_crash.py, test_sweet_progress.py) only ever ran on the
+# test_sweet_crash.py, test_sweet_progress.py,
+# test_sweet_rollback.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -89,6 +90,15 @@ name: host-tools
 # PROGRESS.md files only, so it runs on Windows too. It also runs --check
 # against the real docs/PROGRESS.md, so a stale summary fails here as
 # well as in progress.yml.
+# The rollback suite pins the W7 rollback tool the same way: the
+# snapshot-list parsing (two-line header skipped, short lines
+# ignored, newest is the last row), the dry-run / --force contract,
+# --newest, the exit codes (1 usage / missing overlay or qemu-img,
+# 2 no snapshots or unknown name, 3 qemu-img failed, 4 QEMU still
+# running), the QEMU-alive probe over the mon.txt endpoint, and the
+# qemu-img lookup order (explicit --qemu-img, QEMU_IMG, PATH),
+# against a fake qemu-img and fake run dirs only, so it runs on
+# Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -165,3 +175,5 @@ jobs:
         run: python3 tools/test_sweet_crash.py
       - name: Progress tool tests (29 checks, fake PROGRESS.md files, no guest)
         run: python3 tools/test_sweet_progress.py
+      - name: Rollback tests (24 checks, fake qemu-img, no guest)
+        run: python3 tools/test_sweet_rollback.py
