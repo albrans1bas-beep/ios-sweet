@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Apply the SWEET bring-up changes to an iOS root made by tools/mkiosroot.sh.
 
-  sudo sweet-root-tweaks.py [--ls-preseed] MOUNTED_ROOT
+  sudo sweet-root-tweaks.py [--ls-preseed] [--install-bridge]
+      [--bridge-binary PATH] MOUNTED_ROOT
 
 MOUNTED_ROOT is the HFS+ image mounted read-write (Linux: run
 `fsck.hfsplus -fy` on the image, then `mount -t hfsplus -o loop,force`).
@@ -39,6 +40,25 @@ screen (image versions v8-v14 in NOTES.md):
                   so lsd / containermanagerd may skip creating them on
                   first boot. Unmeasured in a booted guest — if the daemon
                   ignores or rebuilds them, drop the flag.
+  bridge          W8 rung 2 (PLAN-V2 docs/GUEST-BRIDGE.md checklist item 4,
+                  opt-in with --install-bridge): install the compiled
+                  tools/sweetbridge helper at /usr/local/bin/sweetbridge
+                  (0755, root) plus a LaunchDaemon plist
+                  /Library/LaunchDaemons/com.sweet.bridge.plist and the
+                  matching entry in the compiled launchd cache
+                  (System/Library/xpc/launchd.plist, keyed by the exact
+                  plist path, the way mkiosroot.sh keys the mgprobe
+                  jobs). RunAtLoad only, no KeepAlive: the helper
+                  retries its device open internally (sleep 5, reopen)
+                  instead of exiting, so a launchd respawn storm is the
+                  thing to avoid, not the thing to ask for. The binary
+                  comes from --bridge-binary PATH (default: tools/
+                  sweetbridge next to this script, staged by CI the way
+                  tools/mgprobe is); a missing binary or a cache with no
+                  LaunchDaemons parent fails the run instead of shipping
+                  an image whose bridge job never runs. Unproven in a
+                  booted guest — the virtio-console /dev node is still
+                  unknown and the helper's Apple-only code is uncompiled.
 """
 import glob, os, plistlib, shutil, sys
 
@@ -53,6 +73,12 @@ KEPT_APPS = [
     ('Applications/MobileSafari.app', 'com.apple.mobilesafari'),
     ('Applications/PosterBoard.app', 'com.apple.PosterBoard'),
 ]
+
+# W8 rung 2 guest bridge (docs/GUEST-BRIDGE.md checklist item 4).
+BRIDGE_LABEL = 'com.sweet.bridge'
+BRIDGE_BIN_REL = 'usr/local/bin/sweetbridge'
+BRIDGE_PLIST_REL = 'Library/LaunchDaemons/com.sweet.bridge.plist'
+BRIDGE_CACHE_KEY = '/Library/LaunchDaemons/com.sweet.bridge.plist'
 
 
 def load(path):
@@ -234,6 +260,102 @@ def ls_preseed(root):
         print('ls-preseed: container', os.path.relpath(d, root))
 
 
+def find_daemons_parent(obj):
+    """Find the dict in the compiled launchd cache that holds the
+    LaunchDaemons jobs keyed by plist path (the dict that contains a
+    '/System/Library/LaunchDaemons/...' key whose value is a job dict
+    with a Label, the shape mkiosroot.sh matches for the mgprobe jobs).
+    Returns that dict, or None. The nesting is not assumed: the cache
+    is searched recursively, the way the mgprobe edit does."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if (isinstance(k, str) and k.startswith('/System/Library/LaunchDaemons/')
+                    and isinstance(v, dict) and isinstance(v.get('Label'), str)):
+                return obj
+        for v in obj.values():
+            found = find_daemons_parent(v)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = find_daemons_parent(v)
+            if found is not None:
+                return found
+    return None
+
+
+def install_bridge(root, binary=None):
+    """W8 rung 2, docs/GUEST-BRIDGE.md checklist item 4 (opt-in,
+    --install-bridge only).
+
+    Installs the compiled sweetbridge helper plus its launchd job, so
+    `sweetctl launch` / `install` can reach the guest without driving
+    the touchscreen:
+
+      * binary -> /usr/local/bin/sweetbridge, root:root 0755
+        (default source: tools/sweetbridge next to this script, staged
+        by CI the way tools/mgprobe is; --bridge-binary overrides it).
+      * LaunchDaemon plist -> /Library/LaunchDaemons/
+        com.sweet.bridge.plist, root:root 0644, RunAtLoad, no
+        KeepAlive (the helper retries its device open internally).
+      * the same job, keyed by its exact plist path, inserted into
+        the compiled launchd cache (System/Library/xpc/launchd.plist)
+        — launchd reads its job set from the cache, not the plists,
+        so a plist without a cache entry would never run (the lsd /
+        containermanagerd lesson in mkiosroot.sh).
+
+    Fails loudly instead of shipping a half-installed bridge: a
+    missing binary, a missing cache file, or a cache with no
+    LaunchDaemons parent all exit non-zero before anything is
+    written. Idempotent: re-running replaces the binary and updates
+    the one cache entry in place, never duplicating it.
+
+    Still unproven in a booted guest: the virtio-console /dev node
+    is unknown, the helper's Apple-only code is uncompiled, and
+    whether launchd picks up a /Library/LaunchDaemons job from the
+    cache is untested. If the job does not start, the fallback is
+    the mgprobe pattern — repurpose one free existing job instead of
+    adding a new cache entry.
+    """
+    if binary is None:
+        binary = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              'sweetbridge')
+    if not os.path.isfile(binary):
+        print(f'error: no compiled sweetbridge at {binary}; build '
+              'tools/sweetbridge.c on the macOS runner and stage it as '
+              'tools/sweetbridge first', file=sys.stderr)
+        sys.exit(1)
+    cache_path = os.path.join(root, 'System/Library/xpc/launchd.plist')
+    if not os.path.isfile(cache_path):
+        print(f'error: no compiled launchd cache at {cache_path}; the '
+              'bridge job has nowhere to go', file=sys.stderr)
+        sys.exit(1)
+    job = {'Label': BRIDGE_LABEL,
+           'ProgramArguments': ['/' + BRIDGE_BIN_REL],
+           'RunAtLoad': True}
+    cache = load(cache_path)
+    parent = find_daemons_parent(cache)
+    if parent is None:
+        print('error: no LaunchDaemons parent dict in the compiled '
+              'launchd cache; refusing to guess where the bridge job '
+              'belongs', file=sys.stderr)
+        sys.exit(1)
+    bin_dst = os.path.join(root, BRIDGE_BIN_REL)
+    os.makedirs(os.path.dirname(bin_dst), exist_ok=True)
+    shutil.copyfile(binary, bin_dst)
+    os.chown(bin_dst, 0, 0)
+    os.chmod(bin_dst, 0o755)
+    print('bridge binary', os.path.relpath(bin_dst, root))
+    plist_dst = os.path.join(root, BRIDGE_PLIST_REL)
+    os.makedirs(os.path.dirname(plist_dst), exist_ok=True)
+    save(plist_dst, dict(job), 0, 0, 0o644)
+    print('bridge plist', os.path.relpath(plist_dst, root))
+    parent[BRIDGE_CACHE_KEY] = dict(job)
+    st = os.stat(cache_path)
+    save(cache_path, cache, st.st_uid, st.st_gid, st.st_mode & 0o7777)
+    print('bridge job in compiled cache:', BRIDGE_CACHE_KEY)
+
+
 def saved_state(root):
     """Drop SpringBoard's UIKit saved-application state.
 
@@ -254,8 +376,25 @@ def saved_state(root):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != '--ls-preseed']
-    ls_preseed_flag = len(args) != len(sys.argv[1:])
+    argv = sys.argv[1:]
+    ls_preseed_flag = '--ls-preseed' in argv
+    install_bridge_flag = '--install-bridge' in argv
+    bridge_binary = None
+    args = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ('--ls-preseed', '--install-bridge'):
+            i += 1
+        elif a == '--bridge-binary' and i + 1 < len(argv):
+            bridge_binary = argv[i + 1]
+            i += 2
+        elif a.startswith('--bridge-binary='):
+            bridge_binary = a.split('=', 1)[1]
+            i += 1
+        else:
+            args.append(a)
+            i += 1
     if len(args) != 1 or not os.path.isdir(os.path.join(args[0], 'System/Library/xpc')):
         sys.exit(__doc__)
     root = args[0]
@@ -263,6 +402,8 @@ def main():
     containers(root)
     if ls_preseed_flag:
         ls_preseed(root)
+    if install_bridge_flag:
+        install_bridge(root, bridge_binary)
     activation(root)
     audio(root)
     motion_usage(root)
