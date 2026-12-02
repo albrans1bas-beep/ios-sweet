@@ -297,3 +297,5 @@ jobs:
         run: python3 tools/test_sweet_check_windows_baseline.py
       - name: XNU compile replay tests (30 checks, fake logs + fake buildtree, no guest)
         run: python3 tools/test_sweet_xnu_cc.py
+      - name: Export-set check tests (19 checks, fake xnu config + allsymbols, no guest)
+        run: python3 tools/test_sweet_check_exports.py
