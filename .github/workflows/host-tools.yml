@@ -28,7 +28,7 @@ name: host-tools
 # test_sweet_ringprobe.py, test_sweet_gen_patches.py,
 # test_sweet_usbnet.py, test_sweet_log_pull.py,
 # test_sweet_local_build_image.py, test_sweet_mkiosroot.py,
-# test_sweet_adt.py, test_sweet_mgprobe.py) only ever ran on the
+# test_sweet_adt.py, test_sweet_mgprobe.py, test_sweet_m0_gate.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -278,6 +278,16 @@ name: host-tools
 # value, a >64-byte blob, a non-printable value), the dump placeholder
 # mark, and the dump / unwrap CLI end to end — against fake trees and
 # fake IM4P files only, so it runs on Windows too.
+# The M0-gate suite pins the rootfs.yml wiring between the image job and
+# the m0-gate job the same way: the snapshot outputs, the shared SNAP_NAME
+# behind the upload name and the download name, the three artifact
+# downloads, the rebase and resume1 guard, the --overlay --resume launch
+# and the M0: PASS / M0: FAIL verdict — plus the launcher's resume
+# contract (a placed overlay is kept byte-identical, -loadvm carries the
+# newest snapshot) against a fake qemu-img and a fake QEMU. The gate has
+# never run (rootfs.yml is dispatch-only), so a rename in one job would
+# otherwise surface only after a whole dispatched run. The fake QEMU is a
+# shebang script, so this suite runs on ubuntu-latest here, not on Windows.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -410,3 +420,5 @@ jobs:
         run: python3 tools/test_sweet_adt.py
       - name: Guest probe tests (23 checks, static checks only, no guest)
         run: python3 tools/test_sweet_mgprobe.py
+      - name: M0 gate wiring tests (25 checks, fake QEMU + fake qemu-img, no guest)
+        run: python3 tools/test_sweet_m0_gate.py
