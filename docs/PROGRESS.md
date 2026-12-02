@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-01 (S1 started)
-**Overall:** 23% (19 of 82 tasks done, 30 in progress)
+**Last updated:** 2026-12-02 (S1 baseline published)
+**Overall:** 24% (20 of 82 tasks done, 29 in progress)
 
 ## Recent results
 
@@ -52,6 +52,7 @@
 | 2026-12-02 | Reachability stub design prepared (W2): `docs/REACHABILITY-STUB.md` — patch `SCNetworkReachabilityGetFlags` + `NWPathMonitor` in the DSC (same technique as the gestalt stand-in) to report Reachable / satisfied Wi-Fi path; only build it if the usb-net adapter refuses to bind, off by default behind a `sweet-root-tweaks.py` flag, pass criterion is "fails fast, never hangs" | commit `41cb5417` |
 | 2026-12-02 | Battery / thermal / power-source stub design prepared (W2): `docs/BATTERY-THERMAL-STUBS.md` — fixed answers (battery 100% / charging / AC, thermal nominal) from a tiny kernel patch publishing a fake `IOPMPowerSource`; DSC-patching the client daemons is the fallback, a QEMU-side PMIC is not now | commit `c31ba3e5` |
 | 2026-12-02 | Silent audio sink design prepared (W2): `docs/SILENT-AUDIO.md` — fake `IOAudioDevice` kernel patch whose engine discards samples (48 kHz stereo float); DSC-patching `coreaudiod` is the fallback, a QEMU-side audio device is rejected (iOS has no driver for it); `coreaudiod` spin still unmeasured, verify from the ring dump | commit `eb2c1059` |
+| 2026-12-02 | Measured baseline table published (S1): `docs/PERFORMANCE.md` gained a "Measured baseline" section mirroring `docs/metrics-baseline.json` exactly (boot_to_home 2280 s, tap_latency_ms 9700 ms, app_launch_s 18.9 s, panic/hfs 0) plus the four unmeasured metrics and the >20 % gate rule; values verified against the JSON before push | commit `abf4bda9` |
 | 2026-12-02 | Runner settings CLI prepared (W6): `tools/sweet-settings.py` — JSON settings for RAM, vCPUs, panel, scale, tb-size, GPU, input, display, CPU; `set` validates before an atomic write, `validate` exits 1 on bad JSON/unknown key/out-of-range value, `qemu-args` emits the flags `qemu-sweet.py` accepts. Tested locally (defaults, set/get/reset, qemu-args, invalid values and corrupt JSON all rejected) | commit `85451d3d` |
 
 ---
@@ -80,7 +81,7 @@
 - [~] PGO build of QEMU
 - [~] Animation/wallpaper trimming defaults in the image
 - [x] Metric harness: `boot_to_lock`, `resume_s`, `tap_latency_ms`, `app_launch_s`, `scroll_fps` (`tools/sweet-metrics.py`)
-- [~] First measured baseline table published in `docs/PERFORMANCE.md`
+- [x] First measured baseline table published in `docs/PERFORMANCE.md`
 
 ## S2 — mixed-mode shared libraries (milestone)
 
@@ -213,7 +214,7 @@
 | Section | Done | Started | Total | % |
 | --- | --- | --- | --- | --- |
 | M0 — taps open apps (milestone) | 2 | 1 | 6 | 33% |
-| S1 — free wins (milestone) | 2 | 8 | 10 | 20% |
+| S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 1 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 0 | 3 | 8 | 0% |
@@ -225,5 +226,5 @@
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 19 | 30 | 82 | **23%** |
+| **TOTAL** | 20 | 29 | 82 | **24%** |
 <!-- progress:end -->
