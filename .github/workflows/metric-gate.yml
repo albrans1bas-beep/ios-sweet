@@ -28,18 +28,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Gate script compiles
         run: python3 -m py_compile tools/sweet-metric-gate.py
+      # Every fixture measures the safety metrics (panic_count,
+      # hfs_errors) at 0: since issue #8 an unmeasured safety metric
+      # fails the gate, so a fixture that omits them would fail for
+      # the wrong reason and each step would stop testing its name.
       - name: Pass case exits 0
         run: |
-          printf '{"home_s": {"value": 2100, "unit": "s"}, "tap_ms": {"value": 8000, "unit": "ms"}}' > /tmp/metrics-pass.json
+          printf '{"home_s": {"value": 2100, "unit": "s"}, "tap_ms": {"value": 8000, "unit": "ms"}, "panic_count": {"value": 0, "unit": "count"}, "hfs_errors": {"value": 0, "unit": "count"}}' > /tmp/metrics-pass.json
           python3 tools/sweet-metric-gate.py --current /tmp/metrics-pass.json
       - name: Regression case exits 1
         run: |
-          printf '{"boot_to_home": 3000, "tap_latency_ms": 15000, "app_launch_s": 25}' > /tmp/metrics-fail.json
+          printf '{"boot_to_home": 3000, "tap_latency_ms": 15000, "app_launch_s": 25, "panic_count": 0, "hfs_errors": 0}' > /tmp/metrics-fail.json
           if python3 tools/sweet-metric-gate.py --current /tmp/metrics-fail.json; then
             echo "gate should have failed on a >20% regression" >&2
             exit 1
           fi
       - name: Missing metrics are skipped, not failed
         run: |
-          printf '{"home_s": {"value": 2100, "unit": "s"}}' > /tmp/metrics-partial.json
+          printf '{"home_s": {"value": 2100, "unit": "s"}, "panic_count": {"value": 0, "unit": "count"}, "hfs_errors": {"value": 0, "unit": "count"}}' > /tmp/metrics-partial.json
           python3 tools/sweet-metric-gate.py --current /tmp/metrics-partial.json
