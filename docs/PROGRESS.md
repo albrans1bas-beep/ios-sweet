@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8)
-**Overall:** 28% (24 of 87 tasks done, 40 in progress)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5)
+**Overall:** 28% (24 of 87 tasks done, 41 in progress)
 
 ## Recent results
 
@@ -83,6 +83,7 @@
 | 2026-12-02 | Bridge framing prepared (W8 rung 2, checklist item 2): `tools/sweetctl.py` `bridge_call` now speaks the length-prefixed frames from `docs/GUEST-BRIDGE.md` (4-byte big-endian length + JSON header + payload, byte-scan split so binary payloads cannot break framing, 64 MiB guard); `install` streams the bundle in 64 KiB chunk frames with per-chunk sha256 and progress acks (120 s idle timeout), zipping `.app` directories to `<Name>.app.zip` first; new `ping` subcommand, and `launch`/`install` ping first and exit 2 only while the bridge does not answer. Tested locally against a fake framed bridge server (18 checks: ping/launch, small + 150 KiB multi-chunk installs reassembled byte-identical, directory zip contents, missing socket exit 2, old JSON-line server rejected, helper launch/chunk errors exit 1); the multi-chunk test caught a real bug (whole-frame UTF-8 decode broke on binary payloads), fixed with the byte scan. The helper now exists (see next row); `launch`/`install` still exit 2 in a booted guest until it is installed and the channel proven | tool `a6fe1edb` |
 | 2026-12-02 | Guest bridge helper prepared (W8 rung 2, checklist item 3): `tools/sweetbridge.c` — the guest-side daemon for the framed bridge: frame loop, command dispatch, `ping` / `launch` (LSApplicationWorkspace via dlopen) / `install` / `clip-set` / `clip-get` (UIPasteboard via dlopen) / `file-put`; chunked transfers with per-chunk sha256 + whole-file sha256 in the final ack, install unzips a `.app.zip` (stored/deflate via zlib, +x on the bundle executable, half-installed bundle rolled back) into `/Applications`, file-put routes photos to Media and the rest to Media/Downloads, names checked against `..` / absolute paths; own SHA-256 (no CommonCrypto dependency); device is the virtio-console port (`/dev/org.sweet.bridge` / `/dev/vtcon0` candidates, `SWEET_BRIDGE_DEV` override), host-test build serves a Unix socket instead. Tested locally against the real `sweetctl.py` wire functions (19 checks: ping, clip round-trip with quotes/newlines, 150 KiB 3-chunk file-put byte-identical, photo routing, install of a real `.app.zip` with nested files, bad-sha / out-of-order / traversal-zip / non-zip rejections, empty file — all pass); the test caught a real bug (in-place NUL-termination of the frame header overwrote the first payload byte), fixed by copying the header. Still unproven in a booted guest: the Apple-only launch/clipboard code has not compiled yet (no macOS runner here) and the console `/dev` node is unknown; install + launchd job (items 4–5) still open | tool `0dd126c7` |
 | 2026-12-02 | Bridge install step prepared (W8 rung 2, checklist item 4): `tools/sweet-root-tweaks.py --install-bridge` installs the compiled `sweetbridge` helper at `/usr/local/bin/sweetbridge` (0755, root) plus the LaunchDaemon plist `/Library/LaunchDaemons/com.sweet.bridge.plist` and the matching entry in the compiled launchd cache, keyed by the exact plist path the way `mkiosroot.sh` keys the mgprobe jobs; RunAtLoad only, no KeepAlive (the helper retries its device open internally instead of exiting); binary source is `--bridge-binary PATH`, default `tools/sweetbridge` next to the script staged by CI like `tools/mgprobe`; a missing binary or a cache with no LaunchDaemons parent fails the run instead of shipping a half-installed bridge; off by default, idempotent. Tested locally on a fake root (28 checks: off by default, install, re-run, missing binary, missing cache parent, both `--bridge-binary` forms, default discovery). Still unproven in a booted guest: whether launchd picks up a `/Library` job from the cache is untested (mgprobe repurpose pattern is the fallback); CI smoke ping gate (item 5) still open | tool `62abac7f`; doc `c859c050` |
+| 2026-12-02 | Clipboard host commands prepared (W5): `tools/sweetctl.py` gained `clip-set TEXT` and `clip-get [--out FILE]` over the framed bridge (text travels in the frame header, `clip-get` prints or writes the exact bytes with `--out`); both ping first and exit 2 while the bridge does not answer, exit 1 on a helper error, matching `launch`/`install`. Tested locally (16 checks against a fake framed bridge: set/get round-trip incl. quotes/newlines/unicode, empty clipboard, helper errors, no-socket exit 2) and against the real `sweetbridge.c` host-test build (clip round-trip through the actual helper). Still unproven in a booted guest: whether a root daemon can write the `UIPasteboard` (see `docs/GUEST-BRIDGE.md`); drag-and-drop `file-put` host side still open | tool `ff695769` |
 ---
 
 ## M0 — taps open apps (milestone)
@@ -200,7 +201,7 @@
 - [x] Swipe unlock, taps, home/power/volume keys
 - [~] On-screen keyboard
 - [~] Host keyboard passthrough
-- [ ] Clipboard + drag-and-drop
+- [~] Clipboard + drag-and-drop (host `clip-set` / `clip-get` in `sweetctl.py` over the framed bridge, tested against the real `sweetbridge.c` host-test build; drag-and-drop `file-put` host side still open; guest side unproven in a booted guest — whether a root daemon can write `UIPasteboard`)
 - [~] Gesture polish (edge-back, long-press, pinch)
 
 ## W6 Builder & installer
@@ -260,10 +261,10 @@
 | W2 Devices | 2 | 3 | 6 | 33% |
 | W3 Services | 1 | 2 | 5 | 20% |
 | W4 Graphics & performance | 1 | 3 | 7 | 14% |
-| W5 Input & UX | 2 | 3 | 6 | 33% |
+| W5 Input & UX | 2 | 4 | 6 | 33% |
 | W6 Builder & installer | 1 | 3 | 5 | 20% |
 | W7 Observability & recovery | 3 | 3 | 6 | 50% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 24 | 40 | 87 | **28%** |
+| **TOTAL** | 24 | 41 | 87 | **28%** |
 <!-- progress:end -->
