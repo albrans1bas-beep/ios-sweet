@@ -26,6 +26,9 @@ import sys
 MARKERS = {"mon.txt", "metrics.json", "sweetlog.txt", "rootfs-overlay.qcow2"}
 # Only these names / extensions are ever deleted.
 DELETE_NAMES = {"rootfs-overlay.qcow2"}
+# Never deleted even though .bin is a deletable extension: the payload
+# is an input a fresh boot needs, not a run output.
+KEEP_NAMES = {"payload.bin"}
 DELETE_EXTS = {".png", ".ppm", ".bin"}
 DELETE_PREFIXES = ("metrics-fb", "fb-", "sweetlog", "qemu-")
 
@@ -39,6 +42,8 @@ def collect(rundir):
     for name in sorted(os.listdir(rundir)):
         path = os.path.join(rundir, name)
         if not os.path.isfile(path):
+            continue
+        if name in KEEP_NAMES:
             continue
         if name in DELETE_NAMES:
             out.append((name, path))
