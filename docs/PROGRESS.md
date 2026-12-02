@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1)
-**Overall:** 30% (27 of 89 tasks done, 42 in progress)
+**Last updated:** 2026-12-02 (sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2)
+**Overall:** 30% (27 of 89 tasks done, 43 in progress)
 
 ## Recent results
 
@@ -176,7 +176,7 @@
 - [x] virtio-blk root, virtio-gpu, virtio-input (tablet + keyboard)
 - [x] Touch and key events reach backboardd
 - [~] virtio-net → `ue0` + host NAT
-- [ ] Reachability stub ("online") so `NSURLSession` doesn't hang
+- [~] Reachability stub ("online") so `NSURLSession` doesn't hang (design note `docs/REACHABILITY-STUB.md`, commit `41cb5417`; DSC patch of `SCNetworkReachabilityGetFlags` + `NWPathMonitor`, only if usb-net refuses to bind; still unproven in a booted guest)
 - [~] Battery / thermal / power-source stubs
 - [~] Silent audio sink
 
@@ -276,7 +276,7 @@ Quick start + troubleshooting are tracked under M3 (done).
 | S3 — dynarmic accelerator (milestone) | 0 | 1 | 8 | 0% |
 | M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
-| W2 Devices | 2 | 3 | 6 | 33% |
+| W2 Devices | 2 | 4 | 6 | 33% |
 | W3 Services | 1 | 3 | 5 | 20% |
 | W4 Graphics & performance | 1 | 3 | 7 | 14% |
 | W5 Input & UX | 2 | 4 | 6 | 33% |
@@ -285,5 +285,5 @@ Quick start + troubleshooting are tracked under M3 (done).
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
 | W10 Docs & release | 2 | 0 | 2 | 100% |
-| **TOTAL** | 27 | 42 | 89 | **30%** |
+| **TOTAL** | 27 | 43 | 89 | **30%** |
 <!-- progress:end -->
