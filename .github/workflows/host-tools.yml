@@ -15,8 +15,8 @@ name: host-tools
 # test_sweet_crash.py, test_sweet_progress.py,
 # test_sweet_rollback.py, test_sweet_image.py,
 # test_sweet_root_tweaks.py, test_sweet_mkpayload.py,
-# test_sweet_qemu.py,
-# test_sweetlog_extract.py) only ever ran on the
+# test_sweet_qemu.py, test_sweetlog_extract.py,
+# test_sweet_settings.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -118,6 +118,16 @@ name: host-tools
 # output with its bytes/offset/total report, usage errors, and the
 # clean exit 2 (no traceback) for missing, truncated or empty inputs,
 # against fake rings only, so it runs on Windows too.
+# The settings suite pins the W6 settings tool the same way: validate
+# (the defaults, an empty file, unknown keys, a non-object file, every
+# range with its edges, the wrong types including bools where a number
+# belongs), coerce (every bool word, refused garbage), qemu-args (the
+# exact launcher flags in order, --gpu only when set, never ram_gib or
+# scale), load/save (missing file is the defaults, a partial file
+# merges, an invalid file is refused, a refused save leaves the old
+# file byte-identical, no .tmp left behind), and the CLI end to end
+# (show / get / set / reset / validate / qemu-args), against fake
+# settings files in a temp dir only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -206,3 +216,5 @@ jobs:
         run: python3 tools/test_sweet_qemu.py
       - name: Ring extract tests (21 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
+      - name: Settings tests (56 checks, fake settings files, no guest)
+        run: python3 tools/test_sweet_settings.py
