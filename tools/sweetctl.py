@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One command for a running SWEET guest: `sweetctl` (W8 toolchain bridge).
 
-  sweetctl.py [--mon tcp:127.0.0.1:PORT] [--outdir DIR] [--bridge SOCK]
+  sweetctl.py [--mon tcp:127.0.0.1:PORT] [--outdir DIR]
+              [--bridge tcp:127.0.0.1:PORT]
               status | pause | resume | shutdown
               snapshot-save NAME | snapshot-load NAME | snapshot-list
               snapshot-delete NAME
@@ -26,11 +27,17 @@ sweet-settings), so there is exactly one command to remember and one
 `sweetctl` is safe in CI gates.
 
 `ping` / `launch` / `install` / `clip-set` / `clip-get` / `file-put`
-speak the guest bridge over the virtio-console socket (default OUTDIR/bridge.sock,
-override with --bridge), using the length-prefixed framing decided in
-`docs/GUEST-BRIDGE.md` — the same framing the W5 clipboard/file
-channel (`docs/CLIPBOARD-DRAGDROP.md`) uses, so the future
-`sweetbridge` helper and the future `sweet-share.py` share one wire:
+speak the guest bridge over a TCP loopback endpoint — the launcher
+(`qemu-sweet.py --bridge`) writes it to OUTDIR/bridge.txt next to
+`mon.txt`, or pass it with `--bridge tcp:127.0.0.1:PORT`. One transport
+everywhere (issue #6): TCP loopback only, no unix socket anywhere in
+this path — Windows has no Unix-domain sockets, and a second transport is a second
+thing that can go untested. The endpoint is the host end of the
+virtio-console chardev QEMU listens on; the framing is the
+length-prefixed framing decided in `docs/GUEST-BRIDGE.md` — the same
+framing the W5 clipboard/file channel (`docs/CLIPBOARD-DRAGDROP.md`)
+uses, so the future `sweetbridge` helper and the future
+`sweet-share.py` share one wire:
 
   frame = 4-byte big-endian length N, then N bytes:
           UTF-8 JSON header, then the binary payload (if any).
@@ -98,12 +105,14 @@ the file under OUTDIR/stage/ first, so the payload is ready when the
 bridge lands.
 
 Without --mon the QMP endpoint is read from OUTDIR/mon.txt (default
-D:\\ios\\run\\out), the same convention every sibling tool uses.
+D:\\ios\\run\\out), the same convention every sibling tool uses; without
+--bridge the bridge endpoint is read from OUTDIR/bridge.txt, written
+by the launcher next to mon.txt.
 `reset` is a dry run unless --force is given (sweet-reset.py's rule).
 
 Exit codes: 0 ok; 1 usage error, a delegated tool failed (its code is
 propagated when it is not 0), or the helper answered an error; 2 guest
-bridge unavailable (no socket, or no answer to `ping`).
+bridge unavailable (no endpoint, or no answer to `ping`).
 """
 import argparse, hashlib, json, math, os, shutil, socket, struct, subprocess, sys, zipfile
 
@@ -211,17 +220,65 @@ def recv_frame(conn):
     return split_frame(body)
 
 
-def bridge_call(sock_path, request, timeout=BRIDGE_TIMEOUT):
-    """One framed request/response over the guest bridge socket.
+def parse_bridge_endpoint(text):
+    """Parse a bridge endpoint: 'tcp:host:port' only (issue #6).
+
+    The bridge is TCP loopback only — one transport everywhere, the
+    same choice as QMP. Anything else is a usage error, not a
+    fallback: a second transport is a second thing that can go
+    untested. Returns (host, port).
+    """
+    if not isinstance(text, str) or not text.startswith('tcp:'):
+        raise ValueError(
+            f'bridge endpoint must be tcp:host:port, got {text!r}')
+    host, sep, port = text[4:].rpartition(':')
+    if not sep or not host:
+        raise ValueError(
+            f'bridge endpoint must be tcp:host:port, got {text!r}')
+    try:
+        port = int(port)
+    except ValueError:
+        raise ValueError(
+            f'bridge endpoint must be tcp:host:port, got {text!r}')
+    if not 0 < port < 65536:
+        raise ValueError(
+            f'bridge endpoint must be tcp:host:port, got {text!r}')
+    return host, port
+
+
+def resolve_bridge_endpoint(a):
+    """Bridge endpoint for this run: --bridge, else OUTDIR/bridge.txt.
+
+    Returns the 'tcp:host:port' string, or None when neither exists.
+    The launcher (qemu-sweet.py --bridge) writes bridge.txt next to
+    mon.txt, so a plain `sweetctl --outdir DIR ping` finds the bridge
+    with no flag — the same convention every sibling tool uses for
+    the QMP endpoint.
+    """
+    if a.bridge:
+        return a.bridge
+    path = os.path.join(a.outdir, 'bridge.txt')
+    try:
+        with open(path, encoding='utf-8') as f:
+            line = f.read().strip()
+    except OSError:
+        return None
+    return line.splitlines()[0].strip() if line else None
+
+
+def bridge_call(endpoint, request, timeout=BRIDGE_TIMEOUT):
+    """One framed request/response over the guest bridge (TCP loopback).
 
     Returns the decoded response header dict, or None when the bridge
-    is not there (socket missing / connection refused / timeout /
+    is not there (no listener / connection refused / timeout /
     unparseable frame).
     """
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(timeout)
-        s.connect(sock_path)
+        host, port = parse_bridge_endpoint(endpoint)
+    except ValueError:
+        return None
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
         try:
             send_frame(s, request)
             frame = recv_frame(s)
@@ -234,7 +291,7 @@ def bridge_call(sock_path, request, timeout=BRIDGE_TIMEOUT):
         return None
 
 
-def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT,
+def bridge_upload(endpoint, header_base, path, timeout=UPLOAD_TIMEOUT,
                   on_chunk=None):
     """Stream a file to the helper as chunked install/file frames.
 
@@ -249,9 +306,11 @@ def bridge_upload(sock_path, header_base, path, timeout=UPLOAD_TIMEOUT,
     total = os.path.getsize(path)
     chunks = max(1, math.ceil(total / CHUNK_SIZE))
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(timeout)
-        s.connect(sock_path)
+        host, port = parse_bridge_endpoint(endpoint)
+    except ValueError:
+        return None
+    try:
+        s = socket.create_connection((host, port), timeout=timeout)
         try:
             with open(path, 'rb') as f:
                 for i in range(chunks):
@@ -305,33 +364,40 @@ def guest_dest_dir(name):
 
 
 def bridge_or_die(a):
-    """Resolve the bridge socket path, or exit 2 with the rung-2 note."""
-    sock = a.bridge or os.path.join(a.outdir, 'bridge.sock')
-    if not os.path.exists(sock):
-        print(f'guest bridge not installed yet: no socket at {sock}',
+    """Resolve the bridge endpoint, or exit 2 with the rung-2 note."""
+    endpoint = resolve_bridge_endpoint(a)
+    if endpoint is None:
+        print(f'guest bridge not installed yet: no endpoint in '
+              f'{os.path.join(a.outdir, "bridge.txt")} '
+              f'(pass --bridge tcp:127.0.0.1:PORT)',
               file=sys.stderr)
         print('W8 rung 2 (guest-side helper + virtio-console channel) is '
               'still open; launch/install cannot reach the guest until then.',
               file=sys.stderr)
         return None
-    return sock
+    try:
+        parse_bridge_endpoint(endpoint)
+    except ValueError as e:
+        print(f'bad bridge endpoint: {e}', file=sys.stderr)
+        return None
+    return endpoint
 
 
 def bridge_ready(a):
-    """Socket exists and answers ping; the socket path, or None.
+    """Endpoint exists and answers ping; the endpoint, or None.
 
     `launch` / `install` exit 2 while the bridge does not answer
-    `ping` (GUEST-BRIDGE checklist item 2); a missing socket is the
+    `ping` (GUEST-BRIDGE checklist item 2); a missing endpoint is the
     same exit-2 case with the rung-2 note.
     """
-    sock = bridge_or_die(a)
-    if sock is None:
+    endpoint = bridge_or_die(a)
+    if endpoint is None:
         return None
-    resp = bridge_call(sock, {'cmd': 'ping'})
+    resp = bridge_call(endpoint, {'cmd': 'ping'})
     if resp is None or not resp.get('ok'):
         print('guest bridge did not answer ping', file=sys.stderr)
         return None
-    return sock
+    return endpoint
 
 
 def zip_dir(src_dir, zip_path):
@@ -349,7 +415,8 @@ def main():
     ap.add_argument('--outdir', default=DEFAULT_OUTDIR,
                     help='where mon.txt lives (default: %(default)s)')
     ap.add_argument('--bridge',
-                    help='guest bridge socket (default: OUTDIR/bridge.sock)')
+                    help='guest bridge endpoint tcp:host:port '
+                    '(default: OUTDIR/bridge.txt, written by the launcher)')
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     for name in ('status', 'pause', 'resume', 'shutdown', 'snapshot-list',
@@ -449,10 +516,10 @@ def main():
         return run_tool('sweet-settings.py', a.args)
 
     if a.cmd == 'ping':
-        sock = bridge_or_die(a)
-        if sock is None:
+        endpoint = bridge_or_die(a)
+        if endpoint is None:
             return 2
-        resp = bridge_call(sock, {'cmd': 'ping'})
+        resp = bridge_call(endpoint, {'cmd': 'ping'})
         if resp is None:
             print('guest bridge did not answer ping', file=sys.stderr)
             return 2
@@ -464,10 +531,10 @@ def main():
         return 0
 
     if a.cmd == 'clip-set':
-        sock = bridge_ready(a)
-        if sock is None:
+        endpoint = bridge_ready(a)
+        if endpoint is None:
             return 2
-        resp = bridge_call(sock, {'cmd': 'clip-set', 'text': a.text})
+        resp = bridge_call(endpoint, {'cmd': 'clip-set', 'text': a.text})
         if resp is None:
             print('guest bridge did not answer', file=sys.stderr)
             return 2
@@ -479,10 +546,10 @@ def main():
         return 0
 
     if a.cmd == 'clip-get':
-        sock = bridge_ready(a)
-        if sock is None:
+        endpoint = bridge_ready(a)
+        if endpoint is None:
             return 2
-        resp = bridge_call(sock, {'cmd': 'clip-get'})
+        resp = bridge_call(endpoint, {'cmd': 'clip-get'})
         if resp is None:
             print('guest bridge did not answer', file=sys.stderr)
             return 2
@@ -512,15 +579,15 @@ def main():
             return 1
         size = os.path.getsize(a.path)
         local_sha = sha256_file(a.path)
-        sock = bridge_ready(a)
-        if sock is None:
+        endpoint = bridge_ready(a)
+        if endpoint is None:
             return 2
 
         def _progress(i, chunks):
             print(f'file-put {name}: chunk {i + 1}/{chunks}',
                   file=sys.stderr)
 
-        resp = bridge_upload(sock,
+        resp = bridge_upload(endpoint,
                              {'cmd': 'file-put', 'path': name, 'size': size},
                              a.path, on_chunk=_progress)
         if resp is None:
@@ -541,10 +608,10 @@ def main():
         return 0
 
     if a.cmd == 'launch':
-        sock = bridge_ready(a)
-        if sock is None:
+        endpoint = bridge_ready(a)
+        if endpoint is None:
             return 2
-        resp = bridge_call(sock, {'cmd': 'launch', 'bundle_id': a.bundle_id})
+        resp = bridge_call(endpoint, {'cmd': 'launch', 'bundle_id': a.bundle_id})
         if resp is None:
             print('guest bridge did not answer', file=sys.stderr)
             return 2
@@ -577,10 +644,10 @@ def main():
         else:
             payload_path = staged
             name = os.path.basename(payload_path)
-        sock = bridge_ready(a)
-        if sock is None:
+        endpoint = bridge_ready(a)
+        if endpoint is None:
             return 2
-        resp = bridge_upload(sock,
+        resp = bridge_upload(endpoint,
                              {'cmd': 'install', 'name': name,
                               'size': os.path.getsize(payload_path)},
                              payload_path)
