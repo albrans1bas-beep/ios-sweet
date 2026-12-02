@@ -23,7 +23,13 @@ def parse(lines):
     secs, cur = [], None
     for line in lines:
         m = SECTION.match(line)
-        if m and not m.group(1).lower().startswith(('recent', 'summary', 'how')):
+        if m:
+            if m.group(1).lower().startswith(('recent', 'summary', 'how')):
+                # A skipped heading still ends the previous section: list
+                # items under "Recent updates" are changelog rows, not
+                # tasks, and must not leak into the section above.
+                cur = None
+                continue
             cur = {'name': m.group(1), 'done': 0, 'started': 0, 'total': 0}
             secs.append(cur)
             continue
