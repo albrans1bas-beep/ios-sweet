@@ -1,7 +1,7 @@
 # IPSW → image wizard — design note (M3, build-order step 7)
 
 Status: implemented in the runner prototype (`tools/sweet-runner-ui.py`,
-"Wizard" button, `RunnerModel` wizard methods, 158 checks in
+"Wizard" button, `RunnerModel` wizard methods, 166 checks in
 `tools/test_sweet_runner_ui.py`). This is the last prototype step of
 the `docs/LAUNCHER-UI.md` build order: the first-run screen that turns the
 user's own IPSW into a bootable image on their Windows machine, then lands
@@ -9,13 +9,12 @@ on the main window. The decisions below are what the wizard
 implements, in this order, and the stop rules say when it must refuse
 instead of guessing.
 
-One step still has no standalone tool yet, so the wizard reports it
-as "no tool yet" instead of running it: the DSC patch is inline
-Python in rootfs.yml — extracting it into
-`tools/sweet-dsc-patch.py` is the next piece, and until then path A
-stops at the DSC step. The dmg extract is done:
-`tools/sweet-dmgs.py`, wired into the wizard, so path A now runs
-past the dmgs step. The WSL2
+Every path-A step now has a standalone tool, so the wizard never
+reports "no tool yet" for a build step: the DSC patch is
+`tools/sweet-dsc-patch.py`, wired into the wizard (`--image` mounts
+the HFS+ rootfs itself, like CI), and the dmg extract is
+`tools/sweet-dmgs.py`, also wired in — path A now runs end to end.
+The WSL2
 prerequisite check is implemented but still unverified on the user's
 machine (it only runs on Windows), and the `--wsl-tools` checkout
 path must be set before any path-A step runs.
@@ -181,9 +180,9 @@ for this note.
    with `keep_image`) so path B has something to download.
 3. ~~Implement the wizard UI in the runner (Tkinter prototype first,
    WinUI 3 for v1.0) over the steps above.~~ Done in the prototype
-   (`tools/sweet-runner-ui.py`, "Wizard" button, 158 checks in
+   (`tools/sweet-runner-ui.py`, "Wizard" button, 166 checks in
    `tools/test_sweet_runner_ui.py`); WinUI 3 for v1.0 still open.
-   One step (DSC patch) still reports "no tool yet" until
-   `tools/sweet-dsc-patch.py` exists; the dmg extract is wired to
-   `tools/sweet-dmgs.py`.
+   The DSC patch is wired to `tools/sweet-dsc-patch.py` and the dmg
+   extract to `tools/sweet-dmgs.py`, so no step reports "no tool yet"
+   any more.
 4. Decide whether image paths belong in `sweet-settings.py`.
