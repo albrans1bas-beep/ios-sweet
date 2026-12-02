@@ -55,6 +55,13 @@ jobs:
           # All of tools/test_*.py, one log each: issue #9 found 18 of 56 suites
           # failing on Windows while passing on Linux CI, and a job that runs two
           # of them cannot see that.
+          # Git's bash must come FIRST: GITHUB_PATH appends, and
+          # C:\Windows\System32ash.exe (WSL) would otherwise win and cannot
+          # run a script that lives at a Windows path.  Run 46968262546 showed
+          # the 13 mkiosroot checks still failing with bash "on PATH".
+          $gitBash = "C:/Program Files/Git/bin"
+          if (Test-Path "$gitBash/bash.exe") { $env:PATH = "$gitBash;$env:PATH" }
+          Write-Host "bash resolves to: $((Get-Command bash -ErrorAction SilentlyContinue).Source)"
           New-Item -ItemType Directory -Force -Path suite-logs | Out-Null
           Get-ChildItem tools/test_*.py | ForEach-Object {
             $name = $_.BaseName
