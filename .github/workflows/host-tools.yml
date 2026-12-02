@@ -389,7 +389,7 @@ jobs:
         run: python3 tools/test_sweet_root_tweaks.py
       - name: Payload packer tests (33 checks, fake Mach-O + ADT, no guest)
         run: python3 tools/test_sweet_mkpayload.py
-      - name: Launcher tests (14 checks, fake QEMU on PATH, no guest)
+      - name: Launcher tests (20 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_sweet_qemu.py
       - name: Ring extract tests (21 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
