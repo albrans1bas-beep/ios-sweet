@@ -8,7 +8,8 @@ name: host-tools
 # test_sweet_keys.py, test_sweet_watchdog.py, test_sweet_input.py,
 # test_sweet_metric_gate.py, test_sweet_snap.py,
 # test_sweet_boot_report.py, test_sweet_app_check.py,
-# test_sweet_metrics.py, test_sweet_soak_report.py) only ever ran on the
+# test_sweet_metrics.py, test_sweet_soak_report.py,
+# test_sweet_sandbox_review.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -44,6 +45,10 @@ name: host-tools
 # only warns, the 5-per-service and 20-total daemon-spiral limits, the
 # 3600 s coverage rule in both metrics shapes), exit codes and --json,
 # against fake logs only, so it runs on Windows too.
+# The sandbox-review suite pins the W3 denial scanner the same way:
+# parsing, ranking, --process / --operation filters, --top, --json,
+# the exit codes and the probe-operations note, against fake logs
+# and stdin only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -102,3 +107,5 @@ jobs:
         run: python3 tools/test_sweet_metrics.py
       - name: Soak report tests (16 checks, fake logs, no guest)
         run: python3 tools/test_sweet_soak_report.py
+      - name: Sandbox review tests (20 checks, fake logs, no guest)
+        run: python3 tools/test_sweet_sandbox_review.py
