@@ -255,6 +255,18 @@ name: host-tools
 # any step stopping the run — against a fake `adb` on PATH and a stub
 # `sweet-log.py`. The tool needs `adb` and GNU `stat`, so this suite
 # runs on ubuntu-latest here, not on Windows.
+# The local-build-image suite pins the WSL image-build wrapper the
+# same way: the usage guard, the mkiosroot handoff (absolute dmgs,
+# the 15G default, an explicit SIZE passed through), the call order
+# (mkiosroot, mkdir, fsck, mount, the two Python steps, umount, fsck
+# again), and the failures — a failing mkiosroot stops the run before
+# the mount, a failing mount before the Python steps, a failing
+# root-tweaks step before the DSC patch, a failing fsck tolerated on
+# both calls, and the EXIT trap still unmounting after the mount —
+# against a fake mkiosroot.sh and fake `realpath` / `mkdir` /
+# `fsck.hfsplus` / `mount` / `umount` / `python3` on PATH. The tool
+# needs loop mounts and hfsplus, so this suite runs on ubuntu-latest
+# here, not on Windows.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -379,3 +391,5 @@ jobs:
         run: python3 tools/test_sweet_usbnet.py
       - name: Log pull tests (17 checks, fake adb + stub sweet-log.py, no guest)
         run: python3 tools/test_sweet_log_pull.py
+      - name: Local build image tests (24 checks, fake mkiosroot + mount tools, no guest)
+        run: python3 tools/test_sweet_local_build_image.py
