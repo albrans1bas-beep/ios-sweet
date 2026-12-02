@@ -620,7 +620,7 @@ def main():
     if a.bridge:
         # W8 (docs/GUEST-BRIDGE.md rung 2, checklist item 1): the guest
         # bridge is a virtio-console channel, never the serial log port:
-        # QEMU listens on a TCP chardev and the sweetbridge helper
+        # QEMU listens on a TCP socket chardev and the sweetbridge helper
         # opens the org.sweet.bridge port. sweetctl connects to that
         # endpoint and speaks length-prefixed JSON frames
         # (launch/install/clip/file). Off by default until the
@@ -636,7 +636,12 @@ def main():
         bridge_port = probe.getsockname()[1]
         probe.close()
         bridge_endpoint = f'tcp:127.0.0.1:{bridge_port}'
-        bridge_chardev = (f'tcp,id=sweetbridge,host=127.0.0.1,'
+        # QEMU has no 'tcp' chardev backend: -chardev tcp,... is refused
+        # with "'tcp' is not a valid char driver name" (rootfs run
+        # 46870937857, QEMU smoke test). The TCP listener is a 'socket'
+        # chardev; the endpoint sweetctl connects to stays
+        # tcp:127.0.0.1:PORT in bridge.txt.
+        bridge_chardev = (f'socket,id=sweetbridge,host=127.0.0.1,'
                           f'port={bridge_port},server=on,wait=off')
         open(f'{out}/bridge.txt', 'w').write(bridge_endpoint + '\n')
         print(f'bridge endpoint: {bridge_endpoint}', file=sys.stderr)
