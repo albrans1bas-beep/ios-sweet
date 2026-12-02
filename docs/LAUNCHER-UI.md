@@ -153,9 +153,8 @@ window is open). All settings live in the one JSON file
 prototype (`tools/sweet-runner-ui.py`, "Wizard" button): budget +
 QEMU / WSL2 / CI-image checks, path B download, six path-A steps
 with resume, and the handoff boot command. The dmg extract is wired
-to `tools/sweet-dmgs.py`; the DSC patch step still has no standalone
-tool yet, so the wizard reports it as "no tool yet" — extracting it
-into tools/sweet-dsc-patch.py is the next piece.
+to `tools/sweet-dmgs.py` and the DSC patch to
+`tools/sweet-dsc-patch.py`, so every path-A step has a tool now.
 
 Each step ships with the CLI still working underneath it — the window must
 never become the only way to do something.
