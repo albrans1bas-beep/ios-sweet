@@ -45,6 +45,8 @@ import json
 import sys
 
 # name -> lower_is_better
+SAFETY_METRICS = {"panic_count", "hfs_errors"}
+
 GATED = {
     "boot_to_lock": True,
     "boot_to_home": True,
@@ -110,10 +112,19 @@ def main():
     checked = 0
     for name, lower_is_better in GATED.items():
         if name not in baseline:
-            print("| %s | — | — | — | skipped: no baseline |" % name)
+            print("| %s | - | - | - | skipped: no baseline (see docs/metrics-baseline.json) |"
+                  % name)
             continue
         if name not in current:
-            print("| %s | %.2f | — | — | skipped: not measured this run |"
+            if name in SAFETY_METRICS:
+                # "not measured" is not "fine": a run that panics may write no
+                # metrics.json at all, which is exactly what this gate exists to
+                # stop (issue #8).
+                failures.append(name)
+                print("| %s | %.2f | unknown | - | FAIL: not measured, and a run "
+                      "that panics may report nothing |" % (name, baseline[name]))
+                continue
+            print("| %s | %.2f | - | - | skipped: not measured this run |"
                   % (name, baseline[name]))
             continue
         checked += 1
@@ -136,14 +147,17 @@ def main():
         print("| %s | %.2f | %.2f | %+.1f%% | %s |"
               % (name, base, cur, change, "PASS" if ok else "FAIL"))
 
-    if not checked:
-        print("metric-gate: no gated metric was measured; nothing to gate")
-        return 0
     if failures:
-        print("metric-gate: FAIL — regressed > %.1f%% vs baseline: %s"
+        print("metric-gate: FAIL - regressed > %.1f%% vs baseline: %s"
               % (a.threshold, ", ".join(failures)))
         return 1
-    print("metric-gate: PASS — %d gated metric(s) within %.1f%% of baseline"
+    if not checked:
+        # Nothing performance-wise was measured. That is only fine when the
+        # safety metrics were present and clean - a run that panicked may
+        # report no metrics at all, and that is a FAIL (issue #8).
+        print("metric-gate: no gated metric was measured; nothing to gate")
+        return 0
+    print("metric-gate: PASS - %d gated metric(s) within %.1f%% of baseline"
           % (checked, a.threshold))
     return 0
 

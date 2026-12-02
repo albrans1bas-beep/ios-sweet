@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-metric-gate.py (issue #8).
+
+The gate decides whether a build fails, and until now it had no suite at all.
+These checks pin the behaviour that matters:
+
+  * identical metrics pass, a small regression passes, a large one fails;
+  * a missing performance metric is skipped (we do not always measure it);
+  * a missing SAFETY metric must not pass - "unknown" is not "fine";
+  * the table output is ASCII, because the product is a Windows app and an em
+    dash renders as a question mark in the runner's pane.
+
+Run: python tools/test_sweet_metric_gate.py
+Exit status is 0 when every check passes.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GATE = os.path.join(HERE, 'sweet-metric-gate.py')
+BASELINE = os.path.join(HERE, '..', 'docs', 'metrics-baseline.json')
+
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+
+
+def run_gate(payload):
+    tmp = tempfile.mkdtemp()
+    cur = os.path.join(tmp, 'cur.json')
+    with open(cur, 'w', encoding='utf-8') as f:
+        json.dump(payload, f)
+    r = subprocess.run([sys.executable, GATE, '--current', cur, '--baseline', BASELINE],
+                       capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def main():
+    with open(BASELINE, encoding='utf-8') as f:
+        base = json.load(f)
+
+    # 1. identical metrics: pass
+    same = {k: v['value'] for k, v in base.items() if isinstance(v, dict) and 'value' in v}
+    rc, out = run_gate(same)
+    check('identical metrics pass', rc == 0, f'rc={rc}')
+
+    # 2. a 10 % regression is inside the default 20 % threshold: pass
+    small = dict(same)
+    if 'app_launch_s' in small:
+        small['app_launch_s'] = small['app_launch_s'] * 1.10
+    rc, out = run_gate(small)
+    check('a 10% regression passes (threshold is 20%)', rc == 0, f'rc={rc}')
+
+    # 3. a 25 % regression fails
+    big = dict(same)
+    if 'app_launch_s' in big:
+        big['app_launch_s'] = big['app_launch_s'] * 1.25
+    rc, out = run_gate(big)
+    check('a 25% regression fails', rc != 0, f'rc={rc}')
+
+    # 4. performance metric not measured: skipped, still passes (documented)
+    rc, out = run_gate({'panic_count': 0, 'hfs_errors': 0})
+    check('a performance metric that was not measured is skipped, not failed',
+          rc == 0 and 'skipped: not measured this run' in out, f'rc={rc}')
+
+    # 5. SAFETY metric not measured: must NOT pass (issue #8)
+    rc, out = run_gate({})
+    check('an unmeasured panic_count / hfs_errors does not pass (issue #8)',
+          rc != 0, f'rc={rc} - a run that panics may write no metrics at all')
+
+    # 6. ASCII output only - the product is a Windows app
+    rc, out = run_gate(same)
+    bad = sorted({c for c in out if ord(c) > 127})
+    check('the gate prints ASCII only (Windows console)', not bad,
+          f'non-ASCII: {[hex(ord(c)) for c in bad]}' if bad else 'ascii')
+
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

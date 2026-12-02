@@ -43,6 +43,10 @@ jobs:
         shell: pwsh
         run: python tools/check-windows-baseline.py --suite-out suite.txt --baseline tools/windows-suite-baseline.txt
 
+      - name: metric gate suite (issue #8 - the gate had no tests at all)
+        shell: pwsh
+        run: python tools/test_sweet_metric_gate.py
+
       - name: upload the suite log
         if: always()
         uses: actions/upload-artifact@v4
