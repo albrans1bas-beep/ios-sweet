@@ -1,6 +1,9 @@
 # LaunchServices pre-seed — design note (M0 / W3.2, PLAN-V2)
 
-Status: design only, 2026-12-02. Nothing here changes the image yet.
+Status: approach B implemented 2026-12-02 (`tools/sweet-root-tweaks.py
+--ls-preseed`, off by default); still unmeasured in a booted guest, so
+nothing changes in a shipped image until the measurement in §"Measurement
+plan" is done. Approach A (warm image) and C (do not do) unchanged.
 Goal: first boot should not pay LaunchServices seeding at TCG speed.
 
 ## What "pre-seed" means
@@ -69,6 +72,16 @@ instead of re-creating them. **Unknown — must be measured in a booted
 guest** before shipping: compare `boot_to_home` and `tap_latency_ms`
 with and without, via `tools/sweet-metrics.py` + the metric gate.
 If the daemon ignores or rebuilds them, drop this approach.
+
+Implemented 2026-12-02 in `tools/sweet-root-tweaks.py` as `ls_preseed()`,
+opt-in behind `--ls-preseed` and off by default, so a shipped image is
+unchanged until the measurement above is done. It reads each kept app's
+`CFBundleIdentifier` from its `Info.plist` (known ids as fallback), skips
+an app that is not in the image, and leaves alone a container the guest
+already created (`find_container()` finds it), so it is idempotent.
+Tested on a fake root: off by default, four containers with the right
+metadata, re-run a no-op, missing app warned/skipped, guest container
+kept, missing `Info.plist` falls back to the known id.
 
 ### C. Pre-build the LaunchServices database itself — do not do this
 
