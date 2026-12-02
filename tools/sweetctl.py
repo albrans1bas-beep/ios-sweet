@@ -14,17 +14,19 @@
               ping
               launch BUNDLE_ID
               install APP_PATH
+              clip-set TEXT | clip-get [--out FILE]
 
 Rung 1 of the W8 bridge: this is the host-side entry point. Everything
-except `ping` / `launch` / `install` is a thin passthrough to the tool
-that already does the job (sweet-runner, sweet-shot, sweet-input,
-sweet-keys, sweet-log-bundle, sweet-reset, sweet-settings), so there is
-exactly one command to remember and one `--mon`/`--outdir` to pass.
-The child exit code is propagated, so `sweetctl` is safe in CI gates.
+except `ping` / `launch` / `install` / `clip-set` / `clip-get` is a thin
+passthrough to the tool that already does the job (sweet-runner,
+sweet-shot, sweet-input, sweet-keys, sweet-log-bundle, sweet-reset,
+sweet-settings), so there is exactly one command to remember and one
+`--mon`/`--outdir` to pass. The child exit code is propagated, so
+`sweetctl` is safe in CI gates.
 
-`ping` / `launch` / `install` speak the guest bridge over the
-virtio-console socket (default OUTDIR/bridge.sock, override with
---bridge), using the length-prefixed framing decided in
+`ping` / `launch` / `install` / `clip-set` / `clip-get` speak the guest
+bridge over the virtio-console socket (default OUTDIR/bridge.sock,
+override with --bridge), using the length-prefixed framing decided in
 `docs/GUEST-BRIDGE.md` — the same framing the W5 clipboard/file
 channel (`docs/CLIPBOARD-DRAGDROP.md`) uses, so the future
 `sweetbridge` helper and the future `sweet-share.py` share one wire:
@@ -52,17 +54,28 @@ channel (`docs/CLIPBOARD-DRAGDROP.md`) uses, so the future
              "name": "Foo.app[.zip]", "size": N,
              "seq": i, "chunks": K,
              "sha256": "<chunk hex>"}  -> {"ok": true} or error
+  `clip-set` {"cmd": "clip-set", "text": "..."}   -> {"ok": true} or error
+  `clip-get` {"cmd": "clip-get"}                  -> {"ok": true, "text": "..."} or error
+
+Clipboard is the W5 half of the bridge: `clip-set` puts host text on
+the guest's general pasteboard (`UIPasteboard`, via the helper), and
+`clip-get` reads it back — so host ↔ guest text moves without typing.
+The text travels in the frame header (no payload chunking), which
+keeps one-line copies simple; very large text still fits inside the
+64 MiB frame guard. `clip-get` prints the text, or writes it exactly
+(no added newline) with `--out FILE`.
 
 An `.app` directory is zipped (stdlib `zipfile`, same archive choice
 as `sweet-log-bundle.py`) and streamed as `<Name>.app.zip`; a single
 file is streamed as-is under its own basename. The helper (W8 rung 3,
 `tools/sweetbridge.c`) unzips a `.zip` name and installs from it.
 
-`launch` / `install` first send `ping`: they exit 2 only while the
-bridge does not answer it. The guest-side helper does not exist yet
-(W8 rung 2), so until it does both commands exit 2 with a plain
-message instead of pretending to work. `install` still stages the
-file under OUTDIR/stage/ first, so the payload is ready when the
+`launch` / `install` / `clip-set` / `clip-get` first send `ping`:
+they exit 2 only while the bridge does not answer it. The guest-side
+helper (`tools/sweetbridge.c`) is written and host-tested but unproven
+in a booted guest, so until it runs there these commands exit 2 with a
+plain message instead of pretending to work. `install` still stages
+the file under OUTDIR/stage/ first, so the payload is ready when the
 bridge lands.
 
 Without --mon the QMP endpoint is read from OUTDIR/mon.txt (default
@@ -336,6 +349,12 @@ def main():
     ins = sub.add_parser('install')
     ins.add_argument('path', help='app bundle or file to stage for the guest')
 
+    cs = sub.add_parser('clip-set')
+    cs.add_argument('text', help='text to put on the guest pasteboard')
+    cg = sub.add_parser('clip-get')
+    cg.add_argument('--out', help='write the pasteboard text to FILE '
+                    '(default: print it)')
+
     a = ap.parse_args()
     mon = ['--mon', a.mon] if a.mon else []
     outdir = ['--outdir', a.outdir]
@@ -388,6 +407,41 @@ def main():
                   file=sys.stderr)
             return 1
         print(f"guest bridge ok (version {resp.get('version', '?')})")
+        return 0
+
+    if a.cmd == 'clip-set':
+        sock = bridge_ready(a)
+        if sock is None:
+            return 2
+        resp = bridge_call(sock, {'cmd': 'clip-set', 'text': a.text})
+        if resp is None:
+            print('guest bridge did not answer', file=sys.stderr)
+            return 2
+        if not resp.get('ok'):
+            print(f"clip-set failed: {resp.get('error', 'unknown error')}",
+                  file=sys.stderr)
+            return 1
+        print('clipboard set on guest')
+        return 0
+
+    if a.cmd == 'clip-get':
+        sock = bridge_ready(a)
+        if sock is None:
+            return 2
+        resp = bridge_call(sock, {'cmd': 'clip-get'})
+        if resp is None:
+            print('guest bridge did not answer', file=sys.stderr)
+            return 2
+        if not resp.get('ok'):
+            print(f"clip-get failed: {resp.get('error', 'unknown error')}",
+                  file=sys.stderr)
+            return 1
+        text = resp.get('text', '')
+        if a.out:
+            with open(a.out, 'w', encoding='utf-8') as f:
+                f.write(text)
+        else:
+            print(text)
         return 0
 
     if a.cmd == 'launch':
