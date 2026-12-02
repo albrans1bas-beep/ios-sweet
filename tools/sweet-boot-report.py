@@ -40,11 +40,20 @@ number, or the sweet-metrics.py {"value": ..., "unit": ...} shape).
 Default mode prints the human report and exits 0. --json prints it
 as JSON. --fail-on-panic exits 1 when a panic line was found. Exit 2
 is an input error (missing/unreadable file, bad metrics JSON).
+
+Large logs (issue #7): a log is never loaded whole. Each file is read
+in one streaming pass that keeps the first 20,000 lines and the last
+20,000 and counts the rest, so a 1.47 GB qemu.log costs 40k lines of
+memory instead of a MemoryError. The report says so on the file's
+line, and the counts cover that window only — a panic in the dropped
+middle is not counted, and the window note says that.
 """
 import argparse
 import json
+import os
 import re
 import sys
+from collections import deque
 from datetime import datetime
 
 # --- milestone patterns ---------------------------------------------------
@@ -112,6 +121,55 @@ def parse_timestamp(line):
 
 METRIC_KEYS = ("boot_to_home", "tap_latency_ms", "app_launch_s")
 
+# --- bounded reads (issue #7) ----------------------------------------------
+# A real qemu.log reached 1.47 GB / 41.6 M lines because -d int logged
+# every IRQ exception; f.readlines() on that died with MemoryError.
+# Keep the head (boot milestones) and the tail (last state) and count
+# the rest — one streaming pass, O(head + tail) memory.
+HEAD_LINES = 20000
+TAIL_LINES = 20000
+
+
+def fmt_size(n):
+    """Bytes as a short human size: 1.42 GB, 200.00 MB, 512 B."""
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024.0:
+            return "%d %s" % (n, unit) if unit == "B" \
+                else "%.2f %s" % (n, unit)
+        n /= 1024.0
+    return "%.2f TB" % n
+
+
+def read_windowed(stream, label, size_bytes=None,
+                  head=HEAD_LINES, tail=TAIL_LINES):
+    """Read a log stream as (entries, info).
+
+    entries is [(lineno, line)] with true 1-based line numbers: the
+    first `head` lines, then the last `tail`. info carries the file
+    size, the total line count and whether anything was dropped.
+    One pass, bounded memory — the middle is counted, never stored.
+    """
+    entries = []
+    tail_q = deque(maxlen=tail)
+    total = 0
+    for raw in stream:
+        total += 1
+        if total <= head:
+            entries.append((total, raw))
+        else:
+            tail_q.append((total, raw))
+    entries.extend(tail_q)
+    return entries, {"path": label, "size_bytes": size_bytes,
+                     "total_lines": total,
+                     "truncated": total > head + tail,
+                     "head": head, "tail": tail}
+
+
+def read_windowed_file(path):
+    """read_windowed for a named file (size from the filesystem)."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return read_windowed(f, path, os.path.getsize(path))
+
 
 def metric_value(raw):
     """Accept a bare number or the sweet-metrics.py {value, unit} shape."""
@@ -123,7 +181,14 @@ def metric_value(raw):
 
 
 def scan(files, app, stall_secs):
-    """Scan the log files. Return (milestones, counts, warnings, files)."""
+    """Scan the log files. Return (milestones, counts, warnings, files).
+
+    files is [(path, entries)] where entries is [(lineno, line)] with
+    true 1-based line numbers — see read_windowed. Counts cover the
+    window only; a quiet gap is never computed across the seam between
+    the head and the tail, because the dropped middle is not quiet,
+    it is unread.
+    """
     milestones = {}          # key -> dict(name, label, detail, file, offset)
     order = []               # keys in encounter order
     counts = {"touches": 0, "fb_swaps": 0, "app_execs": 0, "panics": 0}
@@ -131,7 +196,7 @@ def scan(files, app, stall_secs):
     exec_rx = app_exec_re(app)
     seen_files = []
 
-    for path, lines in files:
+    for path, entries in files:
         seen_files.append(path)
         t0 = None            # first timestamp in this file
         prev_ts = None       # previous timestamped line (for quiet gaps)
@@ -139,7 +204,13 @@ def scan(files, app, stall_secs):
         prev_lineno = None
         milestone_lines = set()
         longest_gap = (0.0, None, None, None, None)
-        for lineno, raw in enumerate(lines, 1):
+        for lineno, raw in entries:
+            # The seam: the line after the head is not the next line in
+            # the file. Forget the previous timestamp so no gap is
+            # measured across lines that were never read.
+            if prev_lineno is not None and lineno != prev_lineno + 1:
+                prev_ts = None
+                prev_label = None
             line = raw.rstrip("\n")
             ts = parse_timestamp(line)
             if ts is not None:
@@ -212,8 +283,17 @@ def fmt_offset(offset):
     return "--" if offset is None else "t=%.1fs" % offset
 
 
-def report_text(files, milestones, counts, warnings, durations, metrics):
+def report_text(files, milestones, counts, warnings, durations, metrics,
+                windows=()):
     out = ["Boot report: %s" % ", ".join(files)]
+    for w in windows:
+        if w["truncated"]:
+            size = fmt_size(w["size_bytes"]) \
+                if w["size_bytes"] is not None else "unknown size"
+            out.append("  %s: %s, %s lines — reading the first %s and "
+                       "last %s lines; counts cover that window only"
+                       % (w["path"], size, f"{w['total_lines']:,}",
+                          f"{w['head']:,}", f"{w['tail']:,}"))
     if not milestones:
         out.append("  no boot milestones found — is this a boot log?")
     for m in milestones:
@@ -257,13 +337,15 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     files = []
+    windows = []
     for path in args.log:
         try:
             if path == "-":
-                files.append(("<stdin>", sys.stdin.readlines()))
+                entries, info = read_windowed(sys.stdin, "<stdin>")
             else:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    files.append((path, f.readlines()))
+                entries, info = read_windowed_file(path)
+            files.append((path, entries))
+            windows.append(info)
         except OSError as e:
             print("sweet-boot-report: cannot read %s: %s" % (path, e),
                   file=sys.stderr)
@@ -296,6 +378,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps({
             "files": seen,
+            "windows": windows,
             "milestones": [
                 {"name": m["name"], "label": m["label"],
                  "detail": m["detail"], "file": m["file"],
@@ -308,7 +391,8 @@ def main(argv=None):
         }, indent=2))
     else:
         sys.stdout.write(report_text(
-            seen, milestones, counts, warnings, durations, metrics))
+            seen, milestones, counts, warnings, durations, metrics,
+            windows))
 
     if args.fail_on_panic and counts["panics"]:
         return 1
