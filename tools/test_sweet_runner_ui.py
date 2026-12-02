@@ -879,8 +879,11 @@ try:
           'sent pic.jpg → /var/mobile/Media/pic.jpg (70000 bytes)'
           and _bridge.files.get('pic.jpg') == _pic_bytes)
     _txt = os.path.join(_FAKE_BRIDGE_DIR, 'notes.txt')
-    with open(_txt, 'w') as f:
-        f.write('hello guest\n')
+    # Binary write: text mode would turn '\n' into '\r\n' on Windows,
+    # making the file 13 bytes there and 12 here, so the byte count
+    # below would only pass on Linux.
+    with open(_txt, 'wb') as f:
+        f.write(b'hello guest\n')
     check('real file-put sends a .txt file to Downloads',
           _real2.files_send(_txt) ==
           'sent notes.txt → /var/mobile/Media/Downloads/notes.txt '
