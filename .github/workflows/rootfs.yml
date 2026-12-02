@@ -399,9 +399,20 @@ jobs:
                 # pauses the guest first and resumes it after, so the
                 # tap drive below is unaffected.
                 if [ -z "$SNAPSHOT_TAKEN" ]; then
-                  LIT=$(python3 tools/sweet-latency.py --mon "$MON" --probe 2>/dev/null | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1)
-                  echo "snapshot-point probe: lit ${LIT:-?}% (home band 20-45%)"
-                  if [ -n "$LIT" ] && python3 -c "import sys; sys.exit(0 if 20 <= float('$LIT') <= 45 else 1)"; then
+                  # #1: a probe that cannot see the screen and a guest
+                  # out of band are different failures -- the log must
+                  # say which. Run 46860894597 printed "lit ?%" for a
+                  # guest that never booted, which reads the same as a
+                  # late guest. Keep the probe output so the FAILED line
+                  # can name the reason.
+                  PROBE_OUT=$(python3 tools/sweet-latency.py --mon "$MON" --probe 2>&1)
+                  LIT=$(printf '%s\n' "$PROBE_OUT" | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1)
+                  if [ -z "$LIT" ]; then
+                    REASON=$(printf '%s\n' "$PROBE_OUT" | tail -1)
+                    echo "snapshot-point probe FAILED: ${REASON:-no output from sweet-latency.py --probe}"
+                    PROBE_FAILED=1
+                  elif python3 -c "import sys; sys.exit(0 if 20 <= float('$LIT') <= 45 else 1)"; then
+                    echo "snapshot-point probe: lit ${LIT}% (home band 20-45%)"
                     if python3 tools/sweet-runner.py --mon "$MON" snapshot-save resume1; then
                       echo "SNAPSHOT_TAKEN=1" >> "$GITHUB_ENV"
                       SNAPSHOT_TAKEN=1
@@ -410,6 +421,7 @@ jobs:
                       echo "snapshot-save failed -- continuing the smoke without a snapshot"
                     fi
                   else
+                    echo "snapshot-point probe: lit ${LIT}% (home band 20-45%)"
                     echo "not in the home band -- no snapshot this pass"
                   fi
                 fi
@@ -418,6 +430,15 @@ jobs:
                 python3 tools/sweet-latency.py --mon "$MON" --probe || true
               fi
             done
+            # #1: a probe that could not see the screen is a different
+            # failure from a late guest -- say so once at the end, so a
+            # run where the guest never appeared is not mistaken for
+            # one where it was merely late. No snapshot is published
+            # from such a run, so the m0-gate job is skipped rather
+            # than testing a stale image.
+            if [ -n "$PROBE_FAILED" ] && [ -z "$SNAPSHOT_TAKEN" ]; then
+              echo "snapshot-point probe FAILED on a pass -- no snapshot published"
+            fi
             # Live metrics for the gate (PLAN-V2 section 7): tap-latency
             # taps the Settings icon and records tap_ms; scroll-fps records
             # scroll_fps. Both need the live QMP monitor, so they run here,
