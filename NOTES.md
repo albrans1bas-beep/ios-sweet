@@ -2106,3 +2106,19 @@ DEXT/kext project of its own, not a launcher flag.
 Reading (not yet verified): the orange progress bar under the address bar is Safari waiting on
 a connection that can never be made, not a render failure.
 
+## savevm is safe mid-draw (checked by Muse, 2026-12-02)
+
+Recorded because it decides whether the CI gate can snapshot whenever it likes:
+`save_snapshot()` in `migration/savevm.c` calls `vm_stop(RUN_STATE_SAVE_VM)` before it
+writes any state (pinned fork vphone @74a7cda5, around line 3273), so a snapshot is a
+frozen instant, never a torn draw, and `-loadvm` resumes exactly there.
+`tools/sweet-snap.py` (HMP savevm) and `tools/sweet-runner.py` snapshot-save both stop
+the guest first, belt and braces.  The risk is therefore not the mechanism but *when*
+the snapshot is taken: it must be after unlock, on the home screen, with the target app
+never launched, or a "cold launch" assertion measures nothing (tools/test-guest-m0.py
+enforces this with its home-band check).
+
+Second trap found the same night: `--resume` uses the payload/kernel you pass now, so a
+snapshot from a different kernel sha makes the ring dump addresses wrong.  A gate that
+only greps for `SWEET ` must therefore FAIL on an empty ring instead of warning.
+
