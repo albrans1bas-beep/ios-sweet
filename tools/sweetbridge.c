@@ -66,8 +66,9 @@
  * applies (ship QMP-only control) — do not build a second channel.
  *
  * Build (macOS runner, same pattern as `tools/mgprobe.c` — iphoneos SDK,
- * arm64e; exact flags to be confirmed when this is wired into the
- * kernel-release job, rung-2 items 4–5):
+ * arm64e; wired into `.github/workflows/xnu.yml`, step "Build the guest
+ * bridge helper", which publishes the binary to the `kernel-latest`
+ * rolling release so rootfs.yml can fetch it like `mgprobe`):
  *   xcrun -sdk iphoneos clang -arch arm64e -O2 -Wall -Wextra \
  *     -o sweetbridge tools/sweetbridge.c \
  *     -framework CoreFoundation -framework Foundation -lz
