@@ -20,7 +20,8 @@ name: host-tools
 # test_sweet_mkadt.py,
 # test_sparsediff.py, test_sweet_patch_launchd_plist.py,
 # test_sweet_mkinit.py, test_sweet_remotezip.py,
-# test_sweet_check_windows_baseline.py) only ever ran on the
+# test_sweet_check_windows_baseline.py,
+# test_sweet_xnu_cc.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -179,6 +180,17 @@ name: host-tools
 # counts line, CRLF suite output, a missing suite-out or
 # baseline file exiting nonzero, and --help — against temp
 # files only, so it runs on Windows too.
+# The xnu-cc suite pins the local xnu compile replay the same way:
+# log parsing (clang / clang++, the build Build prefix, ignored
+# lines, unbalanced quotes, two sources, outside sources, last
+# duplicate wins), Makefile source lists ($(SOURCE_DIR), ./
+# generated files, continuations), flag borrowing, component
+# dirs, and the run() flag drops (-c / -g / -MD / -o / -arch and
+# friends), the -target + -fsyntax-only shape, the SDK path
+# rewrite, the XNU_CC_OBJDIR / XNU_CC_EXTRA env knobs, and the
+# CLI failures - usage exits 2 with one line and no traceback -
+# against fake logs and fake build trees with a mocked
+# compiler, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -283,3 +295,5 @@ jobs:
         run: python3 tools/test_sweet_remotezip.py
       - name: Windows baseline gate tests (17 checks, temp files, no guest)
         run: python3 tools/test_sweet_check_windows_baseline.py
+      - name: XNU compile replay tests (30 checks, fake logs + fake buildtree, no guest)
+        run: python3 tools/test_sweet_xnu_cc.py
