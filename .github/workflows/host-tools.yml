@@ -26,7 +26,7 @@ name: host-tools
 # test_sweet_unpack_bootv2.py,
 # test_sweet_patch_ios_dsc.py, test_sweetctl.py,
 # test_sweet_ringprobe.py, test_sweet_gen_patches.py,
-# test_sweet_usbnet.py) only ever ran on the
+# test_sweet_usbnet.py, test_sweet_log_pull.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -249,6 +249,12 @@ name: host-tools
 # LOGFILE when given, an unwritable log file failing loudly) — against
 # fake `ip` / `nmcli` / `sudo` / `nc` / `sleep` on PATH. The tool is
 # Linux-only, so this suite runs on ubuntu-latest here, not on Windows.
+# The log-pull suite pins the OrangeFox log pull the same way: the
+# device probe naming both by-name paths, the skip arithmetic, the
+# byte-identical pull, the sweet-log.py handoff, and a failing adb at
+# any step stopping the run — against a fake `adb` on PATH and a stub
+# `sweet-log.py`. The tool needs `adb` and GNU `stat`, so this suite
+# runs on ubuntu-latest here, not on Windows.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -371,3 +377,5 @@ jobs:
         run: python3 tools/test_sweet_gen_patches.py
       - name: USB Ethernet tests (18 checks, fake ip/nmcli/sudo/nc, no guest)
         run: python3 tools/test_sweet_usbnet.py
+      - name: Log pull tests (17 checks, fake adb + stub sweet-log.py, no guest)
+        run: python3 tools/test_sweet_log_pull.py
