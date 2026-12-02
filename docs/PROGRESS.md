@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (app-exec check wired into the rootfs smoke gate)
+**Last updated:** 2026-12-02 (soak report wired into the rootfs smoke as the R8 verdict)
 **Overall:** 26% (22 of 86 tasks done, 33 in progress)
 
 ## Recent results
@@ -67,6 +67,7 @@
 | 2026-12-02 | Toolchain bridge entry point prepared (W8): `tools/sweetctl.py` — one command for the running guest (status, pause/resume, snapshots, shot, tap/swipe/long-press/back, type/key, logs, reset, settings) delegating to the sibling tools and propagating their exit codes; `launch` / `install` speak the JSON-line guest-bridge protocol over OUTDIR/bridge.sock and exit 2 until the guest-side helper (rung 2) exists. Tested locally with stubbed siblings (all 17 subcommands) and a fake bridge server | tool `f2ef9566` |
 | 2026-12-02 | App-exec check prepared (W9): `tools/sweet-app-check.py` — asserts the unlock → tap → app-exec chain from captured smoke logs (input reached: `SWEET INPUT: touch down`; app launched: `exec <App>`, default Preferences; framebuffer live: `SWEET FB: swap` as a warning); --json, --metrics reports app_launch_s, --app picks the app, stdin supported; exit 0 pass / 1 fail / 2 input error. Tested locally on stubbed logs (clean pass, missing exec/input fail correctly, wrong app fails, missing file and bad metrics JSON exit 2). Next step is wiring it into the rootfs.yml smoke as a gate | tool `7769780f` |
 | 2026-12-02 | App-exec check wired into the smoke as the M0 gate (W9): the rootfs.yml smoke step now runs `tools/sweet-app-check.py sweetlog.txt --app Preferences` instead of only grepping for `exec Preferences`; on a full run (secs ≥ 2400, where the tap drive runs) a missing touch or exec fails the build, on a short smoke it only reports. Tested locally (YAML parses; extracted gate snippet exits 0 with the chain, 1 without it on a full run, 0 on a short run) | workflow `1aedf3f3` |
+| 2026-12-02 | Soak report wired into the smoke as the R8 verdict (W9): rootfs.yml now runs `tools/sweet-soak-report.py` on the ring dump + QEMU log after the Metric gate step; on a full 3600 s soak a panic, HFS+ damage, daemon spiral or short coverage fails the build, on shorter runs it only reports. Also fixed the tool to read `soak_s` from the `{value, unit}` metrics shape the gate step writes (it only accepted a bare number, so the coverage check was silently skipped) and the gate step now records `soak_s`. Tested locally (YAML parses; gate snippet writes soak_s; clean soak passes, panic fails a full soak and only reports on a short run) | tool `4bf522b8`, workflow `2ab6b508` |
 
 ---
 
