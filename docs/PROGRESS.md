@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Quick start doc published)
+**Last updated:** 2026-12-02 (Artifact storage pruned; prune tool pushed)
 **Overall:** 26% (21 of 82 tasks done, 30 in progress)
 
 ## Recent results
@@ -59,6 +59,7 @@
 | 2026-12-02 | On-screen keyboard design prepared (W5): `docs/ONSCREEN-KEYBOARD.md` — host-side panel emitting key names on the `sweet-keys.py --stdin` protocol (no new QMP call, no guest driver); QWERTY + latching shift, 123/#+= symbol pages, arrows, hold-to-repeat, Hide sends a tap outside the field; tapping the guest's own software keyboard rejected as fragile; build order is standalone panel, then fold into the runner window so it shares the runner's QMP session | commit `99a14c06` |
 | 2026-12-02 | PGO root cause found (S1): run `46790676872` (head `8f639939`) failed in stage 1 on the plugin `.so` links — `-no-pie` also applies to `-shared` links (`crt1.o` / undefined reference to `main`), reproduced locally. Root cause: stage 2's configure probes PIE with `-Werror -fPIE -DPIE`; with `-fprofile-use` and no `.gcda` for the probe, `-Wmissing-profile` becomes an error and configure disables PIE, so stage 2 builds non-PIE objects while the link defaults to PIE. Verified locally: probe fails with `-Werror` + `-fprofile-use`, passes with `-Wno-error=missing-profile`. Fix: revert `--disable-pie`/`-no-pie`, add `-Wno-error=missing-profile` to the stage-2 flags; re-run triggered | commit `861b57cd` |
 | 2026-12-02 | Quick start doc prepared (W10/M3): `docs/QUICKSTART.md` — the QEMU Sweet Runner recipe as steps (kernel + root image from CI, pack the payload, boot with `--overlay` + `--display egl-headless --gpu`, watch, unlock swipe, type, screenshot, resume/snapshot control); every command verified against the repo tools before push. Also restores rows and checkbox states lost when a parallel PROGRESS.md push overwrote a newer base (sweet-shot, on-screen keyboard, PGO root cause) | commit `cb213dbe` |
+| 2026-12-02 | Artifact storage quota fixed (W9): repo held 42.61 GiB, seven ~5.9 GiB `ios-rootfs` images from Nov 29; the rootfs-logs upload failed silently (`continue-on-error: true`), so runs `46771187791` / `46771389383` produced no screenshots or metrics. New `tools/sweet-artifact-prune.py` (dry-run default, keeps the newest image, prunes `rootfs-logs` older than 7 d, never touches xnu-kernel/buildtree) deleted the 6 superseded images, freeing 34.80 GiB; storage now 7.82 GiB. If the next rootfs run still uploads no logs, prune xnu-kernel/buildtree next | tool `7d7ddefc`; deleted artifacts `15332053946`, `15330176341`, `15328136074`, `15325216839`, `15322744555`, `15321264126` |
 
 ---
 
