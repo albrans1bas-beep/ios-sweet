@@ -103,7 +103,8 @@ def wait_change(ep, outdir, w, h, before, timeout, poll=1.0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--mon', required=True)
+    ap.add_argument('--mon', help='QMP endpoint; defaults to OUTDIR/mon.txt like the '
+                                   'rest of the tools, so CI need not pass it')
     ap.add_argument('--panel', default='1125x2436')
     ap.add_argument('--tap', default='172,875', metavar='X,Y',
                     help='app icon on the home screen (default: Settings)')
@@ -125,10 +126,16 @@ def main():
                          'disables the check.')
     ap.add_argument('--unlock-timeout', type=float, default=90.0)
     ap.add_argument('--tap-timeout', type=float, default=60.0)
-    ap.add_argument('--outdir', default=r'D:\ios\run\m0test')
+    ap.add_argument('--outdir', default='D:/ios/run/out')
     a = ap.parse_args()
 
     w, h = (int(v) for v in a.panel.lower().split('x'))
+    if not a.mon:
+        mon_txt = os.path.join(a.outdir, 'mon.txt')
+        if not os.path.isfile(mon_txt):
+            raise SystemExit(f'no --mon given and {mon_txt} does not exist')
+        with open(mon_txt, encoding='utf-8') as fh:
+            a.mon = fh.read().strip()
     ep = lat.parse_endpoint(a.mon)
     os.makedirs(a.outdir, exist_ok=True)
     fails = []
