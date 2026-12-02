@@ -731,13 +731,14 @@ except Exception as e:
           type(e).__name__, e)
 
 # 37. Real end-to-end: the model drives the REAL sweetctl.py against a
-# fake framed bridge server (unix socket). Skipped where AF_UNIX is
-# unavailable. Needs sweetctl.py next to the runner (it lives in tools/).
+# fake framed bridge server on TCP loopback (issue #6: sweetctl speaks
+# TCP only now, so the fake does too — no AF_UNIX anywhere, and this
+# block runs on Windows as well). Needs sweetctl.py next to the runner
+# (it lives in tools/).
 import hashlib
 import struct
 
 _FAKE_BRIDGE_DIR = '/tmp/fake-bridge-runner-ui'
-_FAKE_BRIDGE_SOCK = os.path.join(_FAKE_BRIDGE_DIR, 'bridge.sock')
 
 
 def _json_end(body):
@@ -771,18 +772,18 @@ class FakeBridge(threading.Thread):
     """Answers the framed bridge protocol: ping, clip-set/get,
     file-put (chunked, whole-file sha256 in the final ack)."""
 
-    def __init__(self, path):
+    def __init__(self):
         super().__init__(daemon=True)
-        self.path = path
         self.stop_flag = threading.Event()
         self.clip = ''
         self.files = {}  # name -> bytes received
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        self.srv = socket.socket(socket.AF_UNIX)
-        self.srv.bind(path)
+        # TCP loopback on a free port (issue #6): the same wire a
+        # Windows box uses. Bound here so the endpoint is known
+        # before the thread starts.
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.bind(('127.0.0.1', 0))
+        self.port = self.srv.getsockname()[1]
+        self.endpoint = f'tcp:127.0.0.1:{self.port}'
         self.srv.listen(5)
         self.srv.settimeout(0.2)
 
@@ -860,8 +861,12 @@ class FakeBridge(threading.Thread):
 
 try:
     os.makedirs(_FAKE_BRIDGE_DIR, exist_ok=True)
-    _bridge = FakeBridge(_FAKE_BRIDGE_SOCK)
+    _bridge = FakeBridge()
     _bridge.start()
+    # sweetctl reads the endpoint from OUTDIR/bridge.txt (the file the
+    # launcher writes), so the fake writes it the same way.
+    with open(os.path.join(_FAKE_BRIDGE_DIR, 'bridge.txt'), 'w') as f:
+        f.write(_bridge.endpoint + '\n')
     _real2 = ui.RunnerModel(outdir=_FAKE_BRIDGE_DIR)
     check('real sweetctl ping answers through the fake bridge',
           _real2.bridge_status() == (True, 'guest bridge ok (version 1)'))
