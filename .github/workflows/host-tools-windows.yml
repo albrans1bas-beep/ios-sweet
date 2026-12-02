@@ -72,6 +72,15 @@ jobs:
               Get-Content "suite-logs/$name.txt" -TotalCount 25 | ForEach-Object { Write-Host $_ }
             }
           }
+          # The gate step below is the verdict; this step only collects logs.
+          # Without this, the step exits with the last suite's exit code
+          # ($LASTEXITCODE from the final `& python` call above), so a run
+          # whose only failures are baselined still fails here and the gate
+          # never runs - every run since 1dfcf069, which switched the sweep
+          # from Start-Process to `&`, has failed at this step instead.
+          # A sweep that writes no logs at all still fails the run: the gate
+          # reports every baseline entry as "now passes" on an empty dir.
+          exit 0
 
       - name: fail on new failures
         shell: pwsh
