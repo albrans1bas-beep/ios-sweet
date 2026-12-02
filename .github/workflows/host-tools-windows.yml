@@ -51,6 +51,10 @@ jobs:
         shell: pwsh
         run: python tools/test_sweet_snap.py
 
+      - name: soak-report suite (nightly 60-min soak verdict, fake logs only)
+        shell: pwsh
+        run: python tools/test_sweet_soak_report.py
+
       - name: upload the suite log
         if: always()
         uses: actions/upload-artifact@v4
