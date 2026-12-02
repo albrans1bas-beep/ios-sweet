@@ -9,7 +9,8 @@ name: host-tools
 # test_sweet_metric_gate.py, test_sweet_snap.py,
 # test_sweet_boot_report.py, test_sweet_app_check.py,
 # test_sweet_metrics.py, test_sweet_soak_report.py,
-# test_sweet_sandbox_review.py, test_sweet_latency.py) only ever ran on the
+# test_sweet_sandbox_review.py, test_sweet_latency.py,
+# test_sweet_log.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -56,6 +57,11 @@ name: host-tools
 # changes the screen, one that does not, --stable filtering a one-frame
 # flicker, --settle — against a fake QMP server over TCP, so it runs
 # on Windows too.
+# The log suite pins the W7 persistent console-log decoder the same
+# way: header parsing, verbatim and wrapped decode (including the
+# total % size == 0 edge case), CRLF stripping, invalid UTF-8
+# replacement, OUT.txt mode and bad-magic / truncated-input failure,
+# against synthetic AREA.bin files only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -118,3 +124,5 @@ jobs:
         run: python3 tools/test_sweet_sandbox_review.py
       - name: Latency tests (28 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_latency.py
+      - name: Persistent log tests (18 checks, synthetic AREA.bin, no guest)
+        run: python3 tools/test_sweet_log.py
