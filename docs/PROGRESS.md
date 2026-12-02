@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (PLT interception design note, S2; QEMU fork design note, S3)
-**Overall:** 28% (24 of 87 tasks done, 39 in progress)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3)
+**Overall:** 28% (24 of 87 tasks done, 40 in progress)
 
 ## Recent results
 
@@ -79,6 +79,7 @@
 | 2026-12-02 | QEMU fork design prepared (S3): `docs/QEMU-FORK.md` — import `YahiaAngelo/qemu-vphone` branch `vphone` (QEMU 10.2.2, `-M vresearch101`, `-cpu apple-gxf`, TCG work) pinned to commit `74a7cda5`, public GPLv2 repo, nettle ≥ 3.10 blocker solved by copying upstream CI's nettle-3.10.2 source build (Ubuntu 24.04 ships 3.9.1), CI plan copied from upstream `build.yaml`, `patches/sweet/` numbering with the RAM-framebuffer console first; repo creation itself is the next step | doc `aeedb16c` |
 | 2026-12-02 | Launcher UI design prepared (M3): `docs/LAUNCHER-UI.md` — one WinUI 3 window over the existing tools (display + transport bar + settings panel over `sweet-settings.py` + snapshots panel + log pane + one-click bundle export), drag-and-drop and clipboard gated on the `sweetbridge` helper, IPSW wizard reserved as the first-run screen, build order in 7 steps, stop rule that the window never re-implements a tool; every tool flag and subcommand name verified against the repo before push | doc `c5b3b8e5` |
 | 2026-12-02 | PLT-style interception design prepared (S2): `docs/PLT-INTERCEPTION.md` — translation-time hook keyed on the stub address (chosen over patching the PAC-signed symbol-pointer slot), stub table built from DSC symbol tables at fork start-up, per-function enable flag, order of work starting with `libm sin` + unit test; indirect calls and struct-by-value args out of scope for step 1 | doc `9adbabc2` |
+| 2026-12-02 | LaunchServices pre-seed step prepared (W3/M0): `tools/sweet-root-tweaks.py` gained `--ls-preseed` (approach B from `docs/LS-PRESEED.md`) — pre-creates the four kept apps' Data containers with the `MCMMetadataIdentifier` metadata plist, off by default until a booted guest proves `containermanagerd` accepts them; bundle ids read from each app's `Info.plist` (known ids as fallback), missing app warned/skipped, guest-created containers left alone, idempotent. Tested on a fake root (off by default, four containers with the right owners/modes, re-run a no-op, missing app, guest container, missing `Info.plist` fallback) | tool `1f90288f`; doc `f039c5f3` |
 
 ---
 
@@ -88,7 +89,7 @@
 
 - [x] Pre-create app data containers at image build time
 - [x] Unlock → tap Settings → **`exec Preferences` and the Settings UI drawn** (live7, 2026-12-01)
-- [~] Pre-seed LaunchServices records ("warm image") (design note `docs/LS-PRESEED.md`; implementation still needs a build-time seed)
+- [~] Pre-seed LaunchServices records ("warm image") (design note `docs/LS-PRESEED.md`; approach B build-time seed implemented in `tools/sweet-root-tweaks.py --ls-preseed`, off by default, unmeasured in a booted guest)
 - [ ] `sweetgestalthelp` stand-in for `com.apple.mobilegestalt.xpc`
 - [~] CI gate: unlock → tap → assert `exec <App>` (wired into rootfs.yml: `tools/sweet-app-check.py` fails a full run when the touch or exec is missing, reports only on short smokes; awaiting a full run to prove it green)
 - [ ] Boot-to-UI ≤ 12 min measured on x86
@@ -172,7 +173,7 @@
 **Progress:**
 
 - [~] Container pre-creation (built; verifying in CI)
-- [ ] LaunchServices pre-seed
+- [~] LaunchServices pre-seed (approach B implemented: `tools/sweet-root-tweaks.py --ls-preseed` pre-creates the four kept apps' Data containers, off by default; still unmeasured in a booted guest)
 - [ ] `sweetgestalthelp`
 - [ ] Remove the 19-min stall (measured before/after)
 - [x] Sandbox denial log review
@@ -255,12 +256,12 @@
 | M3 — v1.0 Windows product (milestone) | 1 | 4 | 8 | 12% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
-| W3 Services | 1 | 1 | 5 | 20% |
+| W3 Services | 1 | 2 | 5 | 20% |
 | W4 Graphics & performance | 1 | 3 | 7 | 14% |
 | W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 3 | 5 | 20% |
 | W7 Observability & recovery | 3 | 3 | 6 | 50% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 24 | 39 | 87 | **28%** |
+| **TOTAL** | 24 | 40 | 87 | **28%** |
 <!-- progress:end -->
