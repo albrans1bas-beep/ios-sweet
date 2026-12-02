@@ -32,52 +32,27 @@ jobs:
         run: |
           python -c "import platform,sys;print(platform.platform());print(sys.version)"
 
-      - name: run the runner suite (headless)
+      - name: run every suite (headless sweep)
         shell: pwsh
         run: |
-          python tools/test_sweet_runner_ui.py *> suite.txt
-          Get-Content suite.txt | Select-Object -Last 12
-          exit 0
+          # All of tools/test_*.py, one log each: issue #9 found 18 of 56 suites
+          # failing on Windows while passing on Linux CI, and a job that runs two
+          # of them cannot see that.
+          New-Item -ItemType Directory -Force -Path suite-logs | Out-Null
+          Get-ChildItem tools/test_*.py | ForEach-Object {
+            $name = $_.BaseName
+            $out = "suite-logs/$name.txt"
+            $p = Start-Process -FilePath python -ArgumentList $_.FullName `
+                 -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
+                 -NoNewWindow -PassThru -Wait
+            "$($p.ExitCode)" | Out-File -Encoding ascii "$out.rc"
+            Get-Content "$out.err" | Out-File -Append -Encoding utf8 $out
+            if ($p.ExitCode -ne 0) { Write-Host "FAIL($($p.ExitCode)) $name" }
+          }
 
       - name: fail on new failures
         shell: pwsh
-        run: python tools/check-windows-baseline.py --suite-out suite.txt --baseline tools/windows-suite-baseline.txt
-
-      - name: baseline gate suite (W9 - the gate that fails this job on new failures had no suite on Windows)
-        shell: pwsh
-        run: python tools/test_sweet_check_windows_baseline.py
-
-      - name: metric gate suite (issue #8 - the gate had no tests at all)
-        shell: pwsh
-        run: python tools/test_sweet_metric_gate.py
-
-      - name: snapshot suite (issue #1 - savevm is on the gate's critical path)
-        shell: pwsh
-        run: python tools/test_sweet_snap.py
-
-      - name: soak-report suite (nightly 60-min soak verdict, fake logs only)
-        shell: pwsh
-        run: python tools/test_sweet_soak_report.py
-
-      - name: progress suite (the tool the percentages stand or fall on)
-        shell: pwsh
-        run: python tools/test_sweet_progress.py
-
-      - name: sandbox-review suite (W3 denial scanner, fake logs + stdin only)
-        shell: pwsh
-        run: python tools/test_sweet_sandbox_review.py
-
-      - name: latency suite (the tap-latency tool the S1 baseline and the M0 gate quote, fake QMP over TCP)
-        shell: pwsh
-        run: python tools/test_sweet_latency.py
-
-      - name: input suite (issue #4 - the slow swipe defaults, stubbed QMP, no socket at all)
-        shell: pwsh
-        run: python tools/test_sweet_input.py
-
-      - name: watchdog suite (W1 - the guest-hang watchdog, Python sleeper so it runs on Windows)
-        shell: pwsh
-        run: python tools/test_sweet_watchdog.py
+        run: python tools/check-windows-baseline.py --logs-dir suite-logs --baseline tools/windows-suites-baseline.txt
 
       - name: upload the suite log
         if: always()

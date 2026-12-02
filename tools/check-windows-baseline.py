@@ -16,6 +16,7 @@ Usage:
       --baseline tools/windows-suite-baseline.txt
 """
 import argparse
+import os
 import sys
 
 
@@ -24,18 +25,51 @@ def fail_lines(text):
     for line in text.splitlines():
         line = line.strip()
         if line.startswith('FAIL - '):
-            out.append(line[len('FAIL - '):])
+            name = line[len('FAIL - '):]
+            # Drop the bracketed detail: it quotes the run (paths, temp dirs),
+            # so a baseline that kept it would never match twice.
+            cut = name.find('  [')
+            out.append(name[:cut] if cut > 0 else name)
+    return out
+
+
+def sweep_failures(logs_dir):
+    """Every failing check across a directory of per-suite logs.
+
+    Entries are keyed "suite::check", so the baseline says which check in which
+    suite is known-bad.  A suite that dies without printing a verdict has no
+    FAIL lines, so its non-zero exit is recorded as "suite::EXIT<n>" - otherwise
+    a crashing suite would look like a passing one.
+    """
+    import glob
+    out = []
+    for path in sorted(glob.glob(os.path.join(logs_dir, '*.txt'))):
+        suite = os.path.basename(path)[:-4]
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            text = fh.read()
+        for name in fail_lines(text):
+            out.append(f'{suite}::{name}')
+        rc_file = path + '.rc'
+        if os.path.isfile(rc_file):
+            with open(rc_file, encoding='utf-8') as fh:
+                rc = fh.read().strip()
+            if rc not in ('0', ''):
+                out.append(f'{suite}::EXIT{rc}')
     return out
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--suite-out', required=True)
+    ap.add_argument('--suite-out')
+    ap.add_argument('--logs-dir')
     ap.add_argument('--baseline', required=True)
     a = ap.parse_args()
 
-    with open(a.suite_out, encoding='utf-8', errors='replace') as fh:
-        current = fail_lines(fh.read())
+    if a.logs_dir:
+        current = sweep_failures(a.logs_dir)
+    else:
+        with open(a.suite_out, encoding='utf-8', errors='replace') as fh:
+            current = fail_lines(fh.read())
     with open(a.baseline, encoding='utf-8') as fh:
         known = [ln.strip() for ln in fh
                  if ln.strip() and not ln.startswith('#')]
