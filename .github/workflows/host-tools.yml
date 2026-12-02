@@ -218,3 +218,5 @@ jobs:
         run: python3 tools/test_sweetlog_extract.py
       - name: Settings tests (56 checks, fake settings files, no guest)
         run: python3 tools/test_sweet_settings.py
+      - name: Viewer tests (54 checks, fake QMP session, no guest)
+        run: python3 tools/test_sweet_view.py
