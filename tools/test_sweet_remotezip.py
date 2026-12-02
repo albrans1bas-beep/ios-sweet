@@ -42,11 +42,16 @@ Checks:
   28.   CLI extract with a CRC mismatch exits 1, no traceback;
   29.   CLI with a failing curl exits 1, no traceback;
   30.   CLI list of an empty zip prints nothing and exits 0.
+  31.   _windows_batch routes a .bat helper through cmd /c;
+  32.   _windows_batch leaves a real .exe helper alone;
+  33.   _windows_batch leaves argv alone when no helper is found;
+  34.   curl() on Windows routes a .bat helper through cmd /c.
 
 Run: python tools/test_sweet_remotezip.py
 """
 import io
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -59,6 +64,10 @@ TOOL = os.path.join(HERE, 'remotezip.py')
 
 sys.path.insert(0, HERE)
 import remotezip
+
+# main() monkeypatches remotezip.curl with a FakeServer for checks 1-20
+# and never restores it; keep the real one so check 34 can call it.
+REAL_CURL = remotezip.curl
 
 URL = 'http://example.invalid/x.zip'
 
@@ -416,6 +425,60 @@ def main():
         r = run_cli([URL], env)
         check('CLI list of an empty zip prints nothing, exits 0',
               r.returncode == 0 and r.stdout == '')
+
+    # 31-34. Windows: a helper that resolves to a .bat/.cmd runs through
+    # cmd /c (host-tools-windows run 46989974896: the CLI list checks
+    # failed with empty output because CreateProcess finds System32's
+    # real curl.exe before PATH and cannot run a .bat at all).
+    batch = getattr(remotezip, '_windows_batch', None)
+    real_which = shutil.which
+    try:
+        shutil.which = lambda name: 'C:\\fake\\curl.bat'
+        check('_windows_batch routes a .bat helper through cmd /c',
+              batch is not None and batch(['curl', '-sfL', 'x']) ==
+              ['cmd', '/c', 'C:\\fake\\curl.bat', '-sfL', 'x'])
+        shutil.which = lambda name: 'C:\\Windows\\System32\\curl.exe'
+        check('_windows_batch leaves a real .exe helper alone',
+              batch is not None and batch(['curl', '-sfL', 'x']) ==
+              ['curl', '-sfL', 'x'])
+        shutil.which = lambda name: None
+        check('_windows_batch leaves argv alone when no helper is found',
+              batch is not None and batch(['curl', '-sfL', 'x']) ==
+              ['curl', '-sfL', 'x'])
+    finally:
+        shutil.which = real_which
+    # Wiring: curl() itself takes the Windows branch. remotezip.curl is
+    # still the FakeServer from checks 1-20, so call the real one saved
+    # at import time and restore it afterwards.
+    old_name, old_run = os.name, remotezip.subprocess.run
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen['argv'] = argv
+
+        class R:
+            stdout = b''
+        return R()
+
+    try:
+        os.name = 'nt'
+        shutil.which = lambda name: 'C:\\fake\\curl.bat'
+        remotezip.subprocess.run = fake_run
+        remotezip.curl = REAL_CURL
+        try:
+            remotezip.curl('http://example.invalid/x.zip')
+            wired = seen.get('argv') == ['cmd', '/c', 'C:\\fake\\curl.bat',
+                                          '-sfL', '--max-time', '300',
+                                          'http://example.invalid/x.zip']
+        except Exception:
+            wired = False
+        check('curl() on Windows routes a .bat helper through cmd /c', wired,
+              repr(seen.get('argv')))
+    finally:
+        os.name = old_name
+        remotezip.subprocess.run = old_run
+        shutil.which = real_which
+        remotezip.curl = REAL_CURL
 
     failed = [n for n, ok in results if not ok]
     print(f'\n{len(results) - len(failed)}/{len(results)} checks passed')
