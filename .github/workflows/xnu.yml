@@ -94,6 +94,21 @@ jobs:
             fi
             echo "ok: $m"
           done
+      - name: Build the guest bridge helper
+        # W8 rung 2: tools/sweetbridge.c has never been compiled against a
+        # real iOS SDK — the Apple-only branches (dlopen'd UIKit /
+        # LSApplicationWorkspace) are unproven until this step runs, and the
+        # first green build is the proof. The binary is published to
+        # kernel-latest next to the kernel so rootfs.yml can fetch it the
+        # way it fetches mgprobe. Report-only on purpose: a helper compile
+        # failure must not block the kernel build.
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          xcrun -sdk iphoneos clang -arch arm64e -O2 -Wall -Wextra \
+            -o out/sweetbridge tools/sweetbridge.c \
+            -framework CoreFoundation -framework Foundation -lz
+          ls -la out/sweetbridge
       - name: Summarize build errors
         if: always()
         working-directory: dxb
@@ -159,7 +174,12 @@ jobs:
             gh release create kernel-latest --prerelease --title kernel-latest \
               --notes "Rolling SWEET kernel build (xnu.yml); not a product release."
           find out -maxdepth 1 -type f -print
-          for f in out/kernel.*.sweet out/SHA256SUMS; do
+          # sweetbridge is only here when its build step succeeded (it is
+          # report-only); the [ -f ] guard skips it otherwise. It sits
+          # before SHA256SUMS on purpose: the loop's exit status is the
+          # last iteration's, and SHA256SUMS always exists, so a missing
+          # helper cannot fail this step.
+          for f in out/kernel.*.sweet out/sweetbridge out/SHA256SUMS; do
             [ -f "$f" ] && gh release upload kernel-latest "$f" --clobber
           done
 
