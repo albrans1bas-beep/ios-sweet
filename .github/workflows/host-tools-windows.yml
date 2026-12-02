@@ -4,7 +4,7 @@ name: host-tools-windows
 # It silently skipped every POSIX-unfriendly path (unix-socket QMP) and that is
 # how a real bug shipped: tools/sweet-rollback.py could not find qemu-img on a
 # stock Windows install (issue #2).  This job runs the suite on Windows and
-# fails on NEW failures only - see tools/windows-suite-baseline.txt.
+# fails on NEW failures only - see tools/windows-suites-baseline.txt.
 
 on:
   workflow_dispatch:
