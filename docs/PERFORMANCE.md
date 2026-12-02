@@ -66,6 +66,18 @@ Boot once, `savevm` the running VM, then `loadvm` on every later start.
 Normal use never pays the cold-boot price. This is the highest perceived
 speedup available on this laptop and it is independent of TCG quality.
 
+### Resume measured (2026-12-02)
+
+Cold boot to the lock screen on this laptop: **~33 min** (probe: 2.7 % lit at 15
+and 25 min, lock screen with date and clock at 33 min, home screen 20 s after a
+60-step unlock drag).
+
+From a `savevm` snapshot: `qemu-sweet.py --resume` picks the newest snapshot by
+itself, and the panel is already drawn when the monitor answers - the first
+framebuffer read (0.1 s after the QMP port opened, ~25 s after process start)
+showed 18.5 % lit, i.e. the previous session's screen. Cold boot and resume
+differ by three orders of magnitude in what a developer waits for.
+
 ## Measured: tap to drawn frame (2026-12-01, live7)
 
 First honest numbers from a warm guest (2 vCPU, TCG, 1125x2436, x86-64 host).
