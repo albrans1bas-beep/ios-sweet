@@ -26,6 +26,13 @@ keyboard.
   hardware key events reach the focused field even while the guest
   software keyboard is visible. That is the whole design: the host
   on-screen keyboard sends hardware key events, and iOS does the rest.
+- Standalone panel shipped (2026-12-02): `tools/sweet-osk.py`
+  pipes key names into `sweet-keys.py --stdin` (QWERTY, latching shift
+  / double-tap caps lock, 123 + #+= pages, arrows, hold-to-repeat on
+  backspace/arrows, Hide taps outside the field). `sweet-keys.py --stdin`
+  now holds shift in one send-key call for capitals and shifted symbols
+  (commits `b1d484a5`, `0009b38a`). Build-order step 2 — verify in a
+  booted guest — is still open.
 
 ## The design
 
