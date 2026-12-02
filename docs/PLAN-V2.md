@@ -122,7 +122,7 @@ Accelerator tracks (same payload, runtime choice):
 ## 6. Workstreams
 
 ### W1 Kernel (2 d) — nearly done
-Panel profiles as boot-args (`sweet_panel=1125x2436|750x1334|563x1218`),
+Panel profiles as boot-args (`sweetpanel=1125x2436|750x1334|563x1218`),
 watchdog so a hang is recoverable, keep the patch series green.
 
 ### W2 Devices (8 d)
@@ -229,7 +229,7 @@ Critical path: **W3 → W4/S1 → W6**. S2 and S3 run in parallel once S1 lands.
    `sweetgestalthelp` (build + install + launchd job).
 2. Create **`ios-sweet-qemu`**: import `qemu-vphone` + our patches; fix the
    nettle-3.10 install so CI can build it (this unblocks S3).
-3. S1 items: `sweet_panel` boot-arg + 750×1334 profile; switch the viewer to
+3. S1 items: `sweetpanel` boot-arg + 750×1334 profile; switch the viewer to
    QEMU's display path; add `savevm`/`loadvm` and a `--resume` switch.
 4. Add the metric harness and publish the first measured baseline table.
 5. Create `ios-sweet-runner` skeleton with the wizard + Play/Reset buttons.
