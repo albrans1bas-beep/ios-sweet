@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 23% (19 of 82 tasks done, 24 in progress)
+**Overall:** 23% (19 of 82 tasks done, 25 in progress)
 
 ## Recent results
 
@@ -217,5 +217,5 @@
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 19 | 24 | 82 | **23%** |
+| **TOTAL** | 19 | 25 | 82 | **23%** |
 <!-- progress:end -->
