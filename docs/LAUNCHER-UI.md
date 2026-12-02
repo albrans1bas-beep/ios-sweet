@@ -152,10 +152,10 @@ window is open). All settings live in the one JSON file
 7. IPSW wizard as the first-run screen — done in the Tkinter
 prototype (`tools/sweet-runner-ui.py`, "Wizard" button): budget +
 QEMU / WSL2 / CI-image checks, path B download, six path-A steps
-with resume, and the handoff boot command. Two steps (dmg extract,
-DSC patch) have no standalone tool yet, so the wizard reports them
-as "no tool yet" — extracting them into tools/sweet-dmgs.py and
-tools/sweet-dsc-patch.py is the next piece.
+with resume, and the handoff boot command. The dmg extract is wired
+to `tools/sweet-dmgs.py`; the DSC patch step still has no standalone
+tool yet, so the wizard reports it as "no tool yet" — extracting it
+into tools/sweet-dsc-patch.py is the next piece.
 
 Each step ships with the CLI still working underneath it — the window must
 never become the only way to do something.
