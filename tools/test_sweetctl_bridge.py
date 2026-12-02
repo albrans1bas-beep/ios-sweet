@@ -29,6 +29,12 @@ Covers GUEST-BRIDGE.md checklist item 2 (length-prefixed frames):
  17. --bridge with a non-tcp value is refused, exit 2
  18. file-put against the REAL sweetbridge.c host-test build: a .txt lands
      in Media/Downloads and a .jpg in Media, both byte-identical
+ 19. clip-set: text reaches the fake bridge, exit 0, pinged first
+ 20. clip-set unicode + empty text round-trip
+ 21. clip-get prints the pasteboard text; --out writes it to a file
+ 22. clip-get on an empty pasteboard prints nothing, exit 0
+ 23. helper error on clip-set / clip-get: exit 1
+ 24. clip-set / clip-get with no listener: exit 2
 Run: python3 test_sweetctl_bridge.py
 """
 import hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zipfile
@@ -72,7 +78,7 @@ def send_frame(conn, header, payload=b''):
 
 class FakeBridge(threading.Thread):
     """A framed bridge server. mode: 'ok' | 'launch-error' | 'chunk-error'
-    | 'bad-final-sha'."""
+    | 'bad-final-sha' | 'clip-error'."""
 
     def __init__(self, mode='ok'):
         super().__init__(daemon=True)
@@ -83,6 +89,7 @@ class FakeBridge(threading.Thread):
         self.fileput_received = b''  # reassembled file-put payload
         self.fileput_name = None
         self.fileput_path = None
+        self.clipboard = ''         # guest pasteboard text
         self.stop = False
         # TCP loopback on a free port (issue #6): the same wire a
         # Windows box uses. Bound here so the endpoint is known
@@ -136,6 +143,20 @@ class FakeBridge(threading.Thread):
                                                   'seq': header['seq']})
                             else:
                                 send_frame(conn, {'ok': True})
+                        elif cmd == 'clip-set':
+                            if self.mode == 'clip-error':
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'pasteboard locked'})
+                            else:
+                                self.clipboard = header.get('text', '')
+                                send_frame(conn, {'ok': True})
+                        elif cmd == 'clip-get':
+                            if self.mode == 'clip-error':
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'pasteboard locked'})
+                            else:
+                                send_frame(conn, {'ok': True,
+                                                  'text': self.clipboard})
                         elif cmd == 'file-put':
                             if self.mode == 'chunk-error' and header['seq'] == 0:
                                 send_frame(conn, {'ok': False,
@@ -404,6 +425,77 @@ def main():
               f'exit={r.returncode} err={r.stderr.strip()}')
         bsha.stop = True
         bsha.join(timeout=2)
+
+        # --- clip-set / clip-get (W5 clipboard host side) ---
+        fake2.commands.clear()
+        r = run_ctl(tmp, 'clip-set', 'hello from host', bridge=fpsock)
+        check('clip-set exit 0', r.returncode == 0 and 'clipboard set on guest' in r.stdout,
+              r.stdout.strip() + r.stderr.strip())
+        check('clip-set text reached the bridge',
+              fake2.clipboard == 'hello from host', repr(fake2.clipboard))
+        check('clip-set pinged first', fake2.commands[:2] == ['ping', 'clip-set'],
+              str(fake2.commands))
+
+        fake2.commands.clear()
+        r = run_ctl(tmp, 'clip-set', 'مرحبا 🌍', bridge=fpsock)
+        check('clip-set unicode exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        check('clip-set unicode round-trips',
+              fake2.clipboard == 'مرحبا 🌍', repr(fake2.clipboard))
+
+        r = run_ctl(tmp, 'clip-set', '', bridge=fpsock)
+        check('clip-set empty text exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        check('clip-set empty text clears the pasteboard',
+              fake2.clipboard == '', repr(fake2.clipboard))
+
+        r = run_ctl(tmp, 'clip-set', 'paste me', bridge=fpsock)
+        check('clip-set for clip-get exit 0', r.returncode == 0)
+        fake2.commands.clear()
+        r = run_ctl(tmp, 'clip-get', bridge=fpsock)
+        check('clip-get exit 0 + prints text',
+              r.returncode == 0 and r.stdout.strip() == 'paste me',
+              f'exit={r.returncode} out={r.stdout.strip()!r}')
+        check('clip-get pinged first', fake2.commands[:2] == ['ping', 'clip-get'],
+              str(fake2.commands))
+
+        out_txt = os.path.join(tmp, 'clipboard.txt')
+        r = run_ctl(tmp, 'clip-get', '--out', out_txt, bridge=fpsock)
+        check('clip-get --out exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        with open(out_txt, encoding='utf-8') as f:
+            got = f.read()
+        check('clip-get --out writes the text', got == 'paste me', repr(got))
+
+        fresh = FakeBridge()
+        fresh.start()
+        r = run_ctl(tmp, 'clip-get', bridge=fresh.endpoint)
+        check('clip-get empty pasteboard exit 0 + prints nothing',
+              r.returncode == 0 and r.stdout.strip() == '',
+              f'exit={r.returncode} out={r.stdout.strip()!r}')
+        fresh.stop = True
+        fresh.join(timeout=2)
+
+        clerr = FakeBridge(mode='clip-error')
+        clerr.start()
+        r = run_ctl(tmp, 'clip-set', 'nope', bridge=clerr.endpoint)
+        check('helper clip-set error exit 1',
+              r.returncode == 1 and 'pasteboard locked' in r.stderr,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        r = run_ctl(tmp, 'clip-get', bridge=clerr.endpoint)
+        check('helper clip-get error exit 1',
+              r.returncode == 1 and 'pasteboard locked' in r.stderr,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        clerr.stop = True
+        clerr.join(timeout=2)
+
+        r = run_ctl(tmp, 'clip-set', 'nope', bridge=f'tcp:127.0.0.1:{dead_port}')
+        check('clip-set no listener exit 2', r.returncode == 2,
+              f'exit={r.returncode}')
+        r = run_ctl(tmp, 'clip-get', bridge=f'tcp:127.0.0.1:{dead_port}')
+        check('clip-get no listener exit 2', r.returncode == 2,
+              f'exit={r.returncode}')
+
         fake2.stop = True
         fake2.join(timeout=2)
 
