@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-02 (S1 baseline published)
-**Overall:** 24% (20 of 82 tasks done, 29 in progress)
+**Overall:** 24% (20 of 82 tasks done, 30 in progress)
 
 ## Recent results
 
@@ -54,6 +54,8 @@
 | 2026-12-02 | Silent audio sink design prepared (W2): `docs/SILENT-AUDIO.md` — fake `IOAudioDevice` kernel patch whose engine discards samples (48 kHz stereo float); DSC-patching `coreaudiod` is the fallback, a QEMU-side audio device is rejected (iOS has no driver for it); `coreaudiod` spin still unmeasured, verify from the ring dump | commit `eb2c1059` |
 | 2026-12-02 | Measured baseline table published (S1): `docs/PERFORMANCE.md` gained a "Measured baseline" section mirroring `docs/metrics-baseline.json` exactly (boot_to_home 2280 s, tap_latency_ms 9700 ms, app_launch_s 18.9 s, panic/hfs 0) plus the four unmeasured metrics and the >20 % gate rule; values verified against the JSON before push | commit `abf4bda9` |
 | 2026-12-02 | Runner settings CLI prepared (W6): `tools/sweet-settings.py` — JSON settings for RAM, vCPUs, panel, scale, tb-size, GPU, input, display, CPU; `set` validates before an atomic write, `validate` exits 1 on bad JSON/unknown key/out-of-range value, `qemu-args` emits the flags `qemu-sweet.py` accepts. Tested locally (defaults, set/get/reset, qemu-args, invalid values and corrupt JSON all rejected) | commit `85451d3d` |
+| 2026-12-02 | PGO build failed again, this time in stage 1 (S1): run `46788275578` (head `86a83c67`, the `--disable-pie` fix) failed at the stage-1 link with the same PIE relocation error — `--disable-pie` only sets compile flags, the link command carried no `-no-pie`, so Ubuntu cc defaulted to a PIE link. Fix: `-no-pie` added to `--extra-ldflags` on both PGO stages; re-run `46790676872` triggered on the fix | commits `86a83c67`, `8f639939` |
+| 2026-12-02 | One-shot screenshot CLI prepared (W7/M3): `tools/sweet-shot.py` — `stop` + `pmemsave` + `cont` over QMP, same framebuffer read as `sweet-view.py`, writes a PNG via `qemu-sweet.write_png`, prints the lit-pixel fraction, `--panel` overrides the size, `--fail-on-blank` exits 3 on a black frame (for CI gates), `--keep-raw` keeps the BGRA frame. Guest is always resumed even if the grab fails. Tested locally against a stubbed QMP server (lit/blank/panel/error paths, PNG size + first pixel verified) | commit `9227304e` |
 
 ---
 
@@ -115,7 +117,7 @@
 - [~] Settings: RAM, CPUs, panel, scale
 - [~] Snapshot management + reset-to-clean + rollback
 - [ ] Log bundle export (one click)
-- [ ] Screenshot + drag-and-drop file
+- [~] Screenshot + drag-and-drop file (screenshot CLI done; drag-and-drop still open)
 - [ ] Packaging + installer + GPLv2 notices
 - [~] Quick start / troubleshooting docs
 
@@ -217,7 +219,7 @@
 | S1 — free wins (milestone) | 3 | 7 | 10 | 30% |
 | S2 — mixed-mode shared libraries (milestone) | 0 | 1 | 5 | 0% |
 | S3 — dynarmic accelerator (milestone) | 0 | 0 | 8 | 0% |
-| M3 — v1.0 Windows product (milestone) | 0 | 3 | 8 | 0% |
+| M3 — v1.0 Windows product (milestone) | 0 | 4 | 8 | 0% |
 | W1 Kernel | 3 | 2 | 5 | 60% |
 | W2 Devices | 2 | 3 | 6 | 33% |
 | W3 Services | 1 | 1 | 5 | 20% |
@@ -226,5 +228,5 @@
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 20 | 29 | 82 | **24%** |
+| **TOTAL** | 20 | 30 | 82 | **24%** |
 <!-- progress:end -->
