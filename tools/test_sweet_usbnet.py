@@ -12,7 +12,12 @@ phone. These checks pin the rules that matter:
 
   * the wait: `ip -o link` is polled until the phone MAC appears
     (a late interface costs one `sleep 1` per poll), and an
-    interface that is already there costs no sleep at all;
+    interface that is already there costs no sleep at all. The
+    sleep is observed through the fake `sleep` log on Linux; on
+    Windows Git's real sleep wins over the fake (MSYS2 prepends
+    /usr/bin to PATH), so there the wait is observed by wall time
+    instead - two real `sleep 1` calls take ~2 s - and a busy loop
+    would show neither;
   * the ifname: taken from the matching `ip -o link` line, with a
     trailing `@if2` suffix cut off, and other interfaces in the
     output (or an uppercase MAC) do not confuse it;
@@ -33,6 +38,8 @@ real network: fake `ip` / `nmcli` / `sudo` / `nc` / `sleep` on
 PATH, real `grep` / `awk` / `cut` / `tee` only. The tool itself
 is Linux-only (`ip`, `nmcli`, `sudo`), so this suite runs in
 host-tools.yml on ubuntu-latest, not in the Windows workflow.
+It also passes under the Windows sweep, because the wait check
+does not depend on the fake `sleep` log alone (see check 1).
 """
 import ast
 import os
@@ -40,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-usbnet.sh')
@@ -186,12 +194,22 @@ def main():
     try:
         # 1. a late interface: two absent polls, then it appears
         fake = FakeNet(os.path.join(tmp, 'late'), appear_after=2)
+        started = time.monotonic()
         rc, out, err, calls = fake.run([])
+        waited_s = time.monotonic() - started
+        # The wait is pinned two ways. On Linux the fake `sleep`
+        # logs each `sleep 1` between polls. On Windows the fake
+        # loses: Git's /usr/bin/sleep.exe wins because MSYS2
+        # prepends /usr/bin to PATH, so the log stays empty while
+        # the tool still waited - two real `sleep 1` calls, ~2 s
+        # wall time, same four `ip` polls. Either observation
+        # proves the tool waited; a busy loop shows neither.
+        slept = (calls['sleep'] == [['1'], ['1']]
+                 or (len(calls['ip']) == 4 and waited_s >= 1.0))
         check('waits until the phone interface appears',
-              rc == 0 and len(calls['ip']) == 4
-              and calls['sleep'] == [['1'], ['1']],
+              rc == 0 and len(calls['ip']) == 4 and slept,
               f"rc={rc} ip_calls={len(calls['ip'])} "
-              f"sleep={calls['sleep']}")
+              f"sleep={calls['sleep']} waited_s={waited_s:.2f}")
         fake.cleanup()
 
         # 2. an interface that is already there costs no sleep
