@@ -16,9 +16,24 @@ import sys
 def main():
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    ring = open(sys.argv[1], 'rb').read()
-    total = struct.unpack('<Q', open(sys.argv[2], 'rb').read(8))[0]
+    try:
+        with open(sys.argv[1], 'rb') as f:
+            ring = f.read()
+        with open(sys.argv[2], 'rb') as f:
+            total_bytes = f.read(8)
+        if len(total_bytes) < 8:
+            raise ValueError('total file is shorter than 8 bytes')
+        total = struct.unpack('<Q', total_bytes)[0]
+    except OSError as e:
+        print(f'sweetlog-extract: {e}', file=sys.stderr)
+        sys.exit(2)
+    except (struct.error, ValueError) as e:
+        print(f'sweetlog-extract: bad total file: {e}', file=sys.stderr)
+        sys.exit(2)
     size = len(ring)
+    if size == 0:
+        print('sweetlog-extract: empty ring file', file=sys.stderr)
+        sys.exit(2)
     span = min(total, size)
     start = (total - span) % size
     data = ring[start:start + span]
