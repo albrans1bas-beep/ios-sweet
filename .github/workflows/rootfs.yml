@@ -927,9 +927,14 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+      # No continue-on-error here on purpose: on 2026-12-02 the logs upload
+      # failed with "Artifact storage quota has been hit" while the step
+      # still reported success, so runs 46771187791 / 46771389383 came back
+      # with no rootfs-logs artifact at all — no screenshots, no metrics.json
+      # for the metric gate, nothing for the watch job to fetch. A failed
+      # upload must fail the run loudly instead of dropping the evidence.
       - uses: actions/upload-artifact@v4
         if: always()
-        continue-on-error: true
         with:
           name: rootfs-logs
           path: stage-logs/
