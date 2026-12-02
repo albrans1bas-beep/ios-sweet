@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Host keyboard passthrough: type text or press keys in the SWEET guest.
+
+  sweet-keys.py [--mon tcp:127.0.0.1:PORT] --type "hello world"
+  sweet-keys.py [--mon ...] KEY [KEY ...]
+  sweet-keys.py [--mon ...] --stdin
+
+Keys are friendly names (up, down, left, right, ret, backspace, tab,
+esc, home, end, pgup, pgdn, space, a-z, 0-9, f1-f12, shift, ctrl, alt)
+or raw QEMU qcodes. --type maps each character to the right qcode,
+holding shift for capitals and shifted symbols. --stdin reads one key
+name per line, so a host key listener can pipe into it later.
+
+This is the W5 host-keyboard-passthrough step: it reuses the QMP
+session from sweet-input.py (same monitor endpoint, same
+send-key call) and adds the mapping and typing on top. Without --mon
+the endpoint is read from OUTDIR/mon.txt (default D:\\ios\\run\\out).
+"""
+import argparse, importlib.util, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_sweet_input():
+    spec = importlib.util.spec_from_file_location('sweet_input', os.path.join(HERE, 'sweet-input.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Friendly name -> QEMU qcode. Single letters and digits map to
+# themselves; everything else is listed here.
+KEYMAP = {
+    'up': 'up', 'down': 'down', 'left': 'left', 'right': 'right',
+    'enter': 'ret', 'ret': 'ret', 'return': 'ret',
+    'backspace': 'backspace', 'bs': 'backspace',
+    'tab': 'tab', 'esc': 'esc', 'escape': 'esc',
+    'home': 'home', 'end': 'end',
+    'pageup': 'pgup', 'pgup': 'pgup', 'pagedown': 'pgdn', 'pgdn': 'pgdn',
+    'space': 'space', 'shift': 'shift', 'ctrl': 'ctrl', 'alt': 'alt',
+    'meta': 'meta_l', 'cmd': 'meta_l',
+    'minus': 'minus', 'dash': 'minus', 'equal': 'equal', 'equals': 'equal',
+    'bracket_left': 'bracket_left', 'bracket_right': 'bracket_right',
+    'semicolon': 'semicolon', 'apostrophe': 'apostrophe',
+    'comma': 'comma', 'dot': 'dot', 'period': 'dot',
+    'slash': 'slash', 'backslash': 'backslash',
+    'grave': 'grave_accent', 'backtick': 'grave_accent',
+}
+for i in range(1, 13):
+    KEYMAP[f'f{i}'] = f'f{i}'
+
+# Character -> (qcode, needs_shift). US layout.
+TYPEMAP = {}
+for c in 'abcdefghijklmnopqrstuvwxyz0123456789':
+    TYPEMAP[c] = (c, False)
+TYPEMAP.update({
+    ' ': ('space', False), '-': ('minus', False), '=': ('equal', False),
+    '[': ('bracket_left', False), ']': ('bracket_right', False),
+    ';': ('semicolon', False), "'": ('apostrophe', False),
+    ',': ('comma', False), '.': ('dot', False), '/': ('slash', False),
+    '\\': ('backslash', False), '`': ('grave_accent', False),
+    '!': ('1', True), '@': ('2', True), '#': ('3', True),
+    '$': ('4', True), '%': ('5', True), '^': ('6', True),
+    '&': ('7', True), '*': ('8', True), '(': ('9', True),
+    ')': ('0', True), '_': ('minus', True), '+': ('equal', True),
+    '{': ('bracket_left', True), '}': ('bracket_right', True),
+    ':': ('semicolon', True), '"': ('apostrophe', True),
+    '<': ('comma', True), '>': ('dot', True), '?': ('slash', True),
+    '|': ('backslash', True), '~': ('grave_accent', True),
+    '\n': ('ret', False),
+})
+for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+    TYPEMAP[c] = (c.lower(), True)
+
+
+class Keys:
+    def __init__(self, touch):
+        self.touch = touch
+
+    def send(self, qcodes):
+        r = self.touch.sess[1]('send-key',
+                               keys=[{'type': 'qcode', 'data': q} for q in qcodes],
+                               **{'hold-time': 100})
+        if 'error' in r:
+            sys.exit(f'send-key {qcodes}: {r["error"]}')
+
+    def press(self, name):
+        q = KEYMAP.get(name.lower())
+        if q is None and re.fullmatch(r'[a-z0-9]', name.lower()):
+            q = name.lower()
+        if q is None:
+            sys.exit(f'unknown key: {name}')
+        self.send([q])
+        print(f'key {name} -> {q}')
+
+    def type_text(self, text):
+        for ch in text:
+            if ch not in TYPEMAP:
+                sys.exit(f'cannot type character: {ch!r}')
+            q, shift = TYPEMAP[ch]
+            self.send(['shift', q] if shift else [q])
+        print(f'typed {len(text)} characters')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--mon', help='QMP endpoint (default: OUTDIR/mon.txt)')
+    ap.add_argument('--outdir', default=r'D:\ios\run\out')
+    ap.add_argument('--type', dest='text', help='text to type into the guest')
+    ap.add_argument('--stdin', action='store_true',
+                    help='read one key name per line from stdin')
+    ap.add_argument('keys', nargs='*', help='key names to press in order')
+    a = ap.parse_args()
+    if not a.text and not a.stdin and not a.keys:
+        ap.error('give --type TEXT, --stdin, or KEY names')
+
+    si = load_sweet_input()
+    ep = si.parse_endpoint(a.mon) if a.mon else si.parse_endpoint(
+        open(os.path.join(a.outdir, 'mon.txt')).read())
+    qs = si.load_qemu_sweet()
+    touch = si.Touch(qs, ep)
+    keys = Keys(touch)
+    if a.text is not None:
+        keys.type_text(a.text)
+    elif a.stdin:
+        for line in sys.stdin:
+            name = line.strip()
+            if name:
+                keys.press(name)
+    else:
+        for name in a.keys:
+            keys.press(name)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
