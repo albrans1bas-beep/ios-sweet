@@ -11,7 +11,8 @@ name: host-tools
 # test_sweet_metrics.py, test_sweet_soak_report.py,
 # test_sweet_sandbox_review.py, test_sweet_latency.py,
 # test_sweet_log.py, test_sweet_osk.py, test_sweet_log_bundle.py,
-# test_sweet_reset.py, test_sweet_runner.py) only ever ran on the
+# test_sweet_reset.py, test_sweet_runner.py,
+# test_sweet_crash.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -153,3 +154,5 @@ jobs:
         run: python3 tools/test_sweet_reset.py
       - name: Runner control tests (18 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_runner.py
+      - name: Crash symbolication tests (21 checks, fake ipsw, no guest)
+        run: python3 tools/test_sweet_crash.py
