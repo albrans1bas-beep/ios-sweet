@@ -200,10 +200,12 @@ def main():
             check(f'ring shows `exec {a.app}`', after > 0,
                   f'{text.count("exec ")} exec lines in the ring')
     else:
-        print('WARN - ring dump looks empty (wrong --ring-base for this kernel?); '
-              'the app assertion is skipped, so this run cannot prove M0')
-        check('the tap produced a drawn app screen', sig2[1] > 20.0,
-              f'lit {sig2[1]:.1f}%')
+        # Muse, issue #1: an empty ring cannot prove anything.  A lit > 20 % fallback
+        # would pass on a drawn screen with no evidence that the app launched - the
+        # same pass-looking-without-proof shape that made the old gate meaningless.
+        check('the ring dump is readable at --ring-base', False,
+              f'no `SWEET ` line in {len(text)} bytes at {a.ring_base}: wrong ring '
+              'address for this kernel/payload, so M0 cannot be proven')
 
     return summarise(fails)
 
