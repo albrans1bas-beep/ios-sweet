@@ -1,4 +1,4 @@
-import socket, json, sys, re, datetime
+import os, socket, json, sys, re, datetime
 if len(sys.argv) != 3:
     print("usage: _ringprobe.py HOST:PORT OUTDIR", file=sys.stderr)
     sys.exit(2)
@@ -14,11 +14,11 @@ try:
             if 'return' in r or 'error' in r: return r
     cmd({'execute': 'qmp_capabilities'})
     r = cmd({'execute': 'pmemsave', 'arguments': {'val': 0xb1c525f8, 'size': 0x200000,
-        'filename': out + '/ring-mon.bin'}})
+        'filename': os.path.join(out, 'ring-mon.bin')}})
     if 'error' in r:
         raise RuntimeError('pmemsave failed: %s' % (r['error'],))
     s.close()
-    d = open(out + '/ring-mon.bin', 'rb').read().rstrip(b'\0').decode('utf-8', 'replace')
+    d = open(os.path.join(out, 'ring-mon.bin'), 'rb').read().rstrip(b'\0').decode('utf-8', 'replace')
     now = datetime.datetime.now().strftime('%H:%M:%S')
     print(f'{now} execSB={d.count(chr(10)+"exec SpringBoard")} '
           f'crashSB={d.count("CRASH SpringBoard")} displayOn={d.count("display on")} '
