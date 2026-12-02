@@ -24,7 +24,8 @@ name: host-tools
 # test_sweet_xnu_cc.py, test_sweet_check_exports.py,
 # test_sweet_extract_os_dmgs.py,
 # test_sweet_unpack_bootv2.py,
-# test_sweet_patch_ios_dsc.py, test_sweetctl.py) only ever ran on the
+# test_sweet_patch_ios_dsc.py, test_sweetctl.py,
+# test_sweet_ringprobe.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -314,6 +315,8 @@ jobs:
         run: python3 tools/test_sweet_qemu.py
       - name: Ring extract tests (21 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
+      - name: Ring probe tests (15 checks, fake QMP over TCP, no guest)
+        run: python3 tools/test_sweet_ringprobe.py
       - name: Settings tests (56 checks, fake settings files, no guest)
         run: python3 tools/test_sweet_settings.py
       - name: Viewer tests (54 checks, fake QMP session, no guest)
