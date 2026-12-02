@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-root-tweaks.py (W6, PLAN-V2 section 6).
+
+sweet-root-tweaks.py turns the plain mkiosroot.sh output into the
+images that reach the home screen: launchd.plist edits, container
+dirs, the activation data ark, the audio / MediaToolbox crash fixes,
+the motion-usage descriptions, the saved-state purge, Reduce Motion /
+Reduce Transparency, the opt-in LaunchServices pre-seed and the
+opt-in sweetbridge install. Until now it had no suite at all - it
+only ever ran on the author's host and in CI against a real mounted
+image, so a regression in a plist key or a container path would only
+show up as a guest that never reaches the home screen. These checks
+pin the rules that matter:
+
+  * launchd.plist: _PanicOnCrash renamed (never deleted), the three
+    noisy jobs removed, every other job kept, re-run a no-op;
+  * containers: the four dirs created 0755, an existing dir left
+    alone;
+  * activation: the data ark seeded with Activated / 20H392 only when
+    a mobileactivationd container exists, warned and skipped
+    otherwise;
+  * audio: VirtualAudio.plugin moved to HAL.disabled, the
+    MediaToolbox recorder server switched off, a missing plug-in or
+    a missing config file fine;
+  * motion usage: the description added to both Info.plists, an
+    existing value never overwritten, a missing bundle warned and
+    skipped;
+  * reduce-motion: both accessibility prefs merged (existing keys
+    kept), idempotent;
+  * ls-preseed: one Data container per kept app with the metadata
+    plist, the Info.plist bundle id winning over the fallback, a
+    missing Info.plist falling back, a missing app warned and
+    skipped, a guest-created container left alone;
+  * find_daemons_parent: the LaunchDaemons parent found through
+    nesting and through lists, None when there is none;
+  * install-bridge: binary + plist + compiled-cache entry, RunAtLoad
+    with no KeepAlive, re-run updating in place, and the three loud
+    failures (missing binary, missing cache, no LaunchDaemons
+    parent) before anything is written;
+  * saved state: the SpringBoard saved-state dirs removed, missing
+    dirs fine;
+  * the CLI: usage exit with no root or a root without
+    System/Library/xpc, a full run writing the migration /
+    SpringBoard / Setup prefs, and both opt-in steps off by default.
+
+Run: python tools/test_sweet_root_tweaks.py
+Exit status is 0 when every check passes. No guest, no QEMU, no
+socket - fake roots only. The tool chowns its files to root/mobile,
+so the suite patches os.chown (recording the requested owners) and
+runs the CLI in-process; that is also what keeps the suite runnable
+as a non-root CI user and on Windows, where os.chown does not exist.
+"""
+import contextlib
+import importlib.util
+import io
+import os
+import plistlib
+import shutil
+import sys
+import tempfile
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, 'sweet-root-tweaks.py')
+
+results = []
+CHOWN_CALLS = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location('sweet_root_tweaks', TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def write_plist(path, data, fmt=plistlib.FMT_BINARY):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        plistlib.dump(data, f, fmt=fmt)
+
+
+def read_plist(path):
+    with open(path, 'rb') as f:
+        return plistlib.load(f)
+
+
+def mode(path):
+    return os.stat(path).st_mode & 0o777
+
+
+def fresh_root(mod):
+    """A fake mounted root with everything the full run needs."""
+    root = tempfile.mkdtemp()
+    write_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'), {
+        'LaunchDaemons': {
+            'com.apple.CommCenter': {'Label': 'com.apple.CommCenter',
+                                     '_PanicOnCrash': True},
+            'com.apple.fairplayd.H2': {'Label': 'com.apple.fairplayd.H2'},
+            'com.apple.bluetoothd': {'Label': 'com.apple.bluetoothd'},
+            'com.apple.SpringBoard': {'Label': 'com.apple.SpringBoard',
+                                      '_PanicOnCrash': True},
+            'com.apple.mgprobe': {'Label': 'com.apple.mgprobe',
+                                  'ProgramArguments': ['/usr/local/bin/mgprobe']},
+        },
+        'Daemons': {
+            '/System/Library/LaunchDaemons/com.apple.mgprobe': {
+                'Label': 'com.apple.mgprobe',
+                'ProgramArguments': ['/usr/local/bin/mgprobe']},
+        },
+    })
+    # The tool preserves the cache's existing mode; pin it explicitly so
+    # the check does not depend on the ambient umask.
+    os.chmod(os.path.join(root, 'System/Library/xpc/launchd.plist'), 0o644)
+    os.makedirs(os.path.join(root, 'private/var/containers/Bundle'), exist_ok=True)
+    act = os.path.join(root, 'private/var/containers/Data/System',
+                       'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')
+    write_plist(os.path.join(
+        act, '.com.apple.mobile_container_manager.metadata.plist'),
+        {'MCMMetadataIdentifier': 'com.apple.mobileactivationd'})
+    plug = os.path.join(root, 'Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin')
+    os.makedirs(plug, exist_ok=True)
+    with open(os.path.join(plug, 'VirtualAudio'), 'wb') as f:
+        f.write(b'plug-in\n')
+    write_plist(os.path.join(
+        root, 'System/Library/Frameworks/MediaToolbox.framework/1.0',
+        'SubServerConfiguration.plist'), {'StartRecorderServer': True})
+    write_plist(os.path.join(
+        root, 'System/Library/CoreServices/SpringBoard.app/Info.plist'),
+        {'CFBundleIdentifier': 'com.apple.springboard'})
+    for app, bid in mod.KEPT_APPS:
+        write_plist(os.path.join(root, app, 'Info.plist'),
+                    {'CFBundleIdentifier': bid})
+    saved = os.path.join(root, 'private/var/mobile/Library/Saved Application State',
+                         'com.apple.springboard.savedState')
+    os.makedirs(saved, exist_ok=True)
+    with open(os.path.join(saved, 'data.data'), 'wb') as f:
+        f.write(b'state\n')
+    os.makedirs(os.path.join(root, 'private/var/mobile/Library/Preferences'),
+                exist_ok=True)
+    return root
+
+
+def fake_bridge_binary(root):
+    path = os.path.join(root, 'sweetbridge-bin')
+    with open(path, 'wb') as f:
+        f.write(b'\xcf\xfa\xed\xfe' + b'fake helper\n')
+    return path
+
+
+def run_main(mod, *argv):
+    """Run the tool's CLI in-process; return (SystemExit code or None, stdout)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        with mock.patch.object(sys, 'argv', ['sweet-root-tweaks.py', *argv]):
+            try:
+                mod.main()
+            except SystemExit as e:
+                return e.code, out.getvalue()
+    return None, out.getvalue()
+
+
+def main():
+    mod = load_tool()
+    record_chown = mock.patch('os.chown', create=True,
+                              side_effect=lambda p, u, g: CHOWN_CALLS.append((p, u, g)))
+    record_chown.start()
+
+    # 1-4. launchd.plist: rename, remove, keep, idempotent.
+    root = fresh_root(mod)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.launchd(root)
+    plist = read_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'))
+    jobs = plist['LaunchDaemons']
+    check('launchd renames _PanicOnCrash to _PanicOnCrasX on both jobs',
+          jobs['com.apple.SpringBoard'].get('_PanicOnCrasX') is True
+          and '_PanicOnCrash' not in jobs['com.apple.SpringBoard']
+          and '2 _PanicOnCrash renamed' in out.getvalue(),
+          f'jobs={sorted(jobs)}')
+    check('launchd removes the three noisy jobs and keeps the rest',
+          all(k not in jobs for k in ('com.apple.CommCenter',
+                                      'com.apple.fairplayd.H2',
+                                      'com.apple.bluetoothd'))
+          and 'com.apple.mgprobe' in jobs
+          and '3 noisy jobs removed' in out.getvalue(),
+          f'jobs={sorted(jobs)}')
+    check('launchd keeps the file mode and chowns it to its own owner',
+          mode(os.path.join(root, 'System/Library/xpc/launchd.plist')) == 0o644
+          and (os.path.join(root, 'System/Library/xpc/launchd.plist'),
+               os.stat(os.path.join(root, 'System/Library/xpc/launchd.plist')).st_uid,
+               os.stat(os.path.join(root, 'System/Library/xpc/launchd.plist')).st_gid)
+          in CHOWN_CALLS)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.launchd(root)
+    check('launchd re-run is a no-op',
+          '0 _PanicOnCrash renamed, 0 noisy jobs removed' in out.getvalue(),
+          out.getvalue().strip())
+
+    # 5-6. containers: the four dirs, existing dir left alone.
+    root = fresh_root(mod)
+    marker = os.path.join(root, 'private/var/containers/Bundle/marker.txt')
+    with open(marker, 'w') as f:
+        f.write('already here\n')
+    mod.containers(root)
+    base = os.path.join(root, 'private/var/containers')
+    check('containers creates Bundle, Data/System, Shared/SystemGroup, Temp',
+          all(os.path.isdir(os.path.join(base, sub)) for sub in
+              ('Bundle', 'Data/System', 'Shared/SystemGroup', 'Temp')),
+          f'{sorted(os.listdir(base))}')
+    check('containers leaves an existing dir (and its contents) alone',
+          os.path.exists(marker)
+          and mode(os.path.join(base, 'Shared/SystemGroup')) == 0o755)
+
+    # 7-9. activation: seeded ark, missing container warned, idempotent.
+    root = fresh_root(mod)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.activation(root)
+    ark = os.path.join(root, 'private/var/containers/Data/System',
+                       'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+                       'Library/internal/data_ark.plist')
+    data = read_plist(ark)
+    check('activation seeds the data ark with Activated / 20H392',
+          data.get('-ActivationState') == 'Activated'
+          and data.get('-BuildVersion') == '20H392'
+          and data.get('-ProductVersion') == '16.7.16'
+          and data.get('-DataMigrationCompleted') is True
+          and mode(ark) == 0o600
+          and (ark, 501, 501) in CHOWN_CALLS,
+          f'{data}')
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.activation(root)
+    check('activation re-run writes the same ark',
+          read_plist(ark).get('-ActivationState') == 'Activated')
+    root = fresh_root(mod)
+    shutil.rmtree(os.path.join(root, 'private/var/containers/Data/System'))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.activation(root)
+    check('activation warns and skips when no mobileactivationd container exists',
+          'warning: no mobileactivationd system container' in out.getvalue()
+          and not os.path.exists(os.path.join(
+              root, 'private/var/containers/Data/System')),
+          out.getvalue().strip())
+
+    # 10-12. audio: plug-in moved, recorder off, missing pieces fine.
+    root = fresh_root(mod)
+    mod.audio(root)
+    check('audio moves VirtualAudio.plugin under HAL.disabled',
+          not os.path.exists(os.path.join(
+              root, 'Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin'))
+          and os.path.exists(os.path.join(
+              root, 'Library/Audio/Plug-Ins/HAL.disabled/VirtualAudio.plugin')),
+          f'{os.listdir(os.path.join(root, "Library/Audio/Plug-Ins"))}')
+    conf = os.path.join(root, 'System/Library/Frameworks/MediaToolbox.framework/1.0',
+                        'SubServerConfiguration.plist')
+    check('audio switches StartRecorderServer off in the MediaToolbox config',
+          read_plist(conf).get('StartRecorderServer') is False)
+    root = fresh_root(mod)
+    shutil.rmtree(os.path.join(root, 'Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin'))
+    os.remove(conf)
+    try:
+        mod.audio(root)
+        ok = True
+    except Exception as e:  # noqa: BLE001 - the check is the absence of a raise
+        ok = False
+        detail = repr(e)
+    else:
+        detail = ''
+        ok = not os.path.exists(os.path.join(
+            root, 'Library/Audio/Plug-Ins/HAL.disabled'))
+    check('audio is fine with no plug-in and no MediaToolbox config', ok, detail)
+
+    # 13-15. motion usage: added, existing value kept, missing bundle warned.
+    root = fresh_root(mod)
+    mod.motion_usage(root)
+    text = 'Allows SpringBoard and PosterBoard to read motion data for lock screen effects'
+    sb = os.path.join(root, 'System/Library/CoreServices/SpringBoard.app/Info.plist')
+    pb = os.path.join(root, 'Applications/PosterBoard.app/Info.plist')
+    check('motion usage adds the description to both Info.plists',
+          read_plist(sb).get('NSMotionUsageDescription') == text
+          and read_plist(pb).get('NSMotionUsageDescription') == text)
+    root = fresh_root(mod)
+    sb = os.path.join(root, 'System/Library/CoreServices/SpringBoard.app/Info.plist')
+    write_plist(sb, {'CFBundleIdentifier': 'com.apple.springboard',
+                     'NSMotionUsageDescription': 'owner text'})
+    mod.motion_usage(root)
+    check('motion usage never overwrites an existing description',
+          read_plist(sb).get('NSMotionUsageDescription') == 'owner text')
+    root = fresh_root(mod)
+    sb = os.path.join(root, 'System/Library/CoreServices/SpringBoard.app/Info.plist')
+    pb = os.path.join(root, 'Applications/PosterBoard.app/Info.plist')
+    os.remove(pb)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.motion_usage(root)
+    check('motion usage warns and skips a missing bundle',
+          'warning: missing' in out.getvalue() and 'PosterBoard' in out.getvalue()
+          and read_plist(sb).get('NSMotionUsageDescription') == text,
+          out.getvalue().strip())
+
+    # 16-17. reduce-motion: both prefs merged, existing keys kept.
+    root = fresh_root(mod)
+    write_plist(os.path.join(root, 'private/var/mobile/Library/Preferences',
+                             'com.apple.Accessibility.plist'),
+                {'VoiceOverEnabled': False})
+    mod.reduce_motion(root)
+    prefs = os.path.join(root, 'private/var/mobile/Library/Preferences')
+    acc = read_plist(os.path.join(prefs, 'com.apple.Accessibility.plist'))
+    uni = read_plist(os.path.join(prefs, 'com.apple.universalaccess.plist'))
+    check('reduce-motion sets ReduceMotionEnabled and reduceMotion/reduceTransparency',
+          acc.get('ReduceMotionEnabled') is True
+          and uni.get('reduceMotion') is True
+          and uni.get('reduceTransparency') is True,
+          f'acc={acc} uni={uni}')
+    check('reduce-motion merges instead of replacing the pref file',
+          acc.get('VoiceOverEnabled') is False
+          and mode(os.path.join(prefs, 'com.apple.Accessibility.plist')) == 0o600
+          and (os.path.join(prefs, 'com.apple.Accessibility.plist'), 501, 501)
+          in CHOWN_CALLS)
+
+    # 18-22. ls-preseed: four containers, Info.plist id wins, fallbacks, skips.
+    root = fresh_root(mod)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.ls_preseed(root)
+    data_dir = os.path.join(root, 'private/var/containers/Data')
+    made = sorted(d for d in os.listdir(data_dir)
+                  if d != 'System' and os.path.isdir(os.path.join(data_dir, d)))
+    check('ls-preseed creates one Data container per kept app',
+          made == ['com.apple.PosterBoard', 'com.apple.Preferences',
+                   'com.apple.mobilesafari', 'com.apple.purplebuddy'],
+          f'made={made}')
+    meta = read_plist(os.path.join(
+        data_dir, 'com.apple.Preferences',
+        '.com.apple.mobile_container_manager.metadata.plist'))
+    check('ls-preseed metadata carries MCMMetadataIdentifier, mobile-owned 0600',
+          meta.get('MCMMetadataIdentifier') == 'com.apple.Preferences'
+          and mode(os.path.join(
+              data_dir, 'com.apple.Preferences',
+              '.com.apple.mobile_container_manager.metadata.plist')) == 0o600)
+    root = fresh_root(mod)
+    write_plist(os.path.join(root, 'Applications/Preferences.app/Info.plist'),
+                {'CFBundleIdentifier': 'com.example.Prefs'})
+    mod.ls_preseed(root)
+    data_dir = os.path.join(root, 'private/var/containers/Data')
+    check('ls-preseed uses the Info.plist bundle id over the known fallback',
+          os.path.isdir(os.path.join(data_dir, 'com.example.Prefs'))
+          and not os.path.isdir(os.path.join(data_dir, 'com.apple.Preferences')))
+    root = fresh_root(mod)
+    os.remove(os.path.join(root, 'Applications/MobileSafari.app/Info.plist'))
+    shutil.rmtree(os.path.join(root, 'Applications/Setup.app'))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.ls_preseed(root)
+    check('ls-preseed falls back to the known id without an Info.plist',
+          os.path.isdir(os.path.join(
+              root, 'private/var/containers/Data/com.apple.mobilesafari'))
+          and 'warning: missing' in out.getvalue()
+          and 'MobileSafari' in out.getvalue(),
+          out.getvalue().strip())
+    check('ls-preseed warns and skips an app that is not in the image',
+          not os.path.exists(os.path.join(
+              root, 'private/var/containers/Data/com.apple.purplebuddy'))
+          and 'warning: missing' in out.getvalue()
+          and 'Setup.app' in out.getvalue(),
+          out.getvalue().strip())
+    root = fresh_root(mod)
+    guest = os.path.join(root, 'private/var/containers/Data/com.apple.Preferences')
+    write_plist(os.path.join(
+        guest, '.com.apple.mobile_container_manager.metadata.plist'),
+        {'MCMMetadataIdentifier': 'com.apple.Preferences'})
+    with open(os.path.join(guest, 'guest-file.txt'), 'w') as f:
+        f.write('guest made this\n')
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.ls_preseed(root)
+    check('ls-preseed leaves a guest-created container alone',
+          os.path.exists(os.path.join(guest, 'guest-file.txt'))
+          and 'already exists' in out.getvalue(),
+          out.getvalue().strip())
+
+    # 23-25. find_daemons_parent: nested, in a list, absent.
+    check('find_daemons_parent finds the nested LaunchDaemons parent',
+          mod.find_daemons_parent(
+              {'a': {'/System/Library/LaunchDaemons/com.apple.x':
+                     {'Label': 'com.apple.x'}}})
+          == {'/System/Library/LaunchDaemons/com.apple.x':
+              {'Label': 'com.apple.x'}})
+    check('find_daemons_parent searches lists too',
+          mod.find_daemons_parent(
+              [{'/System/Library/LaunchDaemons/com.apple.y':
+                {'Label': 'com.apple.y'}}])
+          == {'/System/Library/LaunchDaemons/com.apple.y':
+              {'Label': 'com.apple.y'}})
+    check('find_daemons_parent returns None when there is no such parent',
+          mod.find_daemons_parent({'LaunchDaemons': {'com.apple.x': {'Label': 'x'}}})
+          is None)
+
+    # 26-31. install-bridge: happy path, idempotent, three loud failures.
+    root = fresh_root(mod)
+    binary = fake_bridge_binary(root)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.install_bridge(root, binary)
+    bin_dst = os.path.join(root, 'usr/local/bin/sweetbridge')
+    plist_dst = os.path.join(root, 'Library/LaunchDaemons/com.sweet.bridge.plist')
+    cache = read_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'))
+    job = read_plist(plist_dst)
+    check('install-bridge copies the binary 0755 root-owned, byte-identical',
+          open(bin_dst, 'rb').read() == open(binary, 'rb').read()
+          and mode(bin_dst) == 0o755 and (bin_dst, 0, 0) in CHOWN_CALLS)
+    check('install-bridge writes the RunAtLoad plist with no KeepAlive',
+          job.get('Label') == 'com.sweet.bridge'
+          and job.get('ProgramArguments') == ['/usr/local/bin/sweetbridge']
+          and job.get('RunAtLoad') is True and 'KeepAlive' not in job
+          and mode(plist_dst) == 0o644,
+          f'{job}')
+    check('install-bridge inserts the job into the compiled cache by exact path',
+          cache['Daemons'].get('/Library/LaunchDaemons/com.sweet.bridge.plist')
+          == {'Label': 'com.sweet.bridge',
+              'ProgramArguments': ['/usr/local/bin/sweetbridge'],
+              'RunAtLoad': True})
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.install_bridge(root, binary)
+    cache = read_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'))
+    check('install-bridge re-run updates the one cache entry, never duplicates it',
+          list(cache['Daemons']).count(
+              '/Library/LaunchDaemons/com.sweet.bridge.plist') == 1
+          and len([k for k in cache['Daemons']
+                   if k.startswith('/Library/LaunchDaemons/com.sweet')]) == 1)
+    root = fresh_root(mod)
+    try:
+        mod.install_bridge(root, os.path.join(root, 'no-such-binary'))
+        code = None
+    except SystemExit as e:
+        code = e.code
+    check('install-bridge exits 1 and writes nothing with no binary',
+          code == 1 and not os.path.exists(os.path.join(root, 'usr/local/bin')))
+    root = fresh_root(mod)
+    os.remove(os.path.join(root, 'System/Library/xpc/launchd.plist'))
+    try:
+        mod.install_bridge(root, fake_bridge_binary(root))
+        code = None
+    except SystemExit as e:
+        code = e.code
+    check('install-bridge exits 1 and writes nothing with no launchd cache',
+          code == 1 and not os.path.exists(os.path.join(root, 'usr/local/bin')))
+    root = fresh_root(mod)
+    write_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'),
+                {'LaunchDaemons': {'com.apple.mgprobe': {'Label': 'com.apple.mgprobe'}}})
+    try:
+        mod.install_bridge(root, fake_bridge_binary(root))
+        code = None
+    except SystemExit as e:
+        code = e.code
+    check('install-bridge exits 1 when the cache has no LaunchDaemons parent',
+          code == 1 and not os.path.exists(os.path.join(root, 'usr/local/bin')))
+
+    # 32-33. saved state: dirs removed, missing dirs fine.
+    root = fresh_root(mod)
+    csstore = os.path.join(root, 'private/var/mobile/Library/Saved Application State',
+                           'com.apple.springboard.csstore')
+    os.makedirs(csstore, exist_ok=True)
+    mod.saved_state(root)
+    base = os.path.join(root, 'private/var/mobile/Library/Saved Application State')
+    check('saved state removes the SpringBoard savedState and csstore dirs',
+          not os.path.exists(os.path.join(base, 'com.apple.springboard.savedState'))
+          and not os.path.exists(csstore))
+    try:
+        mod.saved_state(root)
+        ok = True
+    except Exception:  # noqa: BLE001 - the check is the absence of a raise
+        ok = False
+    check('saved state is fine when the dirs are already gone', ok)
+
+    # 34-38. CLI: usage exits, full run writes the prefs, opt-ins off by default.
+    code, out = run_main(mod)
+    check('CLI with no root exits with the usage text',
+          code is not None and code != 0 and 'MOUNTED_ROOT' in str(code),
+          f'code={code!r}')
+    root = fresh_root(mod)
+    code, out = run_main(mod, os.path.join(root, 'no-such-root'))
+    check('CLI exits with usage for a root without System/Library/xpc',
+          code is not None and code != 0 and 'MOUNTED_ROOT' in str(code))
+    root = fresh_root(mod)
+    code, out = run_main(mod, root)
+    prefs = os.path.join(root, 'private/var/mobile/Library/Preferences')
+    mig = read_plist(os.path.join(prefs, 'com.apple.migration.plist'))
+    sbp = read_plist(os.path.join(prefs, 'com.apple.springboard.plist'))
+    buddy = read_plist(os.path.join(prefs, 'com.apple.purplebuddy.plist'))
+    buddy_nb = read_plist(os.path.join(
+        prefs, 'com.apple.purplebuddy.notbackedup.plist'))
+    check('CLI full run exits 0 and writes the migration / SpringBoard / Setup prefs',
+          code is None
+          and mig.get('LastSystemVersion') == '20H392'
+          and sbp.get('BKNoWatchdogs') is True
+          and sbp.get('MCForceShowCloudConfigurationUI') is False
+          and buddy.get('SetupDone') is True
+          and buddy.get('SetupVersion') == 11
+          and buddy_nb.get('ShouldRunDiagnosticsMiniBuddy') is False
+          and read_plist(os.path.join(
+              prefs, 'com.apple.managedconfiguration.notbackedup.plist')
+          ).get('LockdownActivationIndicatesCloudConfigurationAvailable') is False,
+          f'code={code} mig={mig} sb={sbp} buddy={buddy}')
+    check('CLI full run leaves the opt-in steps off by default',
+          not os.path.exists(os.path.join(
+              root, 'private/var/containers/Data/com.apple.Preferences'))
+          and not os.path.exists(os.path.join(root, 'usr/local/bin/sweetbridge')))
+    root = fresh_root(mod)
+    binary = fake_bridge_binary(root)
+    code, out = run_main(mod, '--ls-preseed', '--install-bridge',
+                         '--bridge-binary=' + binary, root)
+    check('CLI --ls-preseed + --install-bridge run both opt-in steps',
+          code is None
+          and os.path.isdir(os.path.join(
+              root, 'private/var/containers/Data/com.apple.Preferences'))
+          and os.path.exists(os.path.join(root, 'usr/local/bin/sweetbridge')),
+          f'code={code}')
+
+    # 39. Default bridge-binary discovery: tools/sweetbridge next to the script.
+    work = tempfile.mkdtemp()
+    shutil.copyfile(TOOL, os.path.join(work, 'sweet-root-tweaks.py'))
+    with open(os.path.join(work, 'sweetbridge'), 'wb') as f:
+        f.write(b'fake staged helper\n')
+    spec = importlib.util.spec_from_file_location(
+        'sweet_root_tweaks_copy',
+        os.path.join(work, 'sweet-root-tweaks.py'))
+    copy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(copy)
+    root = fresh_root(mod)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        copy.install_bridge(root)
+    check('install-bridge finds tools/sweetbridge next to the script by default',
+          open(os.path.join(root, 'usr/local/bin/sweetbridge'), 'rb').read()
+          == b'fake staged helper\n')
+
+    record_chown.stop()
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
