@@ -18,7 +18,8 @@ name: host-tools
 # test_sweet_qemu.py, test_sweetlog_extract.py,
 # test_sweet_settings.py, test_sweet_view.py,
 # test_sweet_mkadt.py,
-# test_sparsediff.py, test_sweet_patch_launchd_plist.py) only ever ran on the
+# test_sparsediff.py, test_sweet_patch_launchd_plist.py,
+# test_sweet_mkinit.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -145,6 +146,16 @@ name: host-tools
 # errors, a missing or non-plist input and an unwritable output exit
 # 2 with one line and no traceback — against fake plists in a temp
 # dir only, so it runs on Windows too.
+# The mkinit suite pins the init-binary wrapper the same way: the
+# __text extraction from a fake arm64 object (bad magic / cpu /
+# filetype, relocations, a non-empty foreign section, no __text, no
+# symtab, no _start), the ad-hoc CodeDirectory (page hashes, the
+# entitlements slot -5, the special slots before hashOffset), the
+# built executable (header, segment table, code at 0x400, the
+# LC_UNIXTHREAD pc, a signature that verifies against the image
+# pages), and the CLI failures — no arguments, a missing input and a
+# bad object all exit 2 with one line and no traceback — against fake
+# objects in a temp dir only, so it runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -243,3 +254,5 @@ jobs:
         run: python3 tools/test_sparsediff.py
       - name: Launchd-plist tests (25 checks, fake plists, no guest)
         run: python3 tools/test_sweet_patch_launchd_plist.py
+      - name: Init-binary wrapper tests (34 checks, fake Mach-O objects, no guest)
+        run: python3 tools/test_sweet_mkinit.py
