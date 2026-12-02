@@ -7,7 +7,7 @@
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
 **Last updated:** 2026-12-01 (S1 started)
-**Overall:** 22% (18 of 82 tasks done, 23 in progress)
+**Overall:** 22% (18 of 82 tasks done, 24 in progress)
 
 ## Recent results
 
@@ -41,6 +41,7 @@
 | 2026-12-02 | Own QEMU build fixed (S1): first build run `46772303082` failed only on the artifact upload — 'storage quota has been hit'. The build itself passed. Removed the upload step (binary is for measurement, log its size + sha256 instead); fix pushed as `7a6bc2c1`, re-run triggered | commits `1ab46803`, `7a6bc2c1` |
 | 2026-12-02 | PGO build prepared (S1): `.github/workflows/qemu-pgo.yml` — two-stage GCC profile-guided build (QEMU 11.1.3 has no built-in PGO switch, verified from its configure/meson.build). Training workload is `make check-tcg`; fails if fewer than 100 .gcda files are collected | commit `43351f88` |
 | 2026-12-02 | Mixed-mode design prepared (S2): `docs/MIXED-MODE.md` — run the host's native version of hot leaf-library functions with IDL-generated stubs (Spink & Franke, LCTES 2024). Picks in order: libm, zlib, CommonCrypto one-shot, SQLite last | commit `b1a4beed` |
+| 2026-12-02 | Host keyboard passthrough prepared (W5): `tools/sweet-keys.py` — type text (--type) or press keys (--stdin, one per line) in the guest over QMP send-key, with shift held for capitals and symbols. Tested with a stubbed session | commit `1983150c` |
 
 ---
 
@@ -158,7 +159,7 @@
 - [x] Viewer mouse → guest touch (fixed 2026-12-01)
 - [x] Swipe unlock, taps, home/power/volume keys
 - [ ] On-screen keyboard
-- [ ] Host keyboard passthrough
+- [~] Host keyboard passthrough
 - [ ] Clipboard + drag-and-drop
 - [~] Gesture polish (edge-back, long-press, pinch)
 
@@ -209,9 +210,9 @@
 | W2 Devices | 2 | 1 | 6 | 33% |
 | W3 Services | 0 | 1 | 5 | 0% |
 | W4 Graphics & performance | 1 | 1 | 7 | 14% |
-| W5 Input & UX | 2 | 1 | 6 | 33% |
+| W5 Input & UX | 2 | 2 | 6 | 33% |
 | W6 Builder & installer | 1 | 1 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
 | W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 18 | 23 | 82 | **22%** |
+| **TOTAL** | 18 | 24 | 82 | **22%** |
 <!-- progress:end -->
