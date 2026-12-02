@@ -314,7 +314,9 @@ class Panel:
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description="On-screen keyboard: type into the SWEET guest "
+                    "from a panel of buttons.")
     ap.add_argument('--mon', help='QMP endpoint (default: OUTDIR/mon.txt)')
     ap.add_argument('--outdir', default=r'D:\ios\run\out')
     ap.add_argument('--panel', metavar='WxH', default='1125x2436',
