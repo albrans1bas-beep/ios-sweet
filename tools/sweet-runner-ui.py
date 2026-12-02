@@ -2,18 +2,19 @@
 """Runner window skeleton: Play/Pause, Reset, Screenshot over the CLI tools.
 
   sweet-runner-ui.py [--mon tcp:127.0.0.1:PORT] [--outdir DIR] [--rundir DIR]
-                     [--dry-run]
+                     [--settings FILE] [--dry-run]
 
-This is the M3 `ios-sweet-runner` skeleton, build-order step 1 from
-docs/LAUNCHER-UI.md: a window shell + transport bar over the existing
-tools. It is a host-side prototype in Tkinter (the same step-1
-approach as tools/sweet-osk.py); the v1.0 Windows window is WinUI 3,
-but the button-to-tool mapping, the status line and the log pane are
-the same either way, so this prototype proves them without a Windows
-host. The window never talks QMP itself and never re-implements a
-tool: every button shells out to the tool and shows its stdout/stderr
-in the log pane. If a tool is missing or exits non-zero, the button
-shows the error, it does not guess.
+This is the M3 `ios-sweet-runner` skeleton, build-order steps 1, 2 and 4
+from docs/LAUNCHER-UI.md: a window shell + transport bar over the
+existing tools, a Settings panel over `sweet-settings.py`, and a
+one-click log bundle export. It is a host-side prototype in Tkinter
+(the same approach as tools/sweet-osk.py); the v1.0 Windows window is
+WinUI 3, but the button-to-tool mapping, the status line and the log
+pane are the same either way, so this prototype proves them without a
+Windows host. The window never talks QMP itself and never
+re-implements a tool: every button shells out to the tool and shows
+its stdout/stderr in the log pane. If a tool is missing or exits
+non-zero, the button shows the error, it does not guess.
 
 Transport bar (docs/LAUNCHER-UI.md):
 - Play/Pause = `sweet-runner.py pause` / `resume` (QMP stop/cont).
@@ -34,17 +35,29 @@ Transport bar (docs/LAUNCHER-UI.md):
 - Status = `sweet-runner.py status`, polled on demand (no background
   polling yet — step 1 keeps the QMP session single-client and short).
 
-The Settings, Snapshots and Files areas from the design note are
-build-order steps 2, 3 and 6 and are not in this skeleton; the buttons
-for them are absent rather than dead, so nothing promises what is not
-built. The on-screen keyboard (step 5) stays the standalone
-tools/sweet-osk.py panel until the window can share one QMP session.
+Settings panel (docs/LAUNCHER-UI.md build-order step 2): a "Settings"
+button opens a panel with one row per key `sweet-settings.py` owns —
+RAM, vCPUs, panel, scale, tb-size, GPU, input, display, CPU. The
+panel reads the file through `sweet-settings.py show`, saves each
+changed key through `sweet-settings.py set` (the tool validates before
+an atomic write — the window never re-implements validation, so a bad
+value fails the save and the log pane shows the tool's error), and
+shows the `qemu-args` line the next boot will use. Changing RAM,
+vCPUs or panel needs a restart; the panel says so and re-booting stays
+a `qemu-sweet.py` step, as with Reset.
+
+The Snapshots and Files areas from the design note are build-order
+steps 3 and 6 and are not in this skeleton; the buttons for them are
+absent rather than dead, so nothing promises what is not built. The
+on-screen keyboard (step 5) stays the standalone tools/sweet-osk.py
+panel until the window can share one QMP session.
 
 --dry-run prints the command each button would run instead of running
 it, for testing the wiring without a guest. No display is needed for
 the model tests in test_sweet_runner_ui.py.
 """
 import argparse
+import json
 import ntpath
 import os
 import re
@@ -52,6 +65,18 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Display order for the Settings panel, and the choice lists for the
+# keys that take one of a fixed set. The tool still validates on save,
+# so these lists are presentation only — a drift shows up as a failed
+# save, never as a silently written bad value.
+SETTINGS_ORDER = ('ram_gib', 'smp', 'panel', 'scale', 'tb_size', 'gpu',
+                  'input', 'display', 'cpu')
+SETTINGS_CHOICES = {
+    'panel': ('1125x2436', '750x1334', '563x1218'),
+    'input': ('both', 'tablet', 'keyboard'),
+    'display': ('sdl', 'gtk', 'egl-headless', 'none'),
+}
 
 
 def tool(name):
@@ -66,13 +91,16 @@ class RunnerModel:
     must return True to proceed."""
 
     def __init__(self, run=None, log=None, confirm=None, mon=None,
-                 outdir=r'D:\ios\run\out', rundir=None):
+                 outdir=r'D:\ios\run\out', rundir=None,
+                 settings_file=None):
         self.run = run or self._run
         self.log = log or (lambda line: None)
         self.confirm = confirm or (lambda msg: True)
         self.mon = mon
         self.outdir = outdir
         self.rundir = rundir or outdir
+        self.settings_file = settings_file or os.path.join(
+            HERE, 'sweet-settings.json')
         self.paused = False
         self.last_shot = None
         self.last_bundle = None
@@ -175,6 +203,49 @@ class RunnerModel:
         self.paused = False
         return 'reset done — re-boot with qemu-sweet.py to start clean'
 
+    def _settings_base(self):
+        return [sys.executable, tool('sweet-settings.py'),
+                '--file', self.settings_file]
+
+    def settings_show(self):
+        """Read the settings file via the tool. Returns the dict, or
+        None when the tool fails or its output is not JSON."""
+        ok, text = self._call(self._settings_base() + ['show'],
+                              'settings')
+        if not ok:
+            return None
+        try:
+            settings = json.loads(text)
+        except json.JSONDecodeError:
+            self.log('settings show returned non-JSON output — see above')
+            return None
+        if not isinstance(settings, dict):
+            self.log('settings show returned a non-object — see above')
+            return None
+        return settings
+
+    def settings_set(self, key, value):
+        """Save one key via the tool (it validates before writing).
+        Returns (ok, tool output)."""
+        return self._call(
+            self._settings_base() + ['set', key, str(value)],
+            'settings set')
+
+    def settings_qemu_args(self):
+        """The qemu-sweet.py flags for the current settings, one line.
+        Returns '' when the tool fails."""
+        ok, text = self._call(self._settings_base() + ['qemu-args'],
+                              'settings qemu-args')
+        if not ok:
+            return ''
+        return ' '.join(text.split())
+
+    def settings_reset(self):
+        """Restore all settings to defaults via the tool."""
+        ok, _ = self._call(self._settings_base() + ['reset'],
+                           'settings reset')
+        return ok
+
 
 def build_window(model):
     """Tkinter window over a RunnerModel. Imported lazily so the model
@@ -216,12 +287,99 @@ def build_window(model):
     def do_bundle():
         status_var.set(model.log_bundle())
 
+    def do_settings():
+        settings = model.settings_show()
+        if settings is None:
+            status_var.set('settings failed — see the log pane')
+            return
+        win = tk.Toplevel(root)
+        win.title('Settings')
+        tk.Label(win, text='RAM, vCPUs and panel need a restart — '
+                 're-boot with qemu-sweet.py after saving.',
+                 anchor='w').pack(fill='x', padx=8, pady=(8, 4))
+        args_var = tk.StringVar(value='qemu-args: …')
+        tk.Label(win, textvariable=args_var, anchor='w',
+                 wraplength=480, justify='left').pack(
+                     fill='x', padx=8, pady=(0, 4))
+        vars_ = {}
+        grid = tk.Frame(win)
+        grid.pack(fill='x', padx=8, pady=4)
+        for row, key in enumerate(SETTINGS_ORDER):
+            tk.Label(grid, text=key, anchor='w', width=10).grid(
+                row=row, column=0, sticky='w')
+            value = settings.get(key)
+            if key == 'gpu':
+                var = tk.BooleanVar(value=bool(value))
+                tk.Checkbutton(grid, variable=var).grid(
+                    row=row, column=1, sticky='w')
+            elif key in SETTINGS_CHOICES:
+                var = tk.StringVar(value=str(value))
+                tk.OptionMenu(grid, var, *SETTINGS_CHOICES[key]).grid(
+                    row=row, column=1, sticky='w')
+            else:
+                var = tk.StringVar(value=str(value))
+                tk.Entry(grid, textvariable=var, width=16).grid(
+                    row=row, column=1, sticky='w')
+            vars_[key] = var
+
+        def refresh_args():
+            args_var.set('qemu-args: ' + model.settings_qemu_args())
+
+        def do_save():
+            changed, failed = [], []
+            for key, var in vars_.items():
+                if key == 'gpu':
+                    new = bool(var.get())
+                    if new == bool(settings.get(key)):
+                        continue
+                    ok, _ = model.settings_set(
+                        key, 'true' if new else 'false')
+                else:
+                    if str(settings.get(key)) == var.get():
+                        continue
+                    ok, _ = model.settings_set(key, var.get())
+                if ok:
+                    changed.append(key)
+                else:
+                    failed.append(key)
+            if failed:
+                status_var.set('settings: failed to save '
+                               + ', '.join(failed)
+                               + ' — see the log pane')
+            elif changed:
+                status_var.set('settings saved: ' + ', '.join(changed)
+                               + ' — RAM/vCPUs/panel need a re-boot')
+                refresh_args()
+            else:
+                status_var.set('settings unchanged')
+            if not failed:
+                win.destroy()
+
+        def do_reset_settings():
+            if model.settings_reset():
+                status_var.set('settings reset to defaults — '
+                               'RAM/vCPUs/panel need a re-boot')
+                win.destroy()
+            else:
+                status_var.set('settings reset failed — see the log pane')
+
+        btns = tk.Frame(win)
+        btns.pack(fill='x', padx=8, pady=(4, 8))
+        tk.Button(btns, text='Save', width=8,
+                  command=do_save).pack(side='left', padx=2)
+        tk.Button(btns, text='Reset to defaults', width=16,
+                  command=do_reset_settings).pack(side='left', padx=2)
+        tk.Button(btns, text='Cancel', width=8,
+                  command=win.destroy).pack(side='left', padx=2)
+        refresh_args()
+
     play_btn.configure(command=do_play_pause)
     play_btn.pack(side='left', padx=2)
     tk.Button(bar, text='Reset', width=8, command=do_reset).pack(side='left', padx=2)
     tk.Button(bar, text='Screenshot', width=10, command=do_shot).pack(side='left', padx=2)
     tk.Button(bar, text='Status', width=8, command=do_status).pack(side='left', padx=2)
     tk.Button(bar, text='Log bundle', width=10, command=do_bundle).pack(side='left', padx=2)
+    tk.Button(bar, text='Settings', width=8, command=do_settings).pack(side='left', padx=2)
 
     tk.Label(root, textvariable=status_var, anchor='w').pack(
         fill='x', padx=8, pady=(0, 4))
@@ -229,8 +387,9 @@ def build_window(model):
     pane.pack(fill='both', expand=True, padx=8, pady=(0, 8))
     log_line('Sweet Runner — transport bar over sweet-runner.py, '
              'sweet-reset.py, sweet-shot.py, sweet-log-bundle.py.')
-    log_line('Settings / Snapshots / Files are later build-order steps; '
-             'this skeleton only promises the buttons it shows.')
+    log_line('Settings panel over sweet-settings.py; Snapshots / Files '
+             'are later build-order steps; this skeleton only promises '
+             'the buttons it shows.')
     return root
 
 
@@ -239,6 +398,8 @@ def main():
     ap.add_argument('--mon', help='QMP endpoint (default: OUTDIR/mon.txt)')
     ap.add_argument('--outdir', default=r'D:\ios\run\out')
     ap.add_argument('--rundir', help='run dir for Reset (default: --outdir)')
+    ap.add_argument('--settings', help='settings file (default: '
+                    'sweet-settings.json next to the tools)')
     ap.add_argument('--dry-run', action='store_true',
                     help='print each command instead of running it')
     a = ap.parse_args()
@@ -247,9 +408,11 @@ def main():
         def dry(cmd):
             return 0, '(dry-run)', ''
         model = RunnerModel(run=dry, log=print, mon=a.mon,
-                            outdir=a.outdir, rundir=a.rundir)
+                            outdir=a.outdir, rundir=a.rundir,
+                            settings_file=a.settings)
     else:
-        model = RunnerModel(mon=a.mon, outdir=a.outdir, rundir=a.rundir)
+        model = RunnerModel(mon=a.mon, outdir=a.outdir, rundir=a.rundir,
+                            settings_file=a.settings)
 
     if a.dry_run:
         # Exercise the wiring once without a display or a guest.
@@ -257,6 +420,8 @@ def main():
         print('status ->', model.status())
         print('screenshot ->', model.screenshot())
         print('log bundle ->', model.log_bundle())
+        print('settings show ->', model.settings_show())
+        print('settings qemu-args ->', model.settings_qemu_args())
         print('reset ->', model.reset())
         return 0
 
