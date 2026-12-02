@@ -922,15 +922,15 @@ check('wizard download with a missing .gz says so and extracts nothing',
 
 # 44. Wizard step table: six steps in build order, the pinned
 # device/build in the IPSW command, the dmgs command over
-# sweet-dmgs.py, dsc still with no tool.
+# sweet-dmgs.py, dsc over sweet-dsc-patch.py.
 m, fake, logs = model(wsl_tools='/home/user/ios-sweet',
                       image_dir=_idir2)
 _steps = m.wizard_steps()
 check('wizard step table has six steps in build order',
       [s['key'] for s in _steps] == ['ipsw', 'dmgs', 'root', 'tweaks',
                                     'dsc', 'payload'])
-check('wizard dsc step still reports no-tool',
-      {s['key']: s['state'] for s in _steps}['dsc'] == 'no-tool')
+check('wizard dsc step is blocked until the tweaks are done',
+      {s['key']: s['state'] for s in _steps}['dsc'] == 'blocked')
 check('wizard dmgs step is blocked until the IPSW exists',
       {s['key']: s['state'] for s in _steps}['dmgs'] == 'blocked')
 _ipsw_cmd = ' '.join(m.wizard_step_cmd('ipsw'))
@@ -952,8 +952,12 @@ check('wizard dmgs command runs sweet-dmgs.py under WSL2',
       and 'tools/sweet-dmgs.py' in _dmgs_cmd
       and 'ipsw.ipsw' in _dmgs_cmd and '--out' in _dmgs_cmd
       and '/home/user/ios-sweet' in _dmgs_cmd)
-check('wizard dsc command is None (no standalone tool yet)',
-      m.wizard_step_cmd('dsc') is None)
+_dsc_cmd = ' '.join(m.wizard_step_cmd('dsc'))
+check('wizard dsc command runs sweet-dsc-patch.py under WSL2',
+      m.wizard_step_cmd('dsc')[0] == 'wsl'
+      and 'tools/sweet-dsc-patch.py' in _dsc_cmd
+      and '--image' in _dsc_cmd and 'rootfs.img' in _dsc_cmd
+      and '/home/user/ios-sweet' in _dsc_cmd)
 m, fake, logs = model(image_dir=_idir2)
 check('wizard step command is None without the WSL2 checkout set',
       m.wizard_step_cmd('ipsw') is None)
@@ -1027,7 +1031,50 @@ check('wizard tweaks step writes its marker on success',
 check('wizard tweaks step is skipped once its marker exists',
       m.wizard_run_step('tweaks') == 'Apply SWEET root tweaks: already '
       'done — skipped' and len(fake.cmds) == 1)
+# The dsc step runs sweet-dsc-patch.py --image rootfs.img and writes
+# its marker on success (fresh dir: the tweaks marker is staged, the
+# dsc marker is not).
+_idir5 = tempfile.mkdtemp()
+open(os.path.join(_idir5, 'ipsw.ipsw'), 'w').close()
+os.makedirs(os.path.join(_idir5, 'dmgs'), exist_ok=True)
+open(os.path.join(_idir5, 'dmgs', 'OS.dmg'), 'w').close()
+open(os.path.join(_idir5, 'rootfs.img'), 'w').close()
+m, fake, logs = model(image_dir=_idir5, wsl_tools='/home/user/ios-sweet')
+check('wizard run step for dsc is blocked until the tweaks are done',
+      m.wizard_run_step('dsc') == 'Patch the DSC: run Apply SWEET root '
+      'tweaks first' and fake.cmds == [])
+open(os.path.join(_idir5, '.wizard-tweaks-done'), 'w').close()
+_dsc_cmds = []
+
+
+def _dsc_run(cmd):
+    _dsc_cmds.append(cmd)
+    return 0, 'patched 2 vaddrs\n', ''
+
+
+m, fake, logs = model(image_dir=_idir5, wsl_tools='/home/user/ios-sweet')
+m.run = _dsc_run
+check('wizard dsc step runs sweet-dsc-patch.py and writes its marker',
+      m.wizard_run_step('dsc') == 'Patch the DSC: done'
+      and 'sweet-dsc-patch.py' in ' '.join(_dsc_cmds[0])
+      and '--image' in ' '.join(_dsc_cmds[0])
+      and os.path.isfile(os.path.join(_idir5, '.wizard-dsc-done')))
+# A dsc failure names the step and its fix (fresh dir: the step is
+# not already done there).
+_idir6 = tempfile.mkdtemp()
+open(os.path.join(_idir6, 'ipsw.ipsw'), 'w').close()
+os.makedirs(os.path.join(_idir6, 'dmgs'), exist_ok=True)
+open(os.path.join(_idir6, 'dmgs', 'OS.dmg'), 'w').close()
+open(os.path.join(_idir6, 'rootfs.img'), 'w').close()
+open(os.path.join(_idir6, '.wizard-tweaks-done'), 'w').close()
+m, fake, logs = model(fail_on={'sweet-dsc-patch.py'}, image_dir=_idir6,
+                      wsl_tools='/home/user/ios-sweet')
+_dsc_fail = m.wizard_run_step('dsc')
+check('wizard dsc step failure names the step and its fix',
+      _dsc_fail.startswith('Patch the DSC failed — ')
+      and 'prologue' in _dsc_fail)
 open(os.path.join(_idir2, '.wizard-dsc-done'), 'w').close()
+m, fake, logs = model(image_dir=_idir2, wsl_tools='/home/user/ios-sweet')
 check('wizard payload step refuses without the kernel downloaded',
       m.wizard_run_step('payload') == 'Pack the payload: download the '
       'kernel first (path B, or gh release download kernel-latest)')
