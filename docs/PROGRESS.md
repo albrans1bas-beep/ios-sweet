@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Swift-for-Windows design note, W8)
-**Overall:** 27% (23 of 86 tasks done, 35 in progress)
+**Last updated:** 2026-12-02 (Boot-time report tool, W7)
+**Overall:** 28% (24 of 87 tasks done, 35 in progress)
 
 ## Recent results
 
@@ -73,6 +73,7 @@
 | 2026-12-02 | IDL stub generator prepared (S2): `tools/sweet-idl.py` — describe a leaf-library function in IDL, get a C marshalling stub (guest pointers translated through the guest-memory mapping, errno + FP env saved/restored, guest range checked before the host call); refuses callbacks and struct-by-value args per `docs/MIXED-MODE.md`. Sample IDL covers libm (sin/cos/sqrt/pow), zlib (compress/uncompress/crc32) and CommonCrypto one-shot (CC_SHA256/CC_MD5, guarded). Tested locally: generated stubs compile clean (-Wall -Wextra), compress/uncompress round-trip and crc32 match zlib, out-of-range guest buffer fails the stub; all five IDL error cases exit 2 | tool `66f7fae6`; sample `8e0bc86` |
 | 2026-12-02 | Bridge channel flag prepared (W8 rung 2, checklist item 1): `tools/qemu-sweet.py --bridge` attaches the virtio-console channel — socket chardev `id=sweetbridge` + `virtio-serial-device` + `virtserialport name=org.sweet.bridge`, separate from the serial log port; socket at `OUTDIR/bridge.sock`, endpoint in `OUTDIR/bridge.txt` (TCP on a free port on Windows, same dodge as the QMP monitor); off by default until the `sweetbridge` helper ships, stale socket unlinked first. Tested locally with a stubbed QEMU (bridge lines present with the flag, absent without it, bridge.txt endpoint correct, stale socket removed) | tool `b9d985e5` |
 | 2026-12-02 | Swift-for-Windows + SDK headers design prepared (W8): `docs/SWIFT-WINDOWS.md` — Swift for Windows is a host toolchain only (WinGet `Swift.Toolchain` + VS 2022, no Apple SDKs); the iOS SDK inputs come from the user's own IPSW via `ipsw extract --dyld` + `class-dump` headers + `.tbd` stubs generated from extracted dylibs; rung 1 is C helpers only (clang `-target arm64-apple-ios16.0`), Swift guest code deferred (no iOS Swift runtime/modules on Windows); signing is Mohamed's alone, on his machine, per the W11 decision — CI keeps building helpers on the macOS runner until the Windows path is proven in a booted guest | doc `454ea04d` |
+| 2026-12-02 | Boot-time report tool prepared (W7): `tools/sweet-boot-report.py` — turns a captured ring dump / QEMU log into a boot timeline (kernel start, panel, launchd, SpringBoard, first frame, first input, app exec) with per-file timestamps, durations between milestones, counts (touches, fb swaps, app execs, panics) and stall warnings for gaps >= 300 s; --json for CI, --fail-on-panic, --metrics reports boot_to_home / tap_latency_ms / app_launch_s. Tested locally on stubbed logs (untimestamped ring, timestamped QEMU log with a 400 s stall flagged, stdin + --json, panic exit 1, missing file and bad metrics exit 2) | tool `d1b75ec4` |
 
 ---
 
@@ -213,6 +214,7 @@
 - [~] Screenshots / framebuffer dumps
 - [~] Log bundle export
 - [~] Reset-to-clean + overlay rollback
+- [x] Boot-time report from captured logs (`tools/sweet-boot-report.py`)
 
 ## W8 Toolchain bridge
 
@@ -252,8 +254,8 @@
 | W4 Graphics & performance | 1 | 3 | 7 | 14% |
 | W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
-| W7 Observability & recovery | 2 | 3 | 5 | 40% |
+| W7 Observability & recovery | 3 | 3 | 6 | 50% |
 | W8 Toolchain bridge | 1 | 2 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 23 | 35 | 86 | **27%** |
+| **TOTAL** | 24 | 35 | 87 | **28%** |
 <!-- progress:end -->
