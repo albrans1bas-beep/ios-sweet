@@ -24,7 +24,14 @@ matter:
   * the header counts line reports failures now / known;
   * CRLF suite output still parses (the Windows runner writes it);
   * a missing suite-out or baseline file exits nonzero;
-  * --help exits 0.
+  * --help exits 0;
+  * a UTF-16 suite log in --logs-dir mode still reports a new FAIL
+    when the suite's exit code is already baselined (issue #10);
+  * a UTF-16 suite log with only known failures still passes;
+  * a UTF-8 log with a BOM still reports a first-line FAIL, in both
+    --suite-out and --logs-dir mode, and a known first-line FAIL
+    still matches the baseline once the BOM is stripped;
+  * a UTF-16BE suite log is read the same way.
 
 Run: python tools/test_sweet_check_windows_baseline.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -73,6 +80,36 @@ def run_gate(suite_text=None, baseline_text=None, suite_path=None,
         args += extra_args
     r = subprocess.run(args, capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
+
+
+def run_gate_logs(logs, baseline_text):
+    """Run the gate in --logs-dir mode.
+
+    logs: {name: (text, encoding, rc or None)} - one .txt per suite,
+    plus a .txt.rc file when rc is not None. Returns (rc, output).
+    """
+    tmp = tempfile.mkdtemp()
+    logs_dir = os.path.join(tmp, 'logs')
+    os.mkdir(logs_dir)
+    for name, (text, encoding, rc) in logs.items():
+        path = os.path.join(logs_dir, name + '.txt')
+        with open(path, 'w', encoding=encoding, newline='') as f:
+            f.write(text)
+        if rc is not None:
+            with open(path + '.rc', 'w', encoding='utf-8') as f:
+                f.write(str(rc) + '\n')
+    baseline_path = os.path.join(tmp, 'baseline.txt')
+    with open(baseline_path, 'w', encoding='utf-8') as f:
+        f.write(baseline_text)
+    r = subprocess.run([sys.executable, TOOL, '--logs-dir', logs_dir,
+                        '--baseline', baseline_path],
+                       capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def write_suite(path, text, encoding):
+    with open(path, 'w', encoding=encoding, newline='') as f:
+        f.write(text)
 
 
 def main():
@@ -184,6 +221,65 @@ def main():
                        capture_output=True, text=True)
     check('--help exits 0',
           r.returncode == 0 and '--suite-out' in r.stdout,
+          f'rc={r.returncode}')
+
+    # 18. UTF-16 log, known exit code: a NEW fail is still reported (#10)
+    rc, out = run_gate_logs(
+        {'demo': ('FAIL - new regression\n', 'utf-16', 1)},
+        'demo::EXIT1\n')
+    check('UTF-16 log with baselined exit still reports a new FAIL',
+          rc == 1 and 'demo::new regression' in out
+          and '::error::1 check(s) failed' in out, f'rc={rc}')
+
+    # 19. UTF-16 log with only known failures still passes (#10)
+    rc, out = run_gate_logs(
+        {'demo': ('FAIL - old breakage\n', 'utf-16', 1)},
+        'demo::old breakage\ndemo::EXIT1\n')
+    check('UTF-16 log with only known failures still passes',
+          rc == 0 and 'no new failures; baseline is accurate' in out,
+          f'rc={rc}')
+
+    # 20. UTF-8 with BOM, first-line FAIL via --suite-out (#10)
+    tmp = tempfile.mkdtemp()
+    bom_path = os.path.join(tmp, 'suite.txt')
+    write_suite(bom_path, 'FAIL - new regression\n', 'utf-8-sig')
+    rc, out = run_gate(suite_text=None, baseline_text='',
+                       suite_path=bom_path)
+    check('UTF-8+BOM suite-out still reports a first-line FAIL',
+          rc == 1 and 'new regression' in out, f'rc={rc}')
+
+    # 21. UTF-8 with BOM, first-line FAIL that IS known still passes
+    write_suite(bom_path, 'FAIL - known failure\n', 'utf-8-sig')
+    rc, out = run_gate(suite_text=None,
+                       baseline_text='known failure\n',
+                       suite_path=bom_path)
+    check('UTF-8+BOM first-line known FAIL passes',
+          rc == 0 and '[known] known failure' in out, f'rc={rc}')
+
+    # 22. UTF-8 with BOM log in --logs-dir mode, first-line FAIL (#10)
+    rc, out = run_gate_logs(
+        {'demo': ('FAIL - new regression\n', 'utf-8-sig', 1)},
+        'demo::EXIT1\n')
+    check('UTF-8+BOM log in --logs-dir mode reports a first-line FAIL',
+          rc == 1 and 'demo::new regression' in out, f'rc={rc}')
+
+    # 23. UTF-16BE log with a BOM is read the same way
+    tmp = tempfile.mkdtemp()
+    logs_dir = os.path.join(tmp, 'logs')
+    os.mkdir(logs_dir)
+    be_path = os.path.join(logs_dir, 'demo.txt')
+    with open(be_path, 'wb') as f:
+        f.write(b'\xfe\xff' + 'FAIL - new regression\n'.encode('utf-16-be'))
+    with open(be_path + '.rc', 'w', encoding='utf-8') as f:
+        f.write('1\n')
+    baseline_path = os.path.join(tmp, 'baseline.txt')
+    with open(baseline_path, 'w', encoding='utf-8') as f:
+        f.write('demo::EXIT1\n')
+    r = subprocess.run([sys.executable, TOOL, '--logs-dir', logs_dir,
+                        '--baseline', baseline_path],
+                       capture_output=True, text=True)
+    check('UTF-16BE log with BOM reports a new FAIL',
+          r.returncode == 1 and 'demo::new regression' in r.stdout + r.stderr,
           f'rc={r.returncode}')
 
     ok = sum(1 for _, p in results if p)
