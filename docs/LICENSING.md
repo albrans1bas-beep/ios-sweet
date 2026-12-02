@@ -115,6 +115,8 @@ Run this before cutting a release; a fail on any line blocks the release.
    the owner's own machine and never leaves it; only the public key
    fingerprint is published in the repo (in this file and in the
    release notes) so users can verify releases out-of-band. The
-   fingerprint is recorded here once the owner generates the key and
-   shares the fingerprint.
-   - Key fingerprint: _not yet generated — to be added by the owner._
+   fingerprint below is the owner's public key fingerprint (RSA 4096,
+   key ID 43142DDDF524E033, created 2026-12-02, expires 2046-11-27),
+   shared by the owner on 2026-12-02. Only the fingerprint is
+   published here — the private key never leaves the owner's machine.
+   - Key fingerprint: `9A433AEE78EDD38218A5C6B843142DDDF524E033`
