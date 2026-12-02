@@ -130,6 +130,20 @@ standard QEMU roms (`roms/seabios`, `ipxe`, `openbios`, `edk2`,
 
 ## 5. Import procedure
 
+> Import, as done 2026-12-02 (owner approved 08:03 EET): the clone+push
+> route below did NOT work — the PAT is only available as a surrogate
+> that the runtime replaces on api.github.com, and `git push` needs
+> github.com (Bearer and Basic both 401, verified). The import instead
+> used the GitHub fork API: the empty placeholder repo was renamed to
+> `ios-sweet-qemu-placeholder` (the PAT has no `delete_repo` scope),
+> then `POST /repos/YahiaAngelo/qemu-vphone/forks {"name":
+> "ios-sweet-qemu"}` created the fork with full history (125,798
+> commits), branch `vphone` at pin `74a7cda5`, default branch `vphone`.
+> A fork preserves the upstream history exactly like a clone+push and
+> shows the upstream link on GitHub, so it satisfies §3. Steps 4–5
+> (README pin, build workflow) were then done with the contents API.
+> Do not retry the clone+push route unless push auth changes.
+
 One run, by hand (not a workflow — the repo has to exist before
 any workflow can run in it):
 
