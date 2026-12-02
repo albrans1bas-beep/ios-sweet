@@ -443,10 +443,35 @@ jobs:
               put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
           except Exception:
               pass
+          # soak_s: the run length the smoke was asked for. The Soak
+          # report step below reads it for its coverage check (R8);
+          # the metric gate ignores it (not a gated metric).
+          put('soak_s', ${{ inputs.secs }}, 's')
           json.dump(data, open(out, 'w'), indent=2, sort_keys=True)
           print(json.dumps(data, indent=2, sort_keys=True))
           PY
           python3 tools/sweet-metric-gate.py --current qemu-out/metrics.json --baseline docs/metrics-baseline.json
+
+      - name: Soak report (R8 verdict)
+        if: always() && !inputs.skip_smoke
+        run: |
+          # W9: judge the run against PLAN-V2 requirement R8 (60-min
+          # soak: no panic, no HFS+ damage, no daemon spiral, full
+          # coverage) with tools/sweet-soak-report.py. The ring dump
+          # (sweetlog.txt) and the QEMU log (qemu-out/smoke.log) are
+          # the logs; qemu-out/metrics.json carries soak_s, written
+          # by the Metric gate step just above. A missing metrics
+          # file fails a full soak (an unjudgeable soak is not a
+          # pass) and is only reported on a short run.
+          # The nightly soak dispatches this workflow with secs=3600:
+          # on a full soak a FAIL fails the build. On a shorter run
+          # the coverage check cannot pass by design, so report only
+          # -- exactly the same split as the app-exec check above.
+          if [ "${{ inputs.secs }}" -ge 3600 ]; then
+            python3 tools/sweet-soak-report.py sweetlog.txt qemu-out/smoke.log --metrics qemu-out/metrics.json
+          else
+            python3 tools/sweet-soak-report.py sweetlog.txt qemu-out/smoke.log --metrics qemu-out/metrics.json || echo "soak report not applicable on a short run (secs < 3600)"
+          fi
 
       - name: Symbolicate SpringBoard samples
         if: always() && !inputs.skip_smoke
