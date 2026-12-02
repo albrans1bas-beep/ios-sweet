@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Test sweetctl.py bridge framing against a fake framed bridge server.
+
+Covers GUEST-BRIDGE.md checklist item 2 (length-prefixed frames):
+  1. ping round-trip returns the version, exit 0
+  2. launch pings first, then launches, exit 0
+  3. install of a small file: one chunk, bytes reassemble, exit 0
+  4. install of a 150 KiB file: 3 chunks, per-chunk sha256 verified, exit 0
+  5. install of a directory: zipped, valid zip with the dir's files, exit 0
+  6. missing socket: exit 2 (bridge not installed yet)
+  7. old JSON-line server (no length prefix): exit 2 (framing mismatch)
+  8. helper error on launch: exit 1
+  9. helper error on a chunk ack: install exits 1
+ 10. file-put small file: one chunk, bytes reassembled, sha256 verified,
+     guest destination printed (Downloads for .txt), exit 0
+ 11. file-put 150 KiB file: 3 chunk frames, per-chunk progress on stderr,
+     bytes reassembled, exit 0
+ 12. file-put photo.jpg: destination is /var/mobile/Media (Photos), exit 0
+ 13. file-put --name: the override name travels, not the basename
+ 14. file-put missing file / directory / bad --name: exit 1, nothing sent
+ 15. file-put helper chunk error / wrong whole-file sha256 in the final
+     ack: exit 1
+ 16. file-put against the REAL sweetbridge.c host-test build: a .txt lands
+     in Media/Downloads and a .jpg in Media, both byte-identical
+Run: python3 test_sweetctl_bridge.py
+"""
+import hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zipfile
+import sweetctl
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SWEETCTL = os.path.join(HERE, 'sweetctl.py')
+
+FAILURES = []
+
+
+def check(name, cond, extra=''):
+    print(('PASS' if cond else 'FAIL'), name, extra)
+    if not cond:
+        FAILURES.append(name)
+
+
+def read_frame(conn):
+    raw = b''
+    while len(raw) < 4:
+        chunk = conn.recv(4 - len(raw))
+        if not chunk:
+            return None
+        raw += chunk
+    (n,) = struct.unpack('>I', raw)
+    if n == 0 or n > 64 * 1024 * 1024:
+        return None
+    body = b''
+    while len(body) < n:
+        chunk = conn.recv(n - len(body))
+        if not chunk:
+            return None
+        body += chunk
+    return sweetctl.split_frame(body)
+
+
+def send_frame(conn, header, payload=b''):
+    body = json.dumps(header).encode() + payload
+    conn.sendall(struct.pack('>I', len(body)) + body)
+
+
+class FakeBridge(threading.Thread):
+    """A framed bridge server. mode: 'ok' | 'launch-error' | 'chunk-error'
+    | 'bad-final-sha'."""
+
+    def __init__(self, sock_path, mode='ok'):
+        super().__init__(daemon=True)
+        self.sock_path = sock_path
+        self.mode = mode
+        self.commands = []          # cmds seen, in order
+        self.received = b''         # reassembled install payload
+        self.install_name = None
+        self.fileput_received = b''  # reassembled file-put payload
+        self.fileput_name = None
+        self.fileput_path = None
+        self.stop = False
+
+    def run(self):
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(self.sock_path)
+        srv.listen(5)
+        srv.settimeout(0.5)
+        while not self.stop:
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                conn.settimeout(5.0)
+                try:
+                    while True:
+                        frame = read_frame(conn)
+                        if frame is None:
+                            break
+                        header, payload = frame
+                        cmd = header.get('cmd')
+                        self.commands.append(cmd)
+                        if cmd == 'ping':
+                            send_frame(conn, {'ok': True, 'version': '1'})
+                        elif cmd == 'launch':
+                            if self.mode == 'launch-error':
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'no such app'})
+                            else:
+                                send_frame(conn, {'ok': True})
+                        elif cmd == 'install':
+                            if self.mode == 'chunk-error' and header['seq'] == 0:
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'disk full'})
+                                continue
+                            expect = hashlib.sha256(payload).hexdigest()
+                            if expect != header.get('sha256'):
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'chunk checksum mismatch'})
+                                continue
+                            self.install_name = header.get('name')
+                            self.received += payload
+                            if header['seq'] < header['chunks'] - 1:
+                                send_frame(conn, {'ok': True,
+                                                  'seq': header['seq']})
+                            else:
+                                send_frame(conn, {'ok': True})
+                        elif cmd == 'file-put':
+                            if self.mode == 'chunk-error' and header['seq'] == 0:
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'disk full'})
+                                continue
+                            expect = hashlib.sha256(payload).hexdigest()
+                            if expect != header.get('sha256'):
+                                send_frame(conn, {'ok': False,
+                                                  'error': 'chunk checksum mismatch'})
+                                continue
+                            self.fileput_path = header.get('path')
+                            self.fileput_name = header.get('path')
+                            self.fileput_received += payload
+                            if header['seq'] < header['chunks'] - 1:
+                                send_frame(conn, {'ok': True,
+                                                  'seq': header['seq']})
+                            else:
+                                whole = hashlib.sha256(
+                                    self.fileput_received).hexdigest()
+                                if self.mode == 'bad-final-sha':
+                                    whole = '0' * 64
+                                send_frame(conn, {'ok': True,
+                                                  'sha256': whole})
+                        else:
+                            send_frame(conn, {'ok': False,
+                                              'error': f'unknown cmd {cmd}'})
+                except (OSError, ValueError):
+                    pass
+        srv.close()
+
+
+class JsonLineBridge(threading.Thread):
+    """An old-style server: answers with a bare JSON line, no framing."""
+
+    def __init__(self, sock_path):
+        super().__init__(daemon=True)
+        self.sock_path = sock_path
+        self.stop = False
+
+    def run(self):
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(self.sock_path)
+        srv.listen(5)
+        srv.settimeout(0.5)
+        while not self.stop:
+            try:
+                conn, _ = srv.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                conn.sendall(b'{"ok": true, "version": "1"}\n')
+        srv.close()
+
+
+def run_ctl(tmp, *args, bridge=None):
+    cmd = [sys.executable, SWEETCTL, '--outdir', tmp]
+    if bridge:
+        cmd += ['--bridge', bridge]
+    cmd += list(args)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix='sweetctl-test-')
+    try:
+        sock = os.path.join(tmp, 'bridge.sock')
+        fake = FakeBridge(sock)
+        fake.start()
+
+        r = run_ctl(tmp, 'ping', bridge=sock)
+        check('ping exit 0 + version', r.returncode == 0 and 'version 1' in r.stdout, r.stdout.strip())
+
+        fake.commands.clear()
+        r = run_ctl(tmp, 'launch', 'com.apple.Preferences', bridge=sock)
+        check('launch exit 0', r.returncode == 0 and 'launched com.apple.Preferences' in r.stdout, r.stdout.strip())
+        check('launch pinged first', fake.commands[:2] == ['ping', 'launch'], str(fake.commands))
+
+        small = os.path.join(tmp, 'hello.txt')
+        with open(small, 'wb') as f:
+            f.write(b'hello sweet\n')
+        fake.commands.clear()
+        fake.received = b''
+        r = run_ctl(tmp, 'install', small, bridge=sock)
+        check('install small file exit 0', r.returncode == 0, r.stdout.strip() + r.stderr.strip())
+        check('install small file bytes reassembled', fake.received == b'hello sweet\n')
+        check('install small file name', fake.install_name == 'hello.txt', str(fake.install_name))
+        check('install pinged first', fake.commands[0] == 'ping', str(fake.commands))
+
+        big = os.path.join(tmp, 'big.bin')
+        big_data = os.urandom(150 * 1024)
+        with open(big, 'wb') as f:
+            f.write(big_data)
+        fake.commands.clear()
+        fake.received = b''
+        r = run_ctl(tmp, 'install', big, bridge=sock)
+        check('install 150 KiB file exit 0', r.returncode == 0, r.stdout.strip() + r.stderr.strip())
+        check('install 150 KiB bytes reassembled', fake.received == big_data)
+        n_install_frames = [c for c in fake.commands if c == 'install']
+        check('install 150 KiB sent 3 chunk frames', len(n_install_frames) == 3,
+              f'got {len(n_install_frames)}')
+
+        appdir = os.path.join(tmp, 'Foo.app')
+        os.makedirs(os.path.join(appdir, 'Sub'))
+        with open(os.path.join(appdir, 'Info.plist'), 'w') as f:
+            f.write('<plist/>')
+        with open(os.path.join(appdir, 'Sub', 'Foo'), 'w') as f:
+            f.write('binary')
+        fake.commands.clear()
+        fake.received = b''
+        r = run_ctl(tmp, 'install', appdir, bridge=sock)
+        check('install directory exit 0', r.returncode == 0, r.stdout.strip() + r.stderr.strip())
+        check('install directory name is zip', fake.install_name == 'Foo.app.zip',
+              str(fake.install_name))
+        zpath = os.path.join(tmp, 'received.zip')
+        with open(zpath, 'wb') as f:
+            f.write(fake.received)
+        with zipfile.ZipFile(zpath) as zf:
+            names = sorted(zf.namelist())
+        check('install directory zip contents', names == ['Info.plist', 'Sub/Foo'], str(names))
+        fake.stop = True
+        fake.join(timeout=2)
+
+        r = run_ctl(tmp, 'ping', bridge=os.path.join(tmp, 'nope.sock'))
+        check('missing socket exit 2', r.returncode == 2, f'exit={r.returncode}')
+
+        lsock = os.path.join(tmp, 'old.sock')
+        old = JsonLineBridge(lsock)
+        old.start()
+        r = run_ctl(tmp, 'ping', bridge=lsock)
+        check('JSON-line server rejected, exit 2', r.returncode == 2, f'exit={r.returncode}')
+        old.stop = True
+        old.join(timeout=2)
+
+        esock = os.path.join(tmp, 'err.sock')
+        err = FakeBridge(esock, mode='launch-error')
+        err.start()
+        r = run_ctl(tmp, 'launch', 'com.example.Nope', bridge=esock)
+        check('helper launch error exit 1', r.returncode == 1 and 'no such app' in r.stderr,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        err.stop = True
+        err.join(timeout=2)
+
+        csock = os.path.join(tmp, 'chunk.sock')
+        cerr = FakeBridge(csock, mode='chunk-error')
+        cerr.start()
+        r = run_ctl(tmp, 'install', small, bridge=csock)
+        check('helper chunk error exit 1', r.returncode == 1 and 'disk full' in r.stderr,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        cerr.stop = True
+        cerr.join(timeout=2)
+
+        # --- file-put (W5 drag-and-drop host side) ---
+        fake2 = FakeBridge(os.path.join(tmp, 'fp.sock'))
+        fake2.start()
+        fpsock = os.path.join(tmp, 'fp.sock')
+        fake2.commands.clear()
+        fake2.fileput_received = b''
+        r = run_ctl(tmp, 'file-put', small, bridge=fpsock)
+        check('file-put small file exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        check('file-put small file bytes reassembled',
+              fake2.fileput_received == b'hello sweet\n')
+        check('file-put small file name is basename',
+              fake2.fileput_name == 'hello.txt', str(fake2.fileput_name))
+        check('file-put pinged first', fake2.commands[0] == 'ping',
+              str(fake2.commands))
+        check('file-put small file destination is Downloads',
+              '/var/mobile/Media/Downloads/hello.txt' in r.stdout, r.stdout.strip())
+        check('file-put small file sha256 quoted',
+              hashlib.sha256(b'hello sweet\n').hexdigest()[:12] in r.stdout,
+              r.stdout.strip())
+
+        fake2.commands.clear()
+        fake2.fileput_received = b''
+        r = run_ctl(tmp, 'file-put', big, bridge=fpsock)
+        check('file-put 150 KiB exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        check('file-put 150 KiB bytes reassembled',
+              fake2.fileput_received == big_data)
+        n_fp_frames = [c for c in fake2.commands if c == 'file-put']
+        check('file-put 150 KiB sent 3 chunk frames',
+              len(n_fp_frames) == 3, f'got {len(n_fp_frames)}')
+        check('file-put progress lines on stderr',
+              'chunk 1/3' in r.stderr and 'chunk 2/3' in r.stderr,
+              r.stderr.strip().splitlines()[-1] if r.stderr else '')
+
+        photo = os.path.join(tmp, 'photo.jpg')
+        photo_data = os.urandom(5000)
+        with open(photo, 'wb') as f:
+            f.write(photo_data)
+        fake2.commands.clear()
+        fake2.fileput_received = b''
+        r = run_ctl(tmp, 'file-put', photo, bridge=fpsock)
+        check('file-put photo exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        check('file-put photo bytes reassembled',
+              fake2.fileput_received == photo_data)
+        check('file-put photo destination is Media, not Downloads',
+              '/var/mobile/Media/photo.jpg' in r.stdout
+              and 'Downloads' not in r.stdout, r.stdout.strip())
+
+        fake2.commands.clear()
+        fake2.fileput_received = b''
+        r = run_ctl(tmp, 'file-put', small, '--name', 'renamed.txt',
+                    bridge=fpsock)
+        check('file-put --name exit 0', r.returncode == 0,
+              r.stdout.strip() + r.stderr.strip())
+        check('file-put --name travels, not the basename',
+              fake2.fileput_name == 'renamed.txt'
+              and fake2.fileput_received == b'hello sweet\n',
+              str(fake2.fileput_name))
+
+        r = run_ctl(tmp, 'file-put', os.path.join(tmp, 'nope.txt'),
+                    bridge=fpsock)
+        check('file-put missing file exit 1', r.returncode == 1,
+              f'exit={r.returncode}')
+        r = run_ctl(tmp, 'file-put', tmp, bridge=fpsock)
+        check('file-put directory exit 1', r.returncode == 1,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        r = run_ctl(tmp, 'file-put', small, '--name', '../evil.txt',
+                    bridge=fpsock)
+        check('file-put traversal --name exit 1', r.returncode == 1,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        r = run_ctl(tmp, 'file-put', small, '--name', 'sub/evil.txt',
+                    bridge=fpsock)
+        check('file-put slash --name exit 1', r.returncode == 1,
+              f'exit={r.returncode}')
+
+        fsock = os.path.join(tmp, 'fp-chunk.sock')
+        ferr = FakeBridge(fsock, mode='chunk-error')
+        ferr.start()
+        r = run_ctl(tmp, 'file-put', small, bridge=fsock)
+        check('file-put helper chunk error exit 1',
+              r.returncode == 1 and 'disk full' in r.stderr,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        ferr.stop = True
+        ferr.join(timeout=2)
+
+        bsock = os.path.join(tmp, 'fp-badsha.sock')
+        bsha = FakeBridge(bsock, mode='bad-final-sha')
+        bsha.start()
+        r = run_ctl(tmp, 'file-put', small, bridge=bsock)
+        check('file-put wrong whole-file sha256 exit 1',
+              r.returncode == 1 and 'sha256' in r.stderr,
+              f'exit={r.returncode} err={r.stderr.strip()}')
+        bsha.stop = True
+        bsha.join(timeout=2)
+        fake2.stop = True
+        fake2.join(timeout=2)
+
+        # --- file-put against the REAL sweetbridge.c host-test build ---
+        sb_c = os.path.join(HERE, 'sweetbridge.c')
+        sb_bin = os.path.join(tmp, 'sweetbridge-test')
+        gcc = shutil.which('gcc')
+        if gcc is None:
+            print('SKIP real-helper file-put: no gcc on this host')
+        else:
+            build = subprocess.run(
+                [gcc, '-DSWEETBRIDGE_HOST_TEST', '-Wall', '-Wextra', '-O2',
+                 '-o', sb_bin, sb_c, '-lz'],
+                capture_output=True, text=True, timeout=120)
+            check('sweetbridge.c host-test build compiles',
+                  build.returncode == 0, build.stderr.strip()[-300:])
+            if build.returncode == 0:
+                root = os.path.join(tmp, 'sb-root')
+                os.makedirs(root, exist_ok=True)
+                rsock = os.path.join(tmp, 'sb.sock')
+                env = dict(os.environ, SWEETBRIDGE_TEST_ROOT=root)
+                srv = subprocess.Popen(
+                    [sb_bin, rsock], env=env,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    for _ in range(50):
+                        if os.path.exists(rsock):
+                            break
+                        time.sleep(0.1)
+                    r = run_ctl(tmp, 'file-put', small, bridge=rsock)
+                    check('real helper file-put .txt exit 0',
+                          r.returncode == 0, r.stdout.strip() + r.stderr.strip())
+                    landed = os.path.join(
+                        root, 'var', 'mobile', 'Media', 'Downloads',
+                        'hello.txt')
+                    check('real helper .txt lands in Media/Downloads',
+                          os.path.exists(landed), landed)
+                    if os.path.exists(landed):
+                        with open(landed, 'rb') as f:
+                            got = f.read()
+                        check('real helper .txt byte-identical',
+                              got == b'hello sweet\n')
+                    r = run_ctl(tmp, 'file-put', photo, bridge=rsock)
+                    check('real helper file-put .jpg exit 0',
+                          r.returncode == 0, r.stdout.strip() + r.stderr.strip())
+                    landed_jpg = os.path.join(
+                        root, 'var', 'mobile', 'Media', 'photo.jpg')
+                    check('real helper .jpg lands in Media (Photos)',
+                          os.path.exists(landed_jpg), landed_jpg)
+                    if os.path.exists(landed_jpg):
+                        with open(landed_jpg, 'rb') as f:
+                            got = f.read()
+                        check('real helper .jpg byte-identical',
+                              got == photo_data)
+                finally:
+                    srv.terminate()
+                    srv.wait(timeout=5)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print()
+    if FAILURES:
+        print(f'{len(FAILURES)} FAILURES: {FAILURES}')
+        return 1
+    print('all bridge tests passed')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
