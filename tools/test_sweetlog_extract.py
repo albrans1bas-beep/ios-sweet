@@ -32,9 +32,12 @@ Checks:
          (the Windows console encoding, issue #9): the tool writes
          UTF-8 bytes, so the U+FFFD / Arabic / check-mark text still
          comes back instead of dying with UnicodeEncodeError.
+  24.    file output to a non-ASCII path under a cp1252 child
+         reports the path exactly on stderr (issue #17).
 
 Run: python tools/test_sweetlog_extract.py
 """
+import locale
 import os
 import struct
 import subprocess
@@ -57,13 +60,32 @@ def check(name, ok, detail=''):
     print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{safe}]' if safe else ''))
 
 
+def child_text_encoding(env):
+    """The encoding the child's text stderr uses.
+
+    PYTHONIOENCODING wins when set (it may carry an error handler
+    after a colon, e.g. 'cp1252:replace'); otherwise the child
+    inherits this process's console encoding.
+    """
+    override = env.get('PYTHONIOENCODING')
+    if override:
+        return override.split(':')[0]
+    return sys.stderr.encoding or locale.getpreferredencoding(False) or 'utf-8'
+
+
 def run_cli(args, env=None):
     """Run the tool; return a CompletedProcess with str stdout/stderr.
 
-    The tool writes UTF-8 bytes to stdout, so decode as UTF-8 here:
-    under a cp1252 locale the default decode would turn the U+FFFD
-    the tool emits into mojibake and the replacement check would fail
-    even with the tool fixed.
+    The two streams are different protocols and must be decoded
+    separately. The tool writes UTF-8 bytes to stdout, so decode that
+    as UTF-8 always: under a cp1252 locale the default decode would
+    turn the U+FFFD the tool emits into mojibake and the replacement
+    check would fail even with the tool fixed. The file-output status
+    goes through Python's text stderr, so it arrives in the child's
+    text-stream encoding (the console code page on Windows, or
+    PYTHONIOENCODING when set) — decode stderr with that encoding, or
+    a cp1252 byte like the e-acute in an accented path decodes to
+    U+FFFD and the exact-match check falsely fails (issue #17).
     """
     run_env = dict(os.environ)
     if env:
@@ -71,7 +93,7 @@ def run_cli(args, env=None):
     r = subprocess.run([sys.executable, TOOL] + args,
                        capture_output=True, timeout=60, env=run_env)
     r.stdout = r.stdout.decode('utf-8', 'replace')
-    r.stderr = r.stderr.decode('utf-8', 'replace')
+    r.stderr = r.stderr.decode(child_text_encoding(run_env), 'replace')
     return r
 
 
@@ -240,6 +262,23 @@ def main():
         check('unicode text still round-trips under a cp1252 stdout',
               r.returncode == 0 and r.stdout == 'SpringBoard: بدء التشغيل ✓\n',
               repr(r.stdout))
+
+        # 24: file output to a non-ASCII path under a cp1252 child:
+        # the status line goes through text stderr, so it arrives in
+        # cp1252; the suite must read the accented path back exactly
+        # instead of replacing it with U+FFFD (issue #17).
+        cafe = os.path.join(tmp, 'café')
+        os.mkdir(cafe)
+        out_accented = os.path.join(cafe, 'out.txt')
+        ring, total = build_ring(tmp, b'0123456789AB', 8)
+        r = run_cli([ring, total, out_accented],
+                    env={'PYTHONIOENCODING': 'cp1252'})
+        with open(out_accented, encoding='utf-8') as f:
+            text = f.read()
+        check('file output to a non-ASCII path reports the path under cp1252',
+              r.returncode == 0 and text == '456789AB'
+              and r.stderr.strip() == f'{out_accented}: 8 bytes from ring offset 4 (total 12)',
+              r.stderr.strip())
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
