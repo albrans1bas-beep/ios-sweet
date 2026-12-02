@@ -24,7 +24,7 @@ as a "Files" button over `sweetctl.py file-put` / `clip-set` /
 guest" / "Paste from guest", all gated on the `sweetbridge` helper
 answering `ping` — while it does not answer the panel says so and the
 buttons stay disabled). `tools/test_sweet_runner_ui.py`
-covers the prototype (188 checks under xvfb, including a fake-QMP
+covers the prototype (200 checks under xvfb, including a fake-QMP
 end-to-end run of the keyboard against the real `sweet-keys.py` and a
 fake framed bridge end-to-end run of the Files panel against the real
 `sweetctl.py`).
@@ -32,7 +32,10 @@ The v1.0 Windows window is still WinUI 3; the prototype proves the
 button-to-tool mapping, and the IPSW wizard (step 7) is now wired into
 the prototype too (`tools/sweet-runner-ui.py` — "Wizard" button; the
 last open prototype step is closed, the WinUI 3 window still the
-v1.0 target). This note records the decisions so the runner window can be built in
+v1.0 target). The Limits panel (PLAN-V2 R11) is also in the prototype
+("Limits" button — read-only text of what the build cannot do yet,
+from `RunnerModel.limits()`, the four R11 items of
+`docs/LEGAL-NOTICE.md`). This note records the decisions so the runner window can be built in
 one pass once the host pieces exist.
 
 ## Problem
@@ -105,6 +108,21 @@ machine only — no Apple bits ever leave it and none are redistributed
 (`docs/LICENSING.md`). This note only reserves its entry point (a
 "Build from IPSW" button on the first-run screen) so the window does
 not have to be rearranged when it lands.
+
+## Limits panel (PLAN-V2 R11)
+
+The window states what is not supported yet instead of letting the
+user discover it (PLAN-V2 R11, an M3 gate). The prototype's "Limits"
+button opens a read-only panel with the four items from
+`docs/LEGAL-NOTICE.md` ("What is not supported yet"): no GPU
+acceleration on x86, no pinch gesture, no measured scroll/resume
+baseline, no ARM-track numbers — plus the pointer to
+`docs/PERFORMANCE-EXPECTATIONS.md`. The list lives in
+`RunnerModel.limits()` as a static list on purpose: a limit leaves it
+only when the track that removes it lands and the doc is updated
+first, so the window can never promise what the docs do not. The
+panel makes no tool call. The full legal notice (About box text) is
+in `docs/LEGAL-NOTICE.md`; the WinUI 3 window carries the same list.
 
 ## What is deliberately not in v1.0
 
