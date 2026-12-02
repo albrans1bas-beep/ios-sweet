@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Licensing & packaging design prepared)
-**Overall:** 26% (21 of 82 tasks done, 33 in progress)
+**Last updated:** 2026-12-02 (sweetctl toolchain bridge prepared)
+**Overall:** 26% (22 of 86 tasks done, 33 in progress)
 
 ## Recent results
 
@@ -64,6 +64,7 @@
 | 2026-12-02 | Soak report tool prepared (W9): `tools/sweet-soak-report.py` judges a nightly soak against PLAN-V2 R8 — panic lines, HFS+ damage lines, daemon-spiral restarts (≥5 per service or ≥20 total), and coverage (soak_s ≥ 3600 s from metrics.json); --json for CI, exit 0 pass / 1 fail / 2 input error. Tested locally on stubbed logs (clean pass, panic/HFS/spiral/short-soak all fail correctly, missing file and bad metrics JSON exit 2) | commit `bdf71364` |
 | 2026-12-02 | Display path design prepared (W4): `docs/DISPLAY-PATH.md` — the guest draws into a fixed RAM framebuffer at `0x9c000000` (1125x2436 BGRA, ~11 MB/frame), so QEMU's own display cannot show it until a QEMU-side RAM-framebuffer console exists in the `ios-sweet-qemu` fork; recommended route is that console, guest virtio-gpu driver deferred to S3-adjacent work, mitigations (750x1334 panel, RGB565, 30 fps cap) meanwhile; the display console must stay because QMP pointer input routes through it | commit `dba20c2b` |
 | 2026-12-02 | Licensing & packaging design prepared (W11): `docs/LICENSING.md` — component licence table (QEMU fork + apfs-fuse GPLv2, dynarmic BSD-0, lzfse BSD-3, our code unlicensed — no LICENSE file in the repo yet, verified 404), GPLv2 written-offer mechanism via the separate `ios-sweet-qemu` repo, Apple-bits hard line (user IPSW only, never redistributed), checksums + signed artifacts, and a release audit checklist that gates any release; owner decisions open: licence for our code, signing key holder | commit `2f9791c7` |
+| 2026-12-02 | Toolchain bridge entry point prepared (W8): `tools/sweetctl.py` — one command for the running guest (status, pause/resume, snapshots, shot, tap/swipe/long-press/back, type/key, logs, reset, settings) delegating to the sibling tools and propagating their exit codes; `launch` / `install` speak the JSON-line guest-bridge protocol over OUTDIR/bridge.sock and exit 2 until the guest-side helper (rung 2) exists. Tested locally with stubbed siblings (all 17 subcommands) and a fake bridge server | tool `f2ef9566` |
 
 ---
 
@@ -205,6 +206,15 @@
 - [~] Log bundle export
 - [~] Reset-to-clean + overlay rollback
 
+## W8 Toolchain bridge
+
+**Progress:**
+
+- [x] `sweetctl` host-side entry point (status, pause/resume, snapshots, shot, tap/swipe/long-press/back, type/key, logs, reset, settings)
+- [ ] Guest bridge over virtio-console (guest-side helper answering the JSON-line protocol)
+- [ ] `sweetctl launch` / `install` end-to-end (needs the helper)
+- [ ] Swift-for-Windows + SDK headers from the user's IPSW
+
 ## W9 QA / CI
 
 **Progress:**
@@ -235,6 +245,7 @@
 | W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
+| W8 Toolchain bridge | 1 | 0 | 4 | 25% |
 | W9 QA / CI | 3 | 3 | 6 | 50% |
-| **TOTAL** | 21 | 33 | 82 | **26%** |
+| **TOTAL** | 22 | 33 | 86 | **26%** |
 <!-- progress:end -->
