@@ -21,7 +21,8 @@ name: host-tools
 # test_sparsediff.py, test_sweet_patch_launchd_plist.py,
 # test_sweet_mkinit.py, test_sweet_remotezip.py,
 # test_sweet_check_windows_baseline.py,
-# test_sweet_xnu_cc.py) only ever ran on the
+# test_sweet_xnu_cc.py, test_sweet_check_exports.py,
+# test_sweet_extract_os_dmgs.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -191,6 +192,15 @@ name: host-tools
 # CLI failures - usage exits 2 with one line and no traceback -
 # against fake logs and fake build trees with a mocked
 # compiler, so it runs on Windows too.
+# The extract-os-dmgs suite pins the standalone form of the rootfs.yml
+# "Extract the three OS dmgs" step the same way: the OS/SystemOS/AppOS
+# selection (exact 'OS', the 'operating' substring, case-insensitive
+# keys), extra .dmg keys and non-.dmg entries ignored,
+# BuildIdentities[0] used, nested dmg paths, the missing-slot exit 1
+# naming the slot, and the clean exit 2 (no traceback) for a missing
+# member, a missing or non-zip IPSW, a missing or bad BuildManifest
+# and usage errors — against fake IPSWs in a temp dir only, so it
+# runs on Windows too.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -299,3 +309,5 @@ jobs:
         run: python3 tools/test_sweet_xnu_cc.py
       - name: Export-set check tests (19 checks, fake xnu config + allsymbols, no guest)
         run: python3 tools/test_sweet_check_exports.py
+      - name: Extract OS dmgs tests (33 checks, fake IPSWs, no guest)
+        run: python3 tools/test_sweet_extract_os_dmgs.py
