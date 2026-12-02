@@ -30,6 +30,10 @@ Checks:
   28.    a panic adds the "panic line(s) present" warning;
   29.    the first occurrence of a milestone wins;
   30.    a non-numeric metric value is ignored, not a crash.
+  31-33. (issue #7) a 200 MB log of repeated IRQ lines finishes in
+         seconds with the head+tail window note, milestones from both
+         ends found, the panic buried in the dropped middle not
+         counted, and bounded peak memory.
 
 Run: python tools/test_sweet_boot_report.py
 """
@@ -38,6 +42,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-boot-report.py')
@@ -57,9 +62,9 @@ def write(tmp, name, text):
     return path
 
 
-def run_cli(args, stdin_text=None):
+def run_cli(args, stdin_text=None, timeout=60):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=60,
+                          capture_output=True, text=True, timeout=timeout,
                           input=stdin_text)
 
 
@@ -281,6 +286,66 @@ def main():
     d = json.loads(r.stdout)
     check('a non-numeric metric value is ignored, not a crash',
           r.returncode == 0 and d['metrics'] == {}, f'rc={r.returncode}')
+
+    # 31-33: (issue #7) a 200 MB log must not be loaded whole.
+    # Head carries the boot milestones, tail carries the app exec, and
+    # a panic line is buried in the dropped middle.
+    big = os.path.join(tmp, 'big-qemu.log')
+    irq_block = ('Taking exception 5 [IRQ] on CPU 0\n'
+                 '...from EL1 to EL1\n'
+                 '...with ESR 0x15/0x56000080\n')
+    chunk = irq_block * 1000          # ~108 KB per write
+    target = 200 * 1024 * 1024
+    head_text = RING.replace('exec Preferences\n', '')
+    tail_text = 'SWEET INPUT: touch down (1, 1)\nexec Preferences\n'
+    written = 0
+    with open(big, 'w', encoding='utf-8') as f:
+        f.write(head_text)
+        written += len(head_text.encode())
+        half = False
+        while written < target:
+            f.write(chunk)
+            written += len(chunk.encode())
+            if not half and written >= target // 2:
+                panic_line = 'panic(cpu 0 caller 0xffff): Kernel panic\n'
+                f.write(panic_line)
+                written += len(panic_line.encode())
+                half = True
+        f.write(tail_text)
+        written += len(tail_text.encode())
+    size_mb = os.path.getsize(big) / (1024 * 1024)
+    t0 = time.monotonic()
+    r = run_cli([big, '--json'], timeout=180)
+    elapsed = time.monotonic() - t0
+    d = json.loads(r.stdout)
+    names = [m['name'] for m in d['milestones']]
+    app_exec = [m for m in d['milestones'] if m['name'] == 'app_exec']
+    win = d.get('windows', [{}])[0]
+    check('a 200 MB log finishes in seconds with both ends found',
+          r.returncode == 0 and elapsed < 60
+          and 'kernel_start' in names and app_exec
+          and app_exec[0]['line'] > d['windows'][0]['total_lines'] - 20000,
+          f'{size_mb:.0f} MB, {elapsed:.1f}s, rc={r.returncode}, '
+          f'lines={win.get("total_lines")}')
+    r_text = run_cli([big], timeout=180)
+    check('the report says it read head+tail, with the line count',
+          'reading the first 20,000 and last 20,000 lines' in r_text.stdout
+          and 'lines' in r_text.stdout
+          and 'counts cover that window only' in r_text.stdout,
+          r_text.stdout.splitlines()[1] if len(r_text.stdout.splitlines()) > 1 else '')
+    check('a panic buried in the dropped middle is not counted',
+          d['counts']['panics'] == 0,
+          f"panics={d['counts']['panics']} (the line is at ~100 MB, "
+          f"outside the window — documented, not hidden)")
+    try:
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        peak_mb = peak / 1024.0 if sys.platform != 'darwin' else peak / (1024 * 1024)
+        mem_ok, mem_detail = peak_mb < 256, f'peak child RSS {peak_mb:.0f} MB'
+    except (ImportError, ValueError, OSError):
+        mem_ok, mem_detail = True, 'peak RSS not measurable on this platform'
+    check('peak memory stays bounded on the 200 MB log (< 256 MB)',
+          mem_ok, mem_detail)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
