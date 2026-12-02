@@ -56,6 +56,17 @@ jobs:
             Get-Content "$out.err" | Out-File -Append -Encoding utf8 $out
             if ($p.ExitCode -ne 0) { Write-Host "FAIL($($p.ExitCode)) $name" }
           }
+          # Name the reason inline: the artifact is the record, but a reader of
+          # the job log should not have to download every suite to learn why
+          # mkiosroot failed on the runner and passed on the dev box (Muse, #9).
+          Get-ChildItem tools/test_*.py | ForEach-Object {
+            $name = $_.BaseName
+            $rcFile = "suite-logs/$name.txt.rc"
+            if ((Test-Path $rcFile) -and (Get-Content $rcFile) -ne "0") {
+              Write-Host "----- $name (exit $(Get-Content $rcFile)) -----"
+              Get-Content "suite-logs/$name.txt" -TotalCount 25 | ForEach-Object { Write-Host $_ }
+            }
+          }
 
       - name: fail on new failures
         shell: pwsh
@@ -65,6 +76,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-suite-log
-          path: suite.txt
+          name: windows-suite-logs
+          path: suite-logs/
           if-no-files-found: warn
