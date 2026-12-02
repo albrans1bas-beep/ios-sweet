@@ -28,7 +28,8 @@ name: host-tools
 # test_sweet_ringprobe.py, test_sweet_gen_patches.py,
 # test_sweet_usbnet.py, test_sweet_log_pull.py,
 # test_sweet_local_build_image.py, test_sweet_mkiosroot.py,
-# test_sweet_adt.py, test_sweet_mgprobe.py, test_sweet_m0_gate.py) only ever ran on the
+# test_sweet_adt.py, test_sweet_mgprobe.py, test_sweet_m0_gate.py,
+# test_qemu_cmdline.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -288,6 +289,14 @@ name: host-tools
 # never run (rootfs.yml is dispatch-only), so a rename in one job would
 # otherwise surface only after a whole dispatched run. The fake QEMU is a
 # shebang script, so this suite runs on ubuntu-latest here, not on Windows.
+# The qemu-cmdline suite asks the real QEMU binary whether the chardev
+# drivers qemu-sweet.py builds are valid names — run 46870937857 died
+# before the guest booted because the bridge chardev was written as
+# `-chardev tcp,...` and QEMU only knows a driver called `socket`. A typo
+# in a QEMU argument is invisible to every suite that does not start QEMU,
+# so this one starts a throwaway `-M virt -S` machine per driver and fails
+# if QEMU rejects the name. It skips when QEMU is not installed, but the
+# job installs qemu-system-arm above, so it runs for real here.
 # Nothing here boots a guest or touches the image build.
 
 on:
@@ -306,10 +315,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Tk, a virtual display, and zlib headers
-        run: sudo apt-get install -y python3-tk xvfb zlib1g-dev
+      - name: Install Tk, a virtual display, zlib headers, and QEMU
+        run: sudo apt-get install -y python3-tk xvfb zlib1g-dev qemu-system-arm
         # zlib1g-dev is for the bridge suite: its last checks build the
         # sweetbridge.c host-test binary, which links -lz.
+        # qemu-system-arm is for the qemu-cmdline suite: it asks the real
+        # binary whether the chardev drivers qemu-sweet.py builds are valid.
       - name: Every host tool compiles
         run: python3 -m py_compile tools/*.py
       - name: DMG extract tests (30 checks)
@@ -422,3 +433,5 @@ jobs:
         run: python3 tools/test_sweet_mgprobe.py
       - name: M0 gate wiring tests (25 checks, fake QEMU + fake qemu-img, no guest)
         run: python3 tools/test_sweet_m0_gate.py
+      - name: QEMU cmdline tests (2 checks, real QEMU, no guest)
+        run: python3 tools/test_qemu_cmdline.py
