@@ -236,6 +236,39 @@ def qmp(sock_path, *cmds, pmemsaves=()):
     return out
 
 
+def _hmp_quote(path):
+    """Quote a path for QEMU's HMP parser (issue #12).
+
+    HMP splits an unquoted argument on spaces, so a path with a space
+    is rejected as "extraneous characters at the end of line" — and
+    QMP hands that monitor text back in the normal `return` field, not
+    `error`, so an unquoted path used to look like success. Inside
+    double quotes HMP treats backslash as an escape, so backslashes
+    (every Windows separator) and double quotes are escaped first.
+    """
+    return '"' + path.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def _logfile_ok(result, path):
+    """True if a QMP reply to HMP `logfile` means QEMU switched files.
+
+    A successful `logfile` returns an empty string. QEMU reports a
+    rejected path the same way it reports any HMP diagnostic: as text
+    in the normal `return` field (issue #12), so a non-empty return is
+    a refusal even with no top-level `error`.
+    """
+    if 'error' in result:
+        print(f'log rotate: QEMU refused logfile {path}: '
+              f'{result["error"]}', file=sys.stderr)
+        return False
+    ret = result.get('return', '')
+    if not isinstance(ret, str) or ret != '':
+        print(f'log rotate: QEMU refused logfile {path}: '
+              f'{ret!r}', file=sys.stderr)
+        return False
+    return True
+
+
 def rotate_log(mon, outdir, session_fn=None):
     """Rotate qemu.log through QEMU's HMP `logfile` command (issue #7).
 
@@ -252,9 +285,13 @@ def rotate_log(mon, outdir, session_fn=None):
     Returns True on success, False on any failure — and a failure never
     raises: a log that cannot be rotated is the old behaviour (it keeps
     growing), not a reason to kill the run. main() stops retrying after
-    the first failure, so a path QEMU's monitor parser rejects (an
-    outdir with spaces is the known one) warns once instead of
+    the first failure, so a rejected rotation warns once instead of
     truncating the temp log every 2 s.
+    The paths are HMP-quoted, a monitor diagnostic in the `return`
+    field counts as a refusal, and the rename only happens after QEMU
+    has actually created the switch target (issue #12) — otherwise the
+    launcher could report success while QEMU kept writing to a file
+    the launch loop no longer watches.
     """
     log = os.path.join(outdir, 'qemu.log')
     rotated = os.path.join(outdir, 'qemu.log.1')
@@ -262,21 +299,36 @@ def rotate_log(mon, outdir, session_fn=None):
     if not os.path.exists(log):
         return False
     try:
+        # A stale tmp from an earlier run would make the "QEMU created
+        # the switch target" check below meaningless; a previous run's
+        # QEMU is gone, so its tmp holds nothing live.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         open_session = session_fn or qmp_session
         s, call = open_session(mon)
         try:
-            r = call('human-monitor-command', **{'command-line': f'logfile {tmp}'})
-            if 'error' in r:
-                print(f'log rotate: QEMU refused logfile {tmp}: {r["error"]}',
-                      file=sys.stderr)
+            r = call('human-monitor-command',
+                     **{'command-line': f'logfile {_hmp_quote(tmp)}'})
+            if not _logfile_ok(r, tmp):
+                return False
+            if not os.path.exists(tmp):
+                # QEMU said yes but created nothing: do not rename the
+                # log it is still writing to.
+                print(f'log rotate: QEMU accepted logfile {tmp} but '
+                      f'created no file there', file=sys.stderr)
                 return False
             os.replace(log, rotated)
-            r = call('human-monitor-command', **{'command-line': f'logfile {log}'})
-            if 'error' in r:
+            r = call('human-monitor-command',
+                     **{'command-line': f'logfile {_hmp_quote(log)}'})
+            if not _logfile_ok(r, log):
                 # QEMU is still logging to tmp; leave it there (content
                 # safe, odd name) instead of folding a live file away.
-                print(f'log rotate: QEMU refused logfile {log}: {r["error"]}',
-                      file=sys.stderr)
+                return False
+            if not os.path.exists(log):
+                print(f'log rotate: QEMU accepted logfile {log} but '
+                      f'created no file there', file=sys.stderr)
                 return False
         finally:
             s.close()
