@@ -17,7 +17,10 @@ the behaviour that matters:
     PROBE-FAIL and exits 1 — and a pmemsave error never reports a stale
     ring-mon.bin left over from an earlier run as fresh counts.
 
-15 checks. No QEMU is needed: the QMP side is a fake server on TCP
+15 checks, plus one for the pmemsave filename being built with
+os.path.join instead of string concatenation (issue #9: on Windows
+`out + '/ring-mon.bin'` sends a mixed-separator path, so the file the
+test expects is not the file QEMU writes).
 loopback, so the suite runs on Windows too (issue #2).
 
 Run: python tools/test_sweet_ringprobe.py
@@ -262,6 +265,24 @@ def main():
         check('counts line format is HH:MM:SS plus four counts',
               COUNTS.match(r.stdout) is not None and r.stderr == '',
               repr(r.stdout.strip()))
+
+    # 16. the pmemsave filename is built with os.path.join, not string
+    #     concatenation: with a trailing separator on the out dir, the
+    #     old `out + '/ring-mon.bin'` sends a doubled separator and the
+    #     read-back opens a different spelling than the test expects.
+    #     On Windows the same concatenation mixes separators outright.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = tmp + os.sep
+        srv = FakeQmp(ring=RING)
+        srv.start()
+        r = run_cli([srv.endpoint, out])
+        srv.join(timeout=10)
+        args = srv.commands[1].get('arguments', {}) if len(srv.commands) >= 2 else {}
+        check('pmemsave filename uses os.path.join, trailing separator',
+              r.returncode == 0
+              and args.get('filename') == os.path.join(out, 'ring-mon.bin')
+              and os.path.isfile(os.path.join(tmp, 'ring-mon.bin')),
+              str(args.get('filename')))
 
     failed = [name for name, ok in results if not ok]
     print(f'\n{len(results) - len(failed)}/{len(results)} checks passed')
