@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4)
+**Last updated:** 2026-12-02 (launcher reads the runner settings file, W6/M3; sweetbridge CI build wired into xnu.yml, W8; LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8; guest bridge helper sweetbridge.c, W8; bridge install step in sweet-root-tweaks.py, W8; clipboard host commands in sweetctl, W5; drag-and-drop file-put host command in sweetctl, W5; log bundle wired into rootfs.yml staging, W7; CI smoke bridge ping gate, W8; per-track performance expectations doc, W10; legal notice doc, W10; on-screen keyboard panel (standalone), W5; gestalt stand-in design note recorded, M0/W3 — doc pushed Dec 1 as `9e969919`, never recorded until now; launcher `--watchdog` flag, W1; reachability stub design note recorded, W2; ios-sweet-qemu repo created (S3), upstream import blocked pending owner go-ahead; overlay rollback tool, W7); TCG tuning design note, W4; tb-size 2 GiB ceiling verified from QEMU 11.1.3 source, W4)
 **Overall:** 30% (27 of 89 tasks done, 43 in progress)
 
 ## Recent results
@@ -95,6 +95,7 @@
 | 2026-12-02 | Watchdog wired into the launcher (W1): `tools/qemu-sweet.py --watchdog SECS` stops a run early when no run output (serial.txt, qemu.log, framebuffer dumps, metrics.json — the same watch set as `tools/sweet-watchdog.py`) has changed for SECS seconds; exit 4 with `watchdog_hung` + `watchdog_idle_s` in result.json, and the final fb.png + regs.txt are still dumped for diagnosis. Off by default, negative value rejected, does not apply with `--gdb`. Tested locally with a stubbed QEMU + minimal QMP server (hung guest trips in ~4 s at timeout 3 on a 60 s run, progressing guest never trips over 10 s, off-by-default runs the full `--secs`); still unproven in a booted guest | tool `c0a0c0e4` |
 | 2026-12-02 | QEMU fork repo created, import blocked (S3): `albrans1bas-beep/ios-sweet-qemu` created via the PAT (public, empty, per `docs/QEMU-FORK.md` §3/§5); the upstream `qemu-vphone` clone was stopped part-way by an execution-risk check on the cloned tree (hooks/filters in the upstream content can run code during ordinary processing), so the import (clone → pin `74a7cda5` → push `vphone` → CI workflow) must not be re-attempted until the owner says go ahead. The partial clone was deleted; the empty repo stays as the documented first step | repo created, no commit yet |
 | 2026-12-02 | Overlay rollback tool prepared (W7): `tools/sweet-rollback.py` — rolls the qcow2 overlay back to an internal snapshot while QEMU is stopped (`qemu-img snapshot -a`), the R9 recovery path when the VM is wedged or dead and sweet-snap.py cannot help (it needs a running QEMU); refuses while the QMP monitor in `mon.txt` answers (exit 4), dry-run by default, `--newest` picks the last snapshot, `--overlay` takes a file directly, and a successful rollback prints the `--loadvm NAME` resume hint. Tested locally (22 checks: list parsing, dry-run, --force apply, --newest, unknown snapshot, missing overlay/rundir/qemu-img, running-QEMU refusal via a live socket, lock-failure exit 3); the tests caught a real bug (`--force` after the subcommand was rejected, now on the rollback subparser). Still unproven against a real qcow2 overlay — no qemu-img on this host, tested against a stub — and the runner one-click wiring is still open | tool `9fafd81d` |
+| 2026-12-02 | Launcher reads the runner settings file (W6/M3): `tools/qemu-sweet.py --settings FILE` loads `tools/sweet-settings.py`'s JSON (same schema/validation, no re-implementation) as defaults — smp, panel, tb-size, cpu, input, display, gpu; an explicit flag wins, ram_gib only raises the RAM floor, scale stays a viewer concern, and the effective settings land in result.json. Tested locally with a stubbed QEMU (31 checks: defaults unchanged, every mapped key in the QEMU command line, explicit flags win, partial files fall back, missing/bad/unknown/out-of-range files refused). The Windows settings panel is still the runner's job | launcher `7bdf3724`, settings doc `4cf0d056` |
 | 2026-12-02 | tb-size 2 GiB ceiling verified from QEMU 11.1.3 source (W4): `tb-size=4096` is silently clamped to 2048 MiB on x86-64 (`tcg/x86_64/tcg-target.h:57`, `tcg/region.c:1445-1449`, no warning in the QEMU log) and honoured in full on aarch64 hosts (`tcg/aarch64/tcg-target.h:30`); the launcher now passes the effective size (`effective_tb_size()`, one line when it clamps) and the A/B plan now tests 2048 vs 1024 on x86-64 instead of 4096 vs 2048 — which would have compared 2048 against itself. `docs/PERFORMANCE.md` §2 corrected; still unmeasured in a booted guest | launcher `4acad420`, tuning note `907e7bc7`, performance `5a068ef4` |
 ---
 
@@ -153,7 +154,7 @@
 
 - [ ] `ios-sweet-runner` skeleton (window, Play/Pause/Reset)
 - [ ] IPSW → image wizard (build on the user's machine)
-- [~] Settings: RAM, CPUs, panel, scale
+- [~] Settings: RAM, CPUs, panel, scale (settings file `tools/sweet-settings.py` done; launcher `qemu-sweet.py --settings FILE` now reads it as defaults, CLI flags win, effective settings recorded in result.json — `7bdf3724`; the Windows settings panel is still the runner's job)
 - [~] Snapshot management + reset-to-clean + rollback
 - [ ] Log bundle export (one click)
 - [~] Screenshot + drag-and-drop file (screenshot CLI done; drag-and-drop still open)
@@ -224,7 +225,7 @@
 - [x] Root tweaks (activation, daemons, containers, gestalt seed)
 - [ ] Windows-side build from the user's IPSW
 - [~] Launcher UI
-- [~] Settings + snapshot management
+- [~] Settings + snapshot management (settings file done; launcher `--settings FILE` wiring done — `7bdf3724`; snapshot save/load/list/delete + reset + rollback tools done; runner one-click wiring still open)
 
 ## W7 Observability & recovery
 
