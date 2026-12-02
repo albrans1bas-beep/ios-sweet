@@ -338,8 +338,20 @@ jobs:
             MON="$(python3 -c 'print(open("qemu-out/mon.txt").read().strip())')"
             # QEMU runs under sudo, so its control socket is root-only; make it
             # connectable for the input tool (the viewer does the same locally).
+            # mon.txt appears when qemu-sweet.py writes it, which can be a moment
+            # before QEMU has bound the socket (run 46856427380: chmod ran too
+            # early, failed, and took the whole smoke step with it). Wait for the
+            # socket, then make it connectable - never fail the step on it.
             SOCK=$(sed -n 's/^unix://p' qemu-out/mon.txt | head -1)
-            if [ -n "$SOCK" ]; then sudo chmod 0666 "$SOCK"; ls -l "$SOCK"; fi
+            for i in $(seq 1 30); do
+              [ -n "$SOCK" ] && [ -S "$SOCK" ] && break
+              sleep 2
+            done
+            if [ -n "$SOCK" ] && [ -S "$SOCK" ]; then
+              sudo chmod 0666 "$SOCK" && ls -l "$SOCK" || echo "chmod on $SOCK failed; the input tool will report it"
+            else
+              echo "monitor socket never appeared at ${SOCK:-<no unix endpoint>}; taps will fail loudly below"
+            fi
             fi
             if [ -n "$MON" ]; then
             echo "monitor: $MON"
