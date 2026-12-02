@@ -13,11 +13,14 @@ phone. These checks pin the rules that matter:
   * the wait: `ip -o link` is polled until the phone MAC appears
     (a late interface costs one `sleep 1` per poll), and an
     interface that is already there costs no sleep at all. The
-    sleep is observed through the fake `sleep` log on Linux; on
-    Windows Git's real sleep wins over the fake (MSYS2 prepends
-    /usr/bin to PATH), so there the wait is observed by wall time
-    instead - two real `sleep 1` calls take ~2 s - and a busy loop
-    would show neither;
+    sleep is observed through a `sleep` shell function the test
+    launcher installs before sourcing the tool: a function wins
+    over PATH lookup, so the shim is seen even on Windows, where
+    Git's real sleep.exe beats a fake `sleep` binary (MSYS2
+    prepends /usr/bin to PATH). The wait is proven by that log
+    alone - exactly two `sleep 1` calls - never by wall time:
+    slow polling can take over a second with no retry sleep at
+    all, and wall time would let a removed sleep pass (#13);
   * the ifname: taken from the matching `ip -o link` line, with a
     trailing `@if2` suffix cut off, and other interfaces in the
     output (or an uppercase MAC) do not confuse it;
@@ -34,12 +37,14 @@ phone. These checks pin the rules that matter:
 
 Run: python3 tools/test_sweet_usbnet.py
 Exit status is 0 when every check passes. No guest, no phone, no
-real network: fake `ip` / `nmcli` / `sudo` / `nc` / `sleep` on
-PATH, real `grep` / `awk` / `cut` / `tee` only. The tool itself
-is Linux-only (`ip`, `nmcli`, `sudo`), so this suite runs in
+real network: fake `ip` / `nmcli` / `sudo` / `nc` on PATH, a
+`sleep` shell function installed by the test launcher, real
+`grep` / `awk` / `cut` / `tee` only. The tool itself is
+Linux-only (`ip`, `nmcli`, `sudo`), so this suite runs in
 host-tools.yml on ubuntu-latest, not in the Windows workflow.
-It also passes under the Windows sweep, because the wait check
-does not depend on the fake `sleep` log alone (see check 1).
+It also passes under the Windows sweep: the launcher shim is a
+shell function, so it wins over /usr/bin/sleep.exe under Git
+Bash too (see check 1).
 """
 import ast
 import os
@@ -77,7 +82,11 @@ FAKE_IP = '''\
 after FAKE_IP_APPEAR_AFTER calls, and logs every invocation."""
 import os
 import sys
+import time
 
+delay = float(os.environ.get('FAKE_IP_DELAY') or 0)
+if delay:
+    time.sleep(delay)
 log = os.environ.get('FAKE_IP_LOG')
 if log:
     with open(log, 'a') as f:
@@ -113,11 +122,26 @@ sys.exit(0)
 '''
 
 
+def _sh_quote(path):
+    """Single-quote a path for a POSIX shell script."""
+    return "'" + path.replace("'", "'\\''") + "'"
+
+
+def _wait_proven(calls):
+    """The wait is proven only by the sleep-shim log: exactly two
+    `sleep 1` calls between the polls. Wall time is not proof:
+    slow subprocess startup or slow `ip` polling can take over a
+    second with no retry sleep at all, and would let a removed
+    sleep pass (#13)."""
+    return calls['sleep'] == [['1'], ['1']]
+
+
 class FakeNet:
     """A fake host network: bin/ holds ip, nmcli, sudo, nc, sleep."""
 
     def __init__(self, tmp, appear_after=0, line=PHONE_LINE,
-                 other=OTHER_LINE, nmcli_exit=0, nc_lines=NC_LINES):
+                 other=OTHER_LINE, nmcli_exit=0, nc_lines=NC_LINES,
+                 tool=None, ip_delay=0):
         self.tmp = tmp
         self.bindir = os.path.join(tmp, 'bin')
         os.makedirs(self.bindir)
@@ -140,6 +164,23 @@ class FakeNet:
         self.env['FAKE_IP_LINE'] = line
         self.env['FAKE_IP_OTHER'] = other
         self.env['FAKE_SLEEP_LOG'] = self.sleep_log
+        self.env['FAKE_IP_DELAY'] = str(ip_delay)
+        self.tool = tool or TOOL
+        # Launcher: install a `sleep` shell function that logs its
+        # arguments, then source the tool so the function is in
+        # scope. A function wins over PATH lookup, so this shim is
+        # observed even under Git Bash on Windows, where MSYS2
+        # prepends /usr/bin and the real sleep.exe beats a fake
+        # `sleep` binary on PATH. The shim logs and returns at
+        # once: the wait is proven by the log, not by wall time
+        # (#13). The tool is sourced, not executed, so the
+        # function stays visible to it.
+        self.launcher = os.path.join(tmp, 'launcher.sh')
+        with open(self.launcher, 'w') as f:
+            f.write('#!/bin/sh\n'
+                    'sleep() { printf "[\'%s\']\\n" "$*" >> '
+                    + _sh_quote(self.sleep_log) + '; }\n'
+                    '. ' + _sh_quote(self.tool) + ' "$@"\n')
         self.nmcli_exit = nmcli_exit
         self.nc_lines = nc_lines
 
@@ -167,7 +208,8 @@ class FakeNet:
                                            str(self.nmcli_exit)))
         self._write('sudo', _log_and_exit(self.sudo_log, '', '0'))
         self._write('nc', _log_and_exit(self.nc_log, self.nc_lines, '0'))
-        r = subprocess.run(['sh', TOOL] + args, capture_output=True,
+        r = subprocess.run(['sh', self.launcher] + args,
+                           capture_output=True,
                            text=True, env=self.env, timeout=30)
         return (r.returncode, r.stdout, r.stderr,
                 {'ip': self._calls(self.ip_log),
@@ -194,22 +236,16 @@ def main():
     try:
         # 1. a late interface: two absent polls, then it appears
         fake = FakeNet(os.path.join(tmp, 'late'), appear_after=2)
-        started = time.monotonic()
         rc, out, err, calls = fake.run([])
-        waited_s = time.monotonic() - started
-        # The wait is pinned two ways. On Linux the fake `sleep`
-        # logs each `sleep 1` between polls. On Windows the fake
-        # loses: Git's /usr/bin/sleep.exe wins because MSYS2
-        # prepends /usr/bin to PATH, so the log stays empty while
-        # the tool still waited - two real `sleep 1` calls, ~2 s
-        # wall time, same four `ip` polls. Either observation
-        # proves the tool waited; a busy loop shows neither.
-        slept = (calls['sleep'] == [['1'], ['1']]
-                 or (len(calls['ip']) == 4 and waited_s >= 1.0))
+        # The wait is pinned by the sleep-shim log alone: exactly
+        # two `sleep 1` calls between the four `ip` polls. Wall
+        # time is not proof - slow polling can take over a second
+        # with no retry sleep at all (#13).
         check('waits until the phone interface appears',
-              rc == 0 and len(calls['ip']) == 4 and slept,
+              rc == 0 and len(calls['ip']) == 4
+              and _wait_proven(calls),
               f"rc={rc} ip_calls={len(calls['ip'])} "
-              f"sleep={calls['sleep']} waited_s={waited_s:.2f}")
+              f"sleep={calls['sleep']}")
         fake.cleanup()
 
         # 2. an interface that is already there costs no sleep
@@ -355,6 +391,31 @@ def main():
               rc != 0 and 'No such file' in err,
               f"rc={rc} err={err.strip()!r}")
         fake.cleanup()
+
+        # 17. the wait check catches a tool with the retry sleep
+        # removed, even when slow polling takes over a second of
+        # wall time (the #13 false pass: the old wall-time
+        # disjunct let this through)
+        mutated = os.path.join(tmp, 'sweet-usbnet-nosleep.sh')
+        with open(TOOL) as f:
+            src = f.read()
+        if 'do sleep 1; done' not in src:
+            check('no-sleep tool is caught even when polls are slow',
+                  False, 'tool no longer contains "do sleep 1; done"')
+        else:
+            with open(mutated, 'w') as f:
+                f.write(src.replace('do sleep 1; done', 'do :; done'))
+            fake = FakeNet(os.path.join(tmp, 'nosleep'),
+                           appear_after=2, tool=mutated, ip_delay=0.55)
+            started = time.monotonic()
+            rc, out, err, calls = fake.run([])
+            waited_s = time.monotonic() - started
+            check('no-sleep tool is caught even when polls are slow',
+                  rc == 0 and len(calls['ip']) == 4
+                  and waited_s >= 1.0 and not _wait_proven(calls),
+                  f"rc={rc} ip_calls={len(calls['ip'])} "
+                  f"sleep={calls['sleep']} waited_s={waited_s:.2f}")
+            fake.cleanup()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
