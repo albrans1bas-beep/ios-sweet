@@ -26,9 +26,10 @@ end-to-end run of the keyboard against the real `sweet-keys.py` and a
 fake framed bridge end-to-end run of the Files panel against the real
 `sweetctl.py`).
 The v1.0 Windows window is still WinUI 3; the prototype proves the
-button-to-tool mapping, and the IPSW wizard (step 7) now has a design
-note (`docs/IPSW-WIZARD.md`) — its UI implementation is still open.
-This note records the decisions so the runner window can be built in
+button-to-tool mapping, and the IPSW wizard (step 7) is now wired into
+the prototype too (`tools/sweet-runner-ui.py` — "Wizard" button; the
+last open prototype step is closed, the WinUI 3 window still the
+v1.0 target). This note records the decisions so the runner window can be built in
 one pass once the host pieces exist.
 
 ## Problem
@@ -148,7 +149,13 @@ window is open). All settings live in the one JSON file
    `sweetctl clip-get --out FILE`). Guest side still unproven in a
    booted guest: whether a root daemon can write `UIPasteboard` /
    `/var/mobile/Media` (see `docs/CLIPBOARD-DRAGDROP.md`).
-7. IPSW wizard as the first-run screen.
+7. IPSW wizard as the first-run screen — done in the Tkinter
+prototype (`tools/sweet-runner-ui.py`, "Wizard" button): budget +
+QEMU / WSL2 / CI-image checks, path B download, six path-A steps
+with resume, and the handoff boot command. Two steps (dmg extract,
+DSC patch) have no standalone tool yet, so the wizard reports them
+as "no tool yet" — extracting them into tools/sweet-dmgs.py and
+tools/sweet-dsc-patch.py is the next piece.
 
 Each step ships with the CLI still working underneath it — the window must
 never become the only way to do something.
