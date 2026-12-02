@@ -44,11 +44,31 @@ OVERLAY_NAME = "rootfs-overlay.qcow2"
 
 
 def find_qemu_img(explicit=None):
+    """Locate qemu-img the way the rest of the tools do.
+
+    On Windows the official QEMU build installs to C:/Program Files/QEMU and
+    is often *not* on PATH, which made a real rollback impossible on the
+    user's machine while the tests still passed (they put a fake qemu-img on
+    PATH).  Try PATH in both spellings, then the usual install directories.
+    """
     if explicit:
         return explicit
-    exe = "qemu-img.exe" if os.name == "nt" else "qemu-img"
-    found = shutil.which(exe)
-    return found if found else exe
+    env = os.environ.get("QEMU_IMG")
+    if env:
+        return env
+    names = ("qemu-img.exe", "qemu-img") if os.name == "nt" else ("qemu-img",)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    if os.name == "nt":
+        for directory in ("C:/Program Files/QEMU",
+                          "C:/Program Files/qemu",
+                          "C:/Program Files (x86)/QEMU"):
+            candidate = os.path.join(directory, "qemu-img.exe")
+            if os.path.isfile(candidate):
+                return candidate
+    return names[0]
 
 
 def resolve_overlay(args):
