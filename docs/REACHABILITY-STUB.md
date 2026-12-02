@@ -7,9 +7,11 @@ in one rebuild.
 
 ## Current state (2026-12-02)
 
-- The guest has **no NIC at all**: `tools/qemu-sweet.py` attaches no
-  network device. Safari opens but stays blank, and any app that gates
-  on reachability waits on a query that can never be answered.
+- The guest has **no NIC by default**: `tools/qemu-sweet.py` attaches
+  no network device unless `--net` is passed (commit `825780cd`), and
+  the adapter binding is still unproven in a booted guest. Safari opens
+  but stays blank, and any app that gates on reachability waits on a
+  query that can never be answered.
 - `docs/VIRTIO-NET.md` is the real fix (approach 1): QEMU `usb-net` +
   `qemu-xhci` + user NAT so iOS's `AppleUSBEthernet` binds the adapter
   as `ue0`. If that binds, reachability answers itself and **no stub
@@ -17,9 +19,13 @@ in one rebuild.
 - This note is VIRTIO-NET approach 2, for the case where the adapter
   refuses to bind in a booted guest: make the guest *believe* it is
   online so UI flows stop hanging, and accept that real fetches fail.
-- W2 in `docs/PROGRESS.md`: virtio-net → `ue0` + host NAT is in
-  progress (design only); the reachability stub, battery/thermal/power
-  stubs and the silent audio sink are still open.
+- W2 in `docs/PROGRESS.md`: virtio-net has a design note
+  (`docs/VIRTIO-NET.md`) and the `--net` flag (`825780cd`), still
+  unproven in a booted guest; battery/thermal/power stubs
+  (`docs/BATTERY-THERMAL-STUBS.md`, `c31ba3e5`) and the silent audio
+  sink (`docs/SILENT-AUDIO.md`, `eb2c1059`) have design notes. This
+  stub is the last W2 design note; the remaining W2 work is proving
+  each one in a booted guest.
 
 ## How iOS decides "online"
 
