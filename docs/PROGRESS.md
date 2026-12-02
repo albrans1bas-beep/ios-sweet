@@ -6,7 +6,7 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3)
+**Last updated:** 2026-12-02 (LaunchServices pre-seed step, W3; PLT interception design note, S2; QEMU fork design note, S3; bridge framing in sweetctl, W8)
 **Overall:** 28% (24 of 87 tasks done, 40 in progress)
 
 ## Recent results
@@ -80,6 +80,7 @@
 | 2026-12-02 | Launcher UI design prepared (M3): `docs/LAUNCHER-UI.md` — one WinUI 3 window over the existing tools (display + transport bar + settings panel over `sweet-settings.py` + snapshots panel + log pane + one-click bundle export), drag-and-drop and clipboard gated on the `sweetbridge` helper, IPSW wizard reserved as the first-run screen, build order in 7 steps, stop rule that the window never re-implements a tool; every tool flag and subcommand name verified against the repo before push | doc `c5b3b8e5` |
 | 2026-12-02 | PLT-style interception design prepared (S2): `docs/PLT-INTERCEPTION.md` — translation-time hook keyed on the stub address (chosen over patching the PAC-signed symbol-pointer slot), stub table built from DSC symbol tables at fork start-up, per-function enable flag, order of work starting with `libm sin` + unit test; indirect calls and struct-by-value args out of scope for step 1 | doc `9adbabc2` |
 | 2026-12-02 | LaunchServices pre-seed step prepared (W3/M0): `tools/sweet-root-tweaks.py` gained `--ls-preseed` (approach B from `docs/LS-PRESEED.md`) — pre-creates the four kept apps' Data containers with the `MCMMetadataIdentifier` metadata plist, off by default until a booted guest proves `containermanagerd` accepts them; bundle ids read from each app's `Info.plist` (known ids as fallback), missing app warned/skipped, guest-created containers left alone, idempotent. Tested on a fake root (off by default, four containers with the right owners/modes, re-run a no-op, missing app, guest container, missing `Info.plist` fallback) | tool `1f90288f`; doc `f039c5f3` |
+| 2026-12-02 | Bridge framing prepared (W8 rung 2, checklist item 2): `tools/sweetctl.py` `bridge_call` now speaks the length-prefixed frames from `docs/GUEST-BRIDGE.md` (4-byte big-endian length + JSON header + payload, byte-scan split so binary payloads cannot break framing, 64 MiB guard); `install` streams the bundle in 64 KiB chunk frames with per-chunk sha256 and progress acks (120 s idle timeout), zipping `.app` directories to `<Name>.app.zip` first; new `ping` subcommand, and `launch`/`install` ping first and exit 2 only while the bridge does not answer. Tested locally against a fake framed bridge server (18 checks: ping/launch, small + 150 KiB multi-chunk installs reassembled byte-identical, directory zip contents, missing socket exit 2, old JSON-line server rejected, helper launch/chunk errors exit 1); the multi-chunk test caught a real bug (whole-frame UTF-8 decode broke on binary payloads), fixed with the byte scan. Still unproven in a booted guest: the helper (`sweetbridge.c`, checklist item 3) does not exist yet, so `launch`/`install` still exit 2 there | tool `a6fe1edb` |
 
 ---
 
@@ -227,7 +228,7 @@
 **Progress:**
 
 - [x] `sweetctl` host-side entry point (status, pause/resume, snapshots, shot, tap/swipe/long-press/back, type/key, logs, reset, settings)
-- [~] Guest bridge over virtio-console (guest-side helper answering the framed JSON protocol; design note `docs/GUEST-BRIDGE.md`, rung-2 checklist item 1 done: launcher `--bridge` attaches the channel)
+- [~] Guest bridge over virtio-console (guest-side helper answering the framed JSON protocol; design note `docs/GUEST-BRIDGE.md`, rung-2 checklist items 1–2 done: launcher `--bridge` attaches the channel, `sweetctl bridge_call` speaks length-prefixed frames with chunked `install` + `ping` subcommand; helper itself still open)
 - [ ] `sweetctl launch` / `install` end-to-end (needs the helper)
 - [~] Swift-for-Windows + SDK headers from the user's IPSW
 
