@@ -73,12 +73,13 @@
  *     -o sweetbridge tools/sweetbridge.c \
  *     -framework CoreFoundation -framework Foundation -lz
  *
- * Host test build (no iOS SDK needed; the bridge becomes a Unix socket
- * so the real `sweetctl.py` can talk to it, and launch/clipboard use
- * honest stubs — see SWEETBRIDGE_HOST_TEST below):
+ * Host test build (no iOS SDK needed; the bridge becomes a TCP
+ * loopback endpoint so the real `sweetctl.py` can talk to it, and
+ * launch/clipboard use honest stubs — see SWEETBRIDGE_HOST_TEST
+ * below):
  *   gcc -DSWEETBRIDGE_HOST_TEST -Wall -Wextra -O2 \
  *     -o /tmp/sweetbridge-test tools/sweetbridge.c -lz
- *   SWEETBRIDGE_TEST_ROOT=/tmp/sb-root ./sweetbridge-test /tmp/sb.sock
+ *   SWEETBRIDGE_TEST_ROOT=/tmp/sb-root ./sweetbridge-test tcp:127.0.0.1:0
  *
  * Stateless between commands: each frame is self-contained, the helper
  * keeps no session, so a killed channel loses at most one command and
@@ -88,7 +89,6 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -104,7 +104,9 @@
 
 #ifdef SWEETBRIDGE_HOST_TEST
 /* Host test build: no iOS frameworks, no virtio-console device. The
- * bridge is a Unix socket and file paths are rooted under
+ * bridge is a TCP loopback endpoint (tcp:host:port, issue #6 — the
+ * same wire sweetctl.py speaks on every host, so the host-test build
+ * runs on Windows too) and file paths are rooted under
  * SWEETBRIDGE_TEST_ROOT, so the real sweetctl.py can exercise the
  * whole wire protocol (ping / clip round-trip / chunked file-put /
  * chunked install) on a Linux host. launch answers an honest error
@@ -1483,11 +1485,11 @@ static void sb_serve(int fd)
 }
 
 /* ------------------------------------------------------------------ */
-/* Channel: the virtio-console port on the device, a Unix socket in    */
-/* the host test build.                                                */
+/* Channel: the virtio-console port on the device, a TCP loopback      */
+/* endpoint in the host test build.                                    */
 /* ------------------------------------------------------------------ */
 
-/* Device build only: the host test build uses a Unix socket instead. */
+/* Device build only: the host test build uses a TCP endpoint instead. */
 #ifndef SB_TEST
 static const char *sb_dev_candidates[] = {
     "/dev/org.sweet.bridge",
@@ -1531,27 +1533,52 @@ static int sb_open_device(const char *arg)
 #endif /* !SB_TEST */
 
 #ifdef SB_TEST
-static int sb_test_listen(const char *sock_path)
+/* Host-test listener: TCP loopback only (issue #6). Takes a
+ * 'tcp:host:port' endpoint; port 0 lets the OS pick, and the bound
+ * port is logged so the caller can find it. */
+static int sb_test_listen(const char *endpoint)
 {
     int s;
-    struct sockaddr_un addr;
+    struct sockaddr_in addr;
+    char host[64];
+    const char *colon;
+    long port;
 
-    unlink(sock_path);
-    s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (strncmp(endpoint, "tcp:", 4) != 0) {
+        sb_log("bridge endpoint must be tcp:host:port, got %s", endpoint);
+        return -1;
+    }
+    colon = strrchr(endpoint + 4, ':');
+    if (colon == NULL || (size_t)(colon - (endpoint + 4)) >= sizeof(host)) {
+        sb_log("bridge endpoint must be tcp:host:port, got %s", endpoint);
+        return -1;
+    }
+    memcpy(host, endpoint + 4, (size_t)(colon - (endpoint + 4)));
+    host[colon - (endpoint + 4)] = '\0';
+    port = strtol(colon + 1, NULL, 10);
+    if (port < 0 || port > 65535) {
+        sb_log("bridge endpoint must be tcp:host:port, got %s", endpoint);
+        return -1;
+    }
+    s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) {
         sb_log("socket: %s", strerror(errno));
         return -1;
     }
+    {
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    }
     memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    if (strlen(sock_path) >= sizeof(addr.sun_path)) {
-        sb_log("socket path too long");
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
+        sb_log("bad bridge host %s", host);
         close(s);
         return -1;
     }
-    strcpy(addr.sun_path, sock_path);
     if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        sb_log("bind %s: %s", sock_path, strerror(errno));
+        sb_log("bind %s: %s", endpoint, strerror(errno));
         close(s);
         return -1;
     }
@@ -1559,6 +1586,13 @@ static int sb_test_listen(const char *sock_path)
         sb_log("listen: %s", strerror(errno));
         close(s);
         return -1;
+    }
+    {
+        struct sockaddr_in bound;
+        socklen_t len = sizeof(bound);
+        if (getsockname(s, (struct sockaddr *)&bound, &len) == 0)
+            sb_log("listening on tcp:%s:%d", host,
+                   ntohs(bound.sin_port));
     }
     return s;
 }
@@ -1568,14 +1602,14 @@ int main(int argc, char **argv)
 {
 #ifdef SB_TEST
     const char *root = getenv("SWEETBRIDGE_TEST_ROOT");
-    const char *sock_path = argc > 1 ? argv[1] : "/tmp/sweetbridge.sock";
+    const char *endpoint = argc > 1 ? argv[1] : "tcp:127.0.0.1:0";
     int listener;
 
     if (root != NULL && *root != '\0')
         snprintf(g_root, sizeof(g_root), "%s", root);
-    sb_log("host test build: bridge socket %s, root %s",
-           sock_path, g_root[0] != '\0' ? g_root : "(device paths)");
-    listener = sb_test_listen(sock_path);
+    sb_log("host test build: bridge endpoint %s, root %s",
+           endpoint, g_root[0] != '\0' ? g_root : "(device paths)");
+    listener = sb_test_listen(endpoint);
     if (listener < 0)
         return 1;
     for (;;) {
