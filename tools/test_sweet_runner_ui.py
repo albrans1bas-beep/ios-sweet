@@ -151,10 +151,58 @@ try:
     root = ui.build_window(ui.RunnerModel(run=FakeRun({'status': 'status: running (running=True)\n'}), log=lambda l: None))
     root.update()
     title = root.title()
+    bar = root.winfo_children()[0]
+    texts = [w.cget('text') for w in bar.winfo_children()]
+    check('window has a Settings button', 'Settings' in texts)
     root.destroy()
     check('window builds with title Sweet Runner', title == 'Sweet Runner')
 except Exception as e:
     print('SKIP - window smoke test (no display):', type(e).__name__)
+
+# 13. Settings show parses the tool's JSON and passes --file.
+SETTINGS_JSON = ('{"ram_gib": 4, "smp": 2, "panel": "750x1334", '
+                 '"scale": 1.0, "tb_size": 4096, "gpu": false, '
+                 '"input": "both", "display": "sdl", '
+                 '"cpu": "cortex-a76"}\n')
+m, fake, logs = model({'show': SETTINGS_JSON}, settings_file='/tmp/s.json')
+shown = m.settings_show()
+check('settings show returns the parsed dict',
+      shown is not None and shown['smp'] == 2
+      and shown['panel'] == '750x1334')
+check('settings show calls sweet-settings.py --file FILE show',
+      'sweet-settings.py' in fake.cmds[0][-4]
+      and fake.cmds[0][-3:] == ['--file', '/tmp/s.json', 'show'])
+
+# 14. Settings show failure is honest, not a guess.
+m, fake, logs = model({'show': ''}, fail_on={'sweet-settings.py'})
+check('failed settings show returns None', m.settings_show() is None)
+m, fake, logs = model({'show': 'not json\n'})
+check('non-JSON settings show returns None', m.settings_show() is None)
+
+# 15. Settings set calls set KEY VALUE; a refused value returns False.
+m, fake, logs = model({'default': 'smp = 2\n'})
+ok, text = m.settings_set('smp', 2)
+check('settings set calls sweet-settings.py set KEY VALUE',
+      ok and text == 'smp = 2'
+      and fake.cmds[0][-3:] == ['set', 'smp', '2'])
+m, fake, logs = model({'default': 'smp: must be 1-8 vCPUs\n'},
+                      fail_on={'sweet-settings.py'})
+ok, _ = m.settings_set('smp', 99)
+check('failed settings set returns False and is logged',
+      ok is False and any('failed (exit 1)' in line for line in logs))
+
+# 16. Settings qemu-args joins the flags into one line.
+m, fake, logs = model({'qemu-args': '--smp\n2\n--panel\n750x1334\n'})
+check('settings qemu-args joins the flags into one line',
+      m.settings_qemu_args() == '--smp 2 --panel 750x1334')
+m, fake, logs = model({'qemu-args': ''}, fail_on={'sweet-settings.py'})
+check('failed qemu-args returns empty string',
+      m.settings_qemu_args() == '')
+
+# 17. Settings reset calls reset with no key (all defaults).
+m, fake, logs = model({'default': 'all settings reset to defaults\n'})
+check('settings reset calls sweet-settings.py reset',
+      m.settings_reset() is True and fake.cmds[0][-1] == 'reset')
 
 failed = [c for c in CHECKS if not c[1]]
 print(f'\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed')
