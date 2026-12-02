@@ -49,6 +49,11 @@ jobs:
     # mkiosroot.sh is a Linux flow (apfs-fuse + mkfs.hfsplus + loop mounts)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # The M0 gate job below resumes the snapshot this job saves; it reads
+    # these outputs, never the env vars (env does not cross jobs).
+    outputs:
+      snapshot_taken: ${{ steps.snapkey.outputs.snapshot_taken }}
+      snapshot_name: ${{ steps.snapkey.outputs.snapshot_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -521,6 +526,7 @@ jobs:
           fi
 
       - name: Snapshot artifact key
+        id: snapkey
         if: always() && !inputs.skip_smoke && env.SNAPSHOT_TAKEN == '1'
         run: |
           # #1: name the snapshot artifact by everything that decides
@@ -536,6 +542,8 @@ jobs:
             if ! qemu-img snapshot -l qemu-out/rootfs-overlay.qcow2 | grep -q 'resume1'; then
               echo "WARNING: resume1 not in the overlay -- snapshot artifact will NOT be published"
               echo "SNAPSHOT_TAKEN=" >> "$GITHUB_ENV"
+              echo "snapshot_taken=0" >> "$GITHUB_OUTPUT"
+              echo "snapshot_name=" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           else
@@ -554,6 +562,8 @@ jobs:
           echo "SNAP_NAME=$SNAP_NAME" >> "$GITHUB_ENV"
           echo "snapshot artifact: $SNAP_NAME"
           echo "  kernel=$KERNEL_SHA rootfs=$ROOTFS_SHA qemu=$QEMU_SHA payload=$PAYLOAD_SHA"
+          echo "snapshot_taken=1" >> "$GITHUB_OUTPUT"
+          echo "snapshot_name=$SNAP_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Metric gate
         if: always() && !inputs.skip_smoke
@@ -1062,5 +1072,170 @@ jobs:
         with:
           name: rootfs-logs
           path: stage-logs/
+          retention-days: 7
+          if-no-files-found: warn
+
+  # M0 gate (issue #1, W9): resume the snapshot the image job saved after
+  # unlock and prove the cold-launch chain on a fresh snapshot — tap
+  # Settings -> `exec Preferences` — then print "M0: PASS" / "M0: FAIL".
+  # It runs whenever a snapshot was published, even if the image job
+  # itself failed afterwards (hence `always()`), and only for the default
+  # system-QEMU path: a snapshot saved under qemu-vphone cannot be
+  # resumed by a different QEMU build, so the gate skips that input
+  # until it builds the same QEMU (future work, not a silent pass).
+  m0-gate:
+    needs: rootfs
+    if: always() && needs.rootfs.outputs.snapshot_taken == '1' && !inputs.qemu_vphone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free root disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/share/boost /usr/lib/jvm /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/go /opt/pipx
+          sudo docker image prune -af 2>/dev/null || true
+          df -h /
+
+      # The gate boots QEMU, it does not build an image: no apfs-fuse,
+      # hfsprogs or IPSW tools. qemu-utils is qemu-img (rebase the
+      # overlay); llvm is llvm-nm, which qemu-sweet.py uses for --kernel
+      # decoding.
+      - name: Deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-arm qemu-utils llvm
+
+      - name: Choose the big volume
+        run: |
+          sudo mkdir -p /mnt/heavy && sudo chown -R runner /mnt/heavy 2>/dev/null || true
+          # /mnt size varies across runner images: only trust it with room.
+          A=$(df -BG /mnt 2>/dev/null | awk 'NR==2{print $4}' | tr -d G)
+          if [ "${A:-0}" -ge 20 ]; then BIG=/mnt/heavy; else BIG=/home/runner/heavy; fi
+          mkdir -p "$BIG"
+          echo "BIG=$BIG" >> "$GITHUB_ENV"
+          echo "using $BIG"
+          df -h / /mnt
+
+      # --kernel only decodes the framebuffer text and powers
+      # --fail-on-panic; the boot itself runs the payload.bin the image
+      # job built, so a kernel-latest move mid-run cannot desync the
+      # guest from its snapshot.
+      - name: Fetch the latest kernel from the rolling release
+        run: |
+          mkdir -p kernel
+          gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
+          ls -la kernel
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # The snapshot artifact is named by the image job's outputs
+      # (kernel + rootfs + QEMU + payload shas) and fails loudly on no
+      # match, never falling back to a stale snapshot. rootfs-logs rides
+      # along for the payload.bin the image job built from this kernel.
+      - name: Download the snapshot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.rootfs.outputs.snapshot_name }}
+          path: gate-in/snapshot
+      - name: Download the image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-rootfs
+          path: gate-in/image
+      - name: Download the logs artifact (payload.bin)
+        uses: actions/download-artifact@v4
+        with:
+          name: rootfs-logs
+          path: gate-in/logs
+
+      - name: Rebase the overlay onto the downloaded image
+        run: |
+          ls -la gate-in/snapshot gate-in/image gate-in/logs | head -40
+          gunzip -c gate-in/image/rootfs.img.gz > "$BIG/rootfs.img"
+          ls -la "$BIG/rootfs.img"
+          # The overlay was created with the image job's $BIG as its
+          # backing file; point it at this runner's copy before QEMU
+          # opens it, or the resume fails on a missing backing file.
+          qemu-img rebase -b "$BIG/rootfs.img" gate-in/snapshot/rootfs-overlay.qcow2
+          qemu-img info gate-in/snapshot/rootfs-overlay.qcow2
+          qemu-img snapshot -l gate-in/snapshot/rootfs-overlay.qcow2
+          if ! qemu-img snapshot -l gate-in/snapshot/rootfs-overlay.qcow2 | grep -q 'resume1'; then
+            echo "M0: FAIL -- resume1 not in the downloaded overlay"
+            exit 1
+          fi
+
+      - name: M0 gate boot (resume from resume1, tap Settings)
+        run: |
+          mkdir -p gate-out
+          # qemu-sweet.py --resume looks for the overlay at
+          # <outdir>/rootfs-overlay.qcow2 and keeps it when it holds a
+          # snapshot, so the downloaded overlay goes there verbatim.
+          cp gate-in/snapshot/rootfs-overlay.qcow2 gate-out/rootfs-overlay.qcow2
+          ls -la gate-in/logs/payload.bin kernel/kernel.development.sweet
+          sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py gate-in/logs/payload.bin gate-out \
+            --secs 600 --snap-every 0 --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
+            --resume --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
+            --gpu --input both --smp 2 --bridge --fail-on-panic > gate-out/gate.log 2>&1 &
+          QPID=$!
+          # The snapshot was taken on the home screen after unlock, so
+          # the guest resumes already unlocked: wake, Home gesture,
+          # tap Settings — the same proven sequence as the smoke's tap
+          # drive, without the unlock swipe the snapshot already did.
+          for i in $(seq 1 60); do
+            grep -qE '^(tcp:127|unix:)' gate-out/mon.txt 2>/dev/null && break
+            sleep 2
+          done
+          if [ ! -f gate-out/mon.txt ]; then echo "no monitor endpoint; the gate cannot drive taps"; MON=""; else
+          MON="$(python3 -c 'print(open("gate-out/mon.txt").read().strip())')"
+          SOCK=$(sed -n 's/^unix://p' gate-out/mon.txt | head -1)
+          if [ -n "$SOCK" ]; then sudo chmod 0666 "$SOCK"; ls -l "$SOCK"; fi
+          fi
+          if [ -n "$MON" ]; then
+            echo "monitor: $MON"
+            sleep 30
+            python3 tools/sweet-latency.py --mon "$MON" --probe || true
+            python3 tools/sweet-input.py --mon "$MON" --outdir gate-out tap 562 1218 || true   # wake the display
+            sleep 5
+            python3 tools/sweet-input.py --mon "$MON" --outdir gate-out --steps 60 --ms 45 swipe 562 2380 562 400 || true
+            sleep 25
+            python3 tools/sweet-input.py --mon "$MON" --outdir gate-out tap 172 875 || true   # Settings
+            sleep 25
+            python3 tools/sweet-latency.py --mon "$MON" --probe || true
+          fi
+          GATE_RC=0
+          wait $QPID || GATE_RC=$?
+          tail -20 gate-out/gate.log
+          echo "gate qemu exit: $GATE_RC"
+          grep -E 'exec launchd|exec xpcproxy|panic' gate-out/fb.txt || true
+          python3 tools/sweetlog-extract.py gate-out/sweet_log_ring.bin gate-out/sweet_log_total.bin gate-sweetlog.txt
+          echo "--- M0 gate verdict (tools/sweet-app-check.py) ---"
+          if python3 tools/sweet-app-check.py gate-sweetlog.txt --app Preferences; then
+            echo "M0: PASS -- resume -> tap Settings -> exec Preferences on a fresh snapshot"
+          else
+            echo "M0: FAIL -- the resumed snapshot did not produce exec Preferences"
+            exit 1
+          fi
+
+      # The overlay itself (multi-GB) must never ride this artifact:
+      # only the gate log, framebuffer, result and ring dump.
+      - name: Stage gate logs
+        if: always()
+        run: |
+          mkdir -p gate-logs
+          cp gate-out/gate.log gate-out/fb.png gate-out/fb.txt gate-out/result.json \
+            gate-out/serial.txt gate-out/sweet_log_ring.bin gate-out/sweet_log_total.bin \
+            gate-sweetlog.txt gate-logs/ 2>/dev/null || true
+          ls -la gate-logs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-gate-logs
+          path: gate-logs/
           retention-days: 7
           if-no-files-found: warn
