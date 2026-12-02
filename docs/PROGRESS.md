@@ -6,8 +6,8 @@
 >
 > Legend: `[x]` done · `[~]` in progress · `[ ]` planned · `[!]` blocked
 
-**Last updated:** 2026-12-02 (Display path design prepared; restored rows lost to a parallel push)
-**Overall:** 26% (21 of 82 tasks done, 31 in progress)
+**Last updated:** 2026-12-02 (Soak report tool prepared)
+**Overall:** 26% (21 of 82 tasks done, 32 in progress)
 
 ## Recent results
 
@@ -61,6 +61,7 @@
 | 2026-12-02 | Quick start doc prepared (W10/M3): `docs/QUICKSTART.md` — the QEMU Sweet Runner recipe as steps (kernel + root image from CI, pack the payload, boot with `--overlay` + `--display egl-headless --gpu`, watch, unlock swipe, type, screenshot, resume/snapshot control); every command verified against the repo tools before push. Also restores rows and checkbox states lost when a parallel PROGRESS.md push overwrote a newer base (sweet-shot, on-screen keyboard, PGO root cause) | commit `cb213dbe` |
 | 2026-12-02 | PGO build green (S1): run `46793928673` (head `861b57cd`) SUCCESS — first green PGO build after four failures; stage 1, training, stage 2, smoke check and measure all passed, confirming the `-Wno-error=missing-profile` root-cause fix | run `46793928673` |
 | 2026-12-02 | Artifact storage quota fixed (W9): repo held 42.61 GiB, seven ~5.9 GiB `ios-rootfs` images from Nov 29; the rootfs-logs upload failed silently (`continue-on-error: true`), so runs `46771187791` / `46771389383` produced no screenshots or metrics. New `tools/sweet-artifact-prune.py` (dry-run default, keeps the newest image, prunes `rootfs-logs` older than 7 d, never touches xnu-kernel/buildtree) deleted the 6 superseded images, freeing 34.80 GiB; storage now 7.82 GiB. If the next rootfs run still uploads no logs, prune xnu-kernel/buildtree next | tool `7d7ddefc`; deleted artifacts `15332053946`, `15330176341`, `15328136074`, `15325216839`, `15322744555`, `15321264126` |
+| 2026-12-02 | Soak report tool prepared (W9): `tools/sweet-soak-report.py` judges a nightly soak against PLAN-V2 R8 — panic lines, HFS+ damage lines, daemon-spiral restarts (≥5 per service or ≥20 total), and coverage (soak_s ≥ 3600 s from metrics.json); --json for CI, exit 0 pass / 1 fail / 2 input error. Tested locally on stubbed logs (clean pass, panic/HFS/spiral/short-soak all fail correctly, missing file and bad metrics JSON exit 2) | commit `bdf71364` |
 | 2026-12-02 | Display path design prepared (W4): `docs/DISPLAY-PATH.md` — the guest draws into a fixed RAM framebuffer at `0x9c000000` (1125x2436 BGRA, ~11 MB/frame), so QEMU's own display cannot show it until a QEMU-side RAM-framebuffer console exists in the `ios-sweet-qemu` fork; recommended route is that console, guest virtio-gpu driver deferred to S3-adjacent work, mitigations (750x1334 panel, RGB565, 30 fps cap) meanwhile; the display console must stay because QMP pointer input routes through it | commit `dba20c2b` |
 
 ---
@@ -212,7 +213,7 @@
 - [x] Patch-marker guard (a skipped patch can no longer ship)
 - [~] Unlock → tap → assert app exec
 - [~] Metric gates (fail on >20 % regression)
-- [ ] Nightly 60-min soak
+- [~] Nightly 60-min soak
 
 ---
 
@@ -233,6 +234,6 @@
 | W5 Input & UX | 2 | 3 | 6 | 33% |
 | W6 Builder & installer | 1 | 2 | 5 | 20% |
 | W7 Observability & recovery | 2 | 3 | 5 | 40% |
-| W9 QA / CI | 3 | 2 | 6 | 50% |
-| **TOTAL** | 21 | 31 | 82 | **26%** |
+| W9 QA / CI | 3 | 3 | 6 | 50% |
+| **TOTAL** | 21 | 32 | 82 | **26%** |
 <!-- progress:end -->
