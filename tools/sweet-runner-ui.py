@@ -356,7 +356,20 @@ class RunnerModel:
                      'not found next to the tools')
 
     def _run(self, cmd):
-        p = subprocess.run(cmd, encoding='utf-8', errors='replace', capture_output=True, text=True)
+        # Every child pipe is decoded below as UTF-8, but a Windows
+        # Python child with a redirected stdout defaults to the ANSI
+        # code page (cp1252), so a non-ASCII snapshot name came back
+        # mojibake (issue #40: cafe became caf + U+FFFD, and the UI
+        # then used the corrupt string as the snapshot identifier).
+        # Pin the child's stdio to UTF-8 so the bytes match the
+        # decode. This is inert for the non-Python children that also
+        # run through here (qemu, wsl), which ignore the variable,
+        # and it only touches the child's environment, never the
+        # parent's.
+        env = dict(os.environ)
+        env['PYTHONIOENCODING'] = 'utf-8'
+        p = subprocess.run(cmd, encoding='utf-8', errors='replace',
+                           capture_output=True, text=True, env=env)
         return p.returncode, p.stdout, p.stderr
 
     def _base(self, name):
