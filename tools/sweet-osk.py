@@ -166,7 +166,7 @@ class KeyPipe:
             return True
         try:
             self.proc = subprocess.Popen(
-                self.cmd, stdin=subprocess.PIPE, text=True, bufsize=1)
+                self.cmd, encoding='utf-8', errors='replace', stdin=subprocess.PIPE, text=True, bufsize=1)
         except OSError as e:
             self.error = f'cannot start {" ".join(self.cmd)}: {e}'
             return False

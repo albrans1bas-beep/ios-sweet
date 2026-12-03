@@ -132,12 +132,12 @@ def check(name, cond, extra=""):
 
 
 def run(args, cwd):
-    return subprocess.run([sys.executable, TOOL] + args, cwd=cwd,
+    return subprocess.run([sys.executable, TOOL] + args, encoding='utf-8', errors='replace', cwd=cwd,
                           capture_output=True, text=True, timeout=60)
 
 
 def run_cc(args, cwd):
-    return subprocess.run([CC] + args, cwd=cwd,
+    return subprocess.run([CC] + args, encoding='utf-8', errors='replace', cwd=cwd,
                           capture_output=True, text=True, timeout=120)
 
 
@@ -275,7 +275,7 @@ def test_generated_compiles(tmp):
     r = run_cc(["-I" + tmp, drv_c, obj, "-lm", "-lz", "-o", drv], tmp)
     check("driver links against generated stubs",
           r.returncode == 0, r.stderr)
-    r = subprocess.run([drv], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([drv], encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
     check("driver runs: sin/cos/crc32/compress round-trip identical",
           r.returncode == 0 and "DRIVER OK" in r.stdout,
           "exit %d stdout %r stderr %r"

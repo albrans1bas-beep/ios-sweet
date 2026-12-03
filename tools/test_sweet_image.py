@@ -354,7 +354,7 @@ def main():
 
     # 21: --help
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True, timeout=60)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
     check('--help exits 0', r.returncode == 0, f'rc={r.returncode}')
 
     ok = sum(1 for _, p in results if p)

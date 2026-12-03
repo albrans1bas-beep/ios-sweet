@@ -123,7 +123,7 @@ def run_gen(spec, fake_text=None, precreate_patches=True):
         f.write(rewritten)
     if precreate_patches:
         os.makedirs(os.path.join(tmp, 'xnu', 'patches'))
-    r = subprocess.run([sys.executable, gen_copy], cwd=tmp,
+    r = subprocess.run([sys.executable, gen_copy], encoding='utf-8', errors='replace', cwd=tmp,
                        capture_output=True, text=True, timeout=30)
     patch_path = os.path.join(tmp, 'xnu', 'patches', patch_name)
     patch_text = None
@@ -193,7 +193,7 @@ def main():
     with open(gen_copy, 'w', encoding='utf-8') as f:
         f.write(gen_text.replace(
             "'D:/ios/buildtree/xnu/osfmk/ipc/ipc_kmsg.c'", repr(missing)))
-    r = subprocess.run([sys.executable, gen_copy], cwd=tmp,
+    r = subprocess.run([sys.executable, gen_copy], encoding='utf-8', errors='replace', cwd=tmp,
                        capture_output=True, text=True, timeout=30)
     check('0096 missing source file exits 1 with one line, no traceback',
           r.returncode == 1 and 'Traceback' not in r.stderr
@@ -269,7 +269,7 @@ def main():
     with open(gen_copy, 'w', encoding='utf-8') as f:
         f.write(gen_text.replace(
             "'D:/ios/buildtree/xnu/bsd/dev/sweet_virtio.c'", repr(missing)))
-    r = subprocess.run([sys.executable, gen_copy], cwd=tmp,
+    r = subprocess.run([sys.executable, gen_copy], encoding='utf-8', errors='replace', cwd=tmp,
                        capture_output=True, text=True, timeout=30)
     check('0097 missing source file exits 1 with one line, no traceback',
           r.returncode == 1 and 'Traceback' not in r.stderr

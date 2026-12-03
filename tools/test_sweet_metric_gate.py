@@ -37,7 +37,7 @@ def run_gate(payload):
     with open(cur, 'w', encoding='utf-8') as f:
         json.dump(payload, f)
     r = subprocess.run([sys.executable, GATE, '--current', cur, '--baseline', BASELINE],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 

@@ -432,7 +432,7 @@ def check_qemu_img():
     misreport a missing qemu-img as '--resume: holds no snapshot'."""
     try:
         r = subprocess.run([find_qemu_img(), '--version'],
-                           capture_output=True, text=True, timeout=30)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=30)
     except OSError:
         hint = ('QEMU install (qemu-img ships with it)'
                 if os.name == 'nt' else 'apt install qemu-utils')
@@ -472,7 +472,7 @@ def newest_snapshot(image):
     """
     try:
         r = subprocess.run([find_qemu_img(), 'snapshot', '-l', image],
-                           capture_output=True, text=True)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True)
     except OSError:
         return None
     if r.returncode != 0:
@@ -638,7 +638,7 @@ def main():
     if a.kernel:
         nm = shutil.which('llvm-nm')
         if nm:
-            for line in subprocess.check_output([nm, '--defined-only', a.kernel], text=True).splitlines():
+            for line in subprocess.check_output([nm, '--defined-only', a.kernel], encoding='utf-8', errors='replace', text=True).splitlines():
                 parts = line.split()
                 if len(parts) >= 3:
                     symbols[parts[-1]] = int(parts[0], 16)

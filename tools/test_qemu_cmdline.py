@@ -86,7 +86,7 @@ def main():
         # QEMU keeps running when the arguments are good, so a timeout is the
         # PASS case: the driver name parsed and the machine started.
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=12,
+            r = subprocess.run(cmd, encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=12,
                                cwd=tmp, input='')
             out = (r.stdout or '') + (r.stderr or '')
         except subprocess.TimeoutExpired as e:

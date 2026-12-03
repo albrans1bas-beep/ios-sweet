@@ -85,7 +85,7 @@ def run_ctl(ctl, tmp, *args, mon=None, bridge=None, env_extra=None):
     env['SWEET_FAKE_EXIT'] = '0'
     if env_extra:
         env.update(env_extra)
-    return subprocess.run(cmd, capture_output=True, text=True,
+    return subprocess.run(cmd, encoding='utf-8', errors='replace', capture_output=True, text=True,
                           timeout=30, env=env)
 
 

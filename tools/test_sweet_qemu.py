@@ -148,7 +148,7 @@ def run_launcher(tmp, fake, extra, outname='out', secs='1'):
         fh.write(fake_payload())
     outdir = os.path.join(tmp, outname)
     r = subprocess.run([sys.executable, TOOL, payload, outdir, '--secs', secs] + extra,
-                       capture_output=True, text=True, env=fake.env, timeout=120)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True, env=fake.env, timeout=120)
     return r, outdir
 
 

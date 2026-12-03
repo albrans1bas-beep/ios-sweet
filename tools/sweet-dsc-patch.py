@@ -180,7 +180,7 @@ def patch_cache_dir(cache_dir, vaddrs, mode="patch"):
 
 
 def run_cmd(argv):
-    r = subprocess.run(argv, capture_output=True, text=True)
+    r = subprocess.run(argv, encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 

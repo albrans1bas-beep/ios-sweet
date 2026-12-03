@@ -231,13 +231,13 @@ def main():
         plain = os.path.join(d, 'plain.adt')
         open(plain, 'wb').write(blob)
         r = subprocess.run([sys.executable, ADT, 'dump', plain],
-                           capture_output=True, text=True, cwd=d)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, cwd=d)
         check('CLI dump prints the tree and exits 0',
               r.returncode == 0 and 'root {' in r.stdout
               and 'three' in r.stdout,
               f'rc={r.returncode}, stderr={r.stderr[:120]}')
         r = subprocess.run([sys.executable, ADT, 'dump', plain, '--hex'],
-                           capture_output=True, text=True, cwd=d)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, cwd=d)
         check('CLI dump --hex prints the u32 in angle brackets',
               r.returncode == 0 and '<0x1>' in r.stdout,
               f'rc={r.returncode}, stderr={r.stderr[:120]}')
@@ -245,20 +245,20 @@ def main():
         open(wrapped, 'wb').write(fake_im4p(b'PAYLOAD-BYTES'))
         unwrapped = os.path.join(d, 'out.adt')
         r = subprocess.run([sys.executable, ADT, 'unwrap', wrapped, unwrapped],
-                           capture_output=True, text=True, cwd=d)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, cwd=d)
         check('CLI unwrap writes the raw IM4P payload and exits 0',
               r.returncode == 0 and os.path.exists(unwrapped)
               and open(unwrapped, 'rb').read() == b'PAYLOAD-BYTES',
               f'rc={r.returncode}, stderr={r.stderr[:120]}')
         copied = os.path.join(d, 'copy.adt')
         r = subprocess.run([sys.executable, ADT, 'unwrap', plain, copied],
-                           capture_output=True, text=True, cwd=d)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, cwd=d)
         check('CLI unwrap of a plain ADT copies the bytes through',
               r.returncode == 0 and os.path.exists(copied)
               and open(copied, 'rb').read() == blob,
               f'rc={r.returncode}, stderr={r.stderr[:120]}')
         r = subprocess.run([sys.executable, ADT, 'dump', os.path.join(d, 'nope.adt')],
-                           capture_output=True, text=True, cwd=d)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, cwd=d)
         check('CLI dump of a missing file exits nonzero',
               r.returncode != 0, f'rc={r.returncode}')
 

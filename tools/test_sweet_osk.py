@@ -344,7 +344,7 @@ def test_panel(mod):
 def test_help(mod):
     r = subprocess.run([sys.executable,
                         os.path.join(HERE, "sweet-osk.py"), "--help"],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     check("--help exits 0 without opening a window", r.returncode == 0,
           r.stderr[:200])
     check("--help names the on-screen keyboard",

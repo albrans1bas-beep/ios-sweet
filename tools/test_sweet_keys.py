@@ -285,7 +285,7 @@ class FakeQMP:
 def run_cli(stage, args, cwd, stdin=None):
     return subprocess.run([sys.executable,
                            os.path.join(stage, "sweet-keys.py")] + args,
-                          cwd=cwd, capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', cwd=cwd, capture_output=True, text=True,
                           timeout=60, input=stdin)
 
 
@@ -369,7 +369,7 @@ def test_no_af_unix(tmp):
     # parts so this check does not trip on its own source, and the
     # check name stays free of it for the same reason.
     needle = "socket." + "AF_UNIX"
-    src = open(os.path.abspath(__file__)).read()
+    src = open(os.path.abspath(__file__), encoding="utf-8").read()
     check("fake QMP server is TCP loopback, not a unix socket",
           needle not in src)
 

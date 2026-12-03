@@ -47,7 +47,12 @@ results = []
 
 def check(name, ok, detail=''):
     results.append((name, ok))
-    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+    line = (f'{"PASS" if ok else "FAIL"} - {name}'
+            + (f'  [{detail}]' if detail else ''))
+    # A detail can hold the U+FFFD the decoder emits for invalid UTF-8,
+    # and on Windows this suite's own stdout is cp1252, which cannot
+    # encode it (issue #15). Escape non-ASCII so every verdict prints.
+    print(line.encode('ascii', 'backslashreplace').decode('ascii'))
 
 
 def write(tmp, name, text):
@@ -59,7 +64,7 @@ def write(tmp, name, text):
 
 def run_cli(args, stdin_text=None):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=60,
+                          encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60,
                           input=stdin_text)
 
 

@@ -138,12 +138,12 @@ def run_tool(fake, report, use_file=False):
         args.append(path)
         stdin_text = None
         try:
-            r = subprocess.run(args, input=stdin_text, capture_output=True,
+            r = subprocess.run(args, encoding='utf-8', errors='replace', input=stdin_text, capture_output=True,
                                text=True, env=fake.env)
         finally:
             os.remove(path)
     else:
-        r = subprocess.run(args, input=stdin_text, capture_output=True,
+        r = subprocess.run(args, encoding='utf-8', errors='replace', input=stdin_text, capture_output=True,
                            text=True, env=fake.env)
     return r.returncode, r.stdout, r.stderr, fake.calls()
 
@@ -294,7 +294,7 @@ def main():
               f'out={out!r}')
 
         # 20. no arguments exits nonzero
-        r = subprocess.run([sys.executable, TOOL], capture_output=True,
+        r = subprocess.run([sys.executable, TOOL], encoding='utf-8', errors='replace', capture_output=True,
                            text=True, env=fake.env)
         check('no arguments exits nonzero', r.returncode != 0,
               f'rc={r.returncode}')
@@ -302,7 +302,7 @@ def main():
         # 21. a missing report file exits nonzero
         r = subprocess.run([sys.executable, TOOL, CACHE, ROOT,
                             '/nonexistent/report.txt'],
-                           capture_output=True, text=True, env=fake.env)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, env=fake.env)
         check('missing report file exits nonzero', r.returncode != 0,
               f'rc={r.returncode}')
 

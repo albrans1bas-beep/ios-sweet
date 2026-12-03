@@ -153,7 +153,7 @@ class FakePhone:
         self.env['STUB_LOG_ARGV'] = self.handoff
 
     def run(self, args):
-        p = subprocess.run([self.script] + args, env=self.env,
+        p = subprocess.run([self.script] + args, encoding='utf-8', errors='replace', env=self.env,
                            capture_output=True, text=True, timeout=30)
         return p.returncode, p.stdout, p.stderr
 

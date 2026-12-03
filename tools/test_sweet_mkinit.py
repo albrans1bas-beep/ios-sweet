@@ -84,7 +84,7 @@ def check(name, ok, detail=''):
 
 def run_cli(args):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=60)
+                          encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
 
 
 def fake_object(code=CODE, start=0, extra=(), with_text=True, with_symtab=True,

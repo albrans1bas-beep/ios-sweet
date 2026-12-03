@@ -318,7 +318,7 @@ def test_input_call_errors(tmp):
 def run_cli(stage, args, cwd):
     return subprocess.run([sys.executable,
                            os.path.join(stage, "sweet-view.py")] + args,
-                          cwd=cwd, capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', cwd=cwd, capture_output=True, text=True,
                           timeout=60)
 
 

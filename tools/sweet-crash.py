@@ -40,7 +40,7 @@ def a2s(cache, addr):
     argv = ['ipsw', 'dyld', 'a2s', cache, hex(addr)]
     if os.name == 'nt':
         argv = _windows_batch(argv)
-    r = subprocess.run(argv, capture_output=True, text=True)
+    r = subprocess.run(argv, encoding='utf-8', errors='replace', capture_output=True, text=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith('0x')]
     return lines[-1].split(': ', 1)[1] if lines else '?'
 

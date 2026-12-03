@@ -76,7 +76,7 @@ def run_tool(rundir, out_name='log-bundle.zip'):
     out_path = os.path.join(tempfile.mkdtemp(), out_name)
     r = subprocess.run([sys.executable, TOOL, '--rundir', rundir,
                         '--out', out_path],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout, r.stderr, out_path
 
 
@@ -295,7 +295,7 @@ def main():
 
     # 20. --help exits 0
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     check('--help exits 0', r.returncode == 0 and 'rundir' in r.stdout,
           f'rc={r.returncode}')
 
@@ -305,11 +305,11 @@ def main():
     out_dir = tempfile.mkdtemp()
     out_path = os.path.join(out_dir, 'log-bundle.zip')
     r1 = subprocess.run([sys.executable, TOOL, '--rundir', rundir,
-                         '--out', out_path], capture_output=True, text=True)
+                         '--out', out_path], encoding='utf-8', errors='replace', capture_output=True, text=True)
     with open(os.path.join(rundir, 'qemu.log'), 'wb') as f:
         f.write(b'second\n')
     r2 = subprocess.run([sys.executable, TOOL, '--rundir', rundir,
-                         '--out', out_path], capture_output=True, text=True)
+                         '--out', out_path], encoding='utf-8', errors='replace', capture_output=True, text=True)
     names, contents = read_zip(out_path)
     check('re-running overwrites the old zip',
           r1.returncode == 0 and r2.returncode == 0

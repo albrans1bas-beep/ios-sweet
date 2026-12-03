@@ -254,7 +254,7 @@ def run_ctl(tmp, *args, bridge=None):
     if bridge:
         cmd += ['--bridge', bridge]
     cmd += list(args)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    return subprocess.run(cmd, encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=30)
 
 
 def main():
@@ -567,7 +567,7 @@ def main():
             build = subprocess.run(
                 [gcc, '-DSWEETBRIDGE_HOST_TEST', '-Wall', '-Wextra', '-O2',
                  '-o', sb_bin, sb_c, '-lz'],
-                capture_output=True, text=True, timeout=120)
+                encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=120)
             check('sweetbridge.c host-test build compiles',
                   build.returncode == 0, build.stderr.strip()[-300:])
             if build.returncode == 0:

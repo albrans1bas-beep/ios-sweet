@@ -41,7 +41,7 @@ def run(payload, outdir, argv, env_extra=None):
     if env_extra:
         env.update(env_extra)
     r = subprocess.run([sys.executable, LAUNCHER, payload, outdir] + argv,
-                       capture_output=True, text=True, env=env)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True, env=env)
     argv_file = os.path.join(os.path.dirname(FAKE_QEMU), 'fake-qemu.argv')
     recorded = open(argv_file).read() if os.path.exists(argv_file) else ''
     if os.path.exists(argv_file):

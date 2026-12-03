@@ -47,7 +47,7 @@ def check(name, ok, detail=''):
 
 def run_cli(args):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=30)
+                          encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=30)
 
 
 class FakeQmp(threading.Thread):

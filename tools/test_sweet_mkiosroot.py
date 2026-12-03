@@ -123,7 +123,7 @@ def run_script(script, args, cwd):
     bash = find_bash() or 'bash'
     try:
         proc = subprocess.run(
-            [bash, os.path.basename(script)] + args, cwd=cwd,
+            [bash, os.path.basename(script)] + args, encoding='utf-8', errors='replace', cwd=cwd,
             stdin=subprocess.DEVNULL, capture_output=True,
             text=True, timeout=30)
         return proc.returncode, proc.stdout, proc.stderr

@@ -94,7 +94,12 @@ results = []
 
 def check(name, ok, detail=''):
     results.append((name, ok))
-    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+    line = (f'{"PASS" if ok else "FAIL"} - {name}'
+            + (f'  [{detail}]' if detail else ''))
+    # A detail can hold the U+FFFD the decoder emits for invalid UTF-8,
+    # and on Windows this suite's own stdout is cp1252, which cannot
+    # encode it (issue #15). Escape non-ASCII so every verdict prints.
+    print(line.encode('ascii', 'backslashreplace').decode('ascii'))
 
 
 class FakeQemuImg:
@@ -185,7 +190,7 @@ def run_tool(fake, argv, mode='ok', env_extra=None):
     if env_extra:
         env.update(env_extra)
     r = subprocess.run([sys.executable, TOOL, *argv],
-                       capture_output=True, text=True, env=env)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True, env=env)
     return r.returncode, r.stdout, r.stderr, fake.calls()
 
 
@@ -393,7 +398,7 @@ def main():
         env['PATH'] = tempfile.mkdtemp()  # empty dir: nothing to find
         fake.reset('ok')
         r = subprocess.run([sys.executable, TOOL, '--rundir', rundir, 'list'],
-                           capture_output=True, text=True, env=env)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True, env=env)
         check('no qemu-img on PATH exits 1',
               r.returncode == 1 and 'qemu-img not found on PATH' in r.stderr,
               f'rc={r.returncode} err={r.stderr.strip()!r}')
@@ -417,7 +422,7 @@ def main():
 
         # 24. --help exits 0
         r = subprocess.run([sys.executable, TOOL, '--help'],
-                           capture_output=True, text=True)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True)
         check('--help exits 0', r.returncode == 0 and 'rundir' in r.stdout,
               f'rc={r.returncode}')
     finally:

@@ -297,7 +297,7 @@ def test_grab_qmp_closed(tmp):
 def run_cli(stage, args, cwd):
     return subprocess.run([sys.executable,
                            os.path.join(stage, "sweet-shot.py")] + args,
-                          cwd=cwd, capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', cwd=cwd, capture_output=True, text=True,
                           timeout=60)
 
 

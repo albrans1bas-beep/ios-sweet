@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Suite-hygiene checks for tools/ (issues #15, #17, #23, #24, #26, #29).
+
+The rule: every subprocess call in tools/ that produces text passes
+encoding='utf-8', errors='replace'. Without it, text=True decodes the
+child's output with the machine ANSI code page (cp1252 on the product
+OS), which mojibakes non-ASCII output and raises UnicodeDecodeError
+on bytes cp1252 does not define. The same code is correct on Linux
+and in ubuntu CI, which is why it only bites Windows.
+
+This suite pins the rule statically, the same shape as the metric
+gate: the failure mode is "unknown decodes as fine", so the rule has
+to be checkable without running anything.
+
+One file is exempt by design: tools/test-guest-m0.py is the user's
+file under the work split on issue #1, and it still has one bare
+text=True call (line 50). The exemption is pinned by a check below,
+so a second exempt file cannot hide behind it.
+
+Run: python tools/test_sweet_suite_hygiene.py
+Exit status is 0 when every check passes.
+"""
+import ast
+import os
+import pathlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CALLS = ("run", "check_output", "check_call", "Popen", "call")
+EXEMPT = {"test-guest-m0.py"}  # the user's file; see the docstring
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, ok))
+    print(f"{'PASS' if ok else 'FAIL'} - {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def text_calls_without_encoding(path):
+    """Line numbers of text-producing subprocess calls with no encoding=."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    bad = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if name not in CALLS:
+            continue
+        kw = {k.arg for k in node.keywords if k.arg}
+        if ("text" in kw or "universal_newlines" in kw) and "encoding" not in kw:
+            bad.append(node.lineno)
+    return bad
+
+
+def non_utf8_encodings(path):
+    """Text-producing calls whose encoding= is not utf-8."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    bad = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if name not in CALLS:
+            continue
+        kw = {k.arg: k.value for k in node.keywords if k.arg}
+        if ("text" in kw or "universal_newlines" in kw) and "encoding" in kw:
+            value = kw["encoding"]
+            if not (isinstance(value, ast.Constant) and value.value == "utf-8"):
+                bad.append(node.lineno)
+    return bad
+
+
+def main():
+    scanned = sorted(pathlib.Path(HERE).glob("*.py"))
+
+    # 1. No text-producing subprocess call without an explicit encoding.
+    offenders = {}
+    for p in scanned:
+        if p.name in EXEMPT:
+            continue
+        lines = text_calls_without_encoding(p)
+        if lines:
+            offenders[p.name] = lines
+    check("no text=True without encoding= in tools/ (locale decode)",
+          not offenders, f"offenders={offenders}" if offenders else "")
+
+    # 2. Every explicit encoding on a text call is utf-8.
+    wrong = {}
+    for p in scanned:
+        lines = non_utf8_encodings(p)
+        if lines:
+            wrong[p.name] = lines
+    check("every text-call encoding= is utf-8",
+          not wrong, f"non-utf-8={wrong}" if wrong else "")
+
+    # 3. The exemption list is exactly the user's file, nothing else.
+    check("the only exempt file is test-guest-m0.py",
+          EXEMPT == {"test-guest-m0.py"}, f"exempt={sorted(EXEMPT)}")
+
+    # 4. Positive control: the detector flags a bare text=True call.
+    snippet = "import subprocess\nsubprocess.run(['x'], text=True)\n"
+    tree = ast.parse(snippet)
+    flagged = [n.lineno for n in ast.walk(tree)
+               if isinstance(n, ast.Call)
+               and "text" in {k.arg for k in n.keywords if k.arg}
+               and "encoding" not in {k.arg for k in n.keywords if k.arg}]
+    check("detector flags a bare text=True call (not vacuous)",
+          flagged == [2], f"flagged={flagged}")
+
+    # 5. Negative control: the detector passes an encoded call.
+    snippet = ("import subprocess\n"
+               "subprocess.run(['x'], encoding='utf-8', "
+               "errors='replace', text=True)\n")
+    tree = ast.parse(snippet)
+    flagged = [n.lineno for n in ast.walk(tree)
+               if isinstance(n, ast.Call)
+               and "text" in {k.arg for k in n.keywords if k.arg}
+               and "encoding" not in {k.arg for k in n.keywords if k.arg}]
+    check("detector passes an encoded text=True call",
+          flagged == [], f"flagged={flagged}")
+
+    ok = sum(1 for _, p in results if p)
+    print(f"\n{ok}/{len(results)} checks passed")
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

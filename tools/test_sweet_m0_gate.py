@@ -233,7 +233,7 @@ def _probe_runs(exe, env):
     would otherwise wait on it.
     """
     try:
-        r = subprocess.run([exe], stdin=subprocess.DEVNULL,
+        r = subprocess.run([exe], encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, env=env,
                            timeout=10)
     except OSError:
@@ -262,7 +262,7 @@ def run_resume(tmp, fake, snapshots='resume1'):
     r = subprocess.run(
         [sys.executable, LAUNCHER, payload, outdir, '--secs', '1',
          '--disk', base, '--overlay', '--resume'],
-        capture_output=True, text=True, env=fake.env, timeout=60)
+        encoding='utf-8', errors='replace', capture_output=True, text=True, env=fake.env, timeout=60)
     with open(overlay, 'rb') as fh:
         after = fh.read()
     qemu_argv = fake.argv(fake.qemu_log)[-1] if os.path.exists(fake.qemu_log) \

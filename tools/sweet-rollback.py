@@ -145,7 +145,7 @@ def list_snapshots(qemu_img, overlay):
     """
     try:
         r = subprocess.run([qemu_img, "snapshot", "-l", overlay],
-                           capture_output=True, text=True)
+                           encoding='utf-8', errors='replace', capture_output=True, text=True)
     except OSError as e:
         print("sweet-rollback: cannot run %s: %s" % (qemu_img, e),
               file=sys.stderr)
@@ -205,7 +205,7 @@ def cmd_rollback(args, qemu_img, overlay):
         print("  dry-run: pass --force to apply it")
         return 0
     r = subprocess.run([qemu_img, "snapshot", "-a", target, overlay],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     if r.returncode != 0:
         print("sweet-rollback: qemu-img snapshot -a failed:\n%s"
               % (r.stderr or r.stdout), file=sys.stderr)

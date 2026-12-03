@@ -445,3 +445,5 @@ jobs:
         run: python3 tools/test_qemu_cmdline.py
       - name: Installer script tests (38 checks, static checks only, no guest)
         run: python3 tools/test_sweet_packaging.py
+      - name: Suite hygiene tests (5 checks, static scan, no guest)
+        run: python3 tools/test_sweet_suite_hygiene.py

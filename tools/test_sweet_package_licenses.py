@@ -91,7 +91,7 @@ def check(name, ok, detail=""):
 def run_tool(*argv):
     return subprocess.run(
         [sys.executable, TOOL, *argv],
-        capture_output=True, text=True, timeout=60)
+        encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
 
 
 def fixture_src(tmp):

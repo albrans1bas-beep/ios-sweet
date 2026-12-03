@@ -24,7 +24,7 @@ def check(name, cond, extra=""):
 
 
 def run(args, cwd):
-    return subprocess.run([sys.executable, TOOL] + args, cwd=cwd,
+    return subprocess.run([sys.executable, TOOL] + args, encoding='utf-8', errors='replace', cwd=cwd,
                           capture_output=True, text=True, timeout=60)
 
 

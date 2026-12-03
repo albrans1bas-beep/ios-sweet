@@ -78,7 +78,7 @@ def run_gate(suite_text=None, baseline_text=None, suite_path=None,
             '--suite-out', suite_path, '--baseline', baseline_path]
     if extra_args:
         args += extra_args
-    r = subprocess.run(args, capture_output=True, text=True)
+    r = subprocess.run(args, encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -103,7 +103,7 @@ def run_gate_logs(logs, baseline_text):
         f.write(baseline_text)
     r = subprocess.run([sys.executable, TOOL, '--logs-dir', logs_dir,
                         '--baseline', baseline_path],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -218,7 +218,7 @@ def main():
 
     # 17. --help exits 0
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     check('--help exits 0',
           r.returncode == 0 and '--suite-out' in r.stdout,
           f'rc={r.returncode}')
@@ -277,7 +277,7 @@ def main():
         f.write('demo::EXIT1\n')
     r = subprocess.run([sys.executable, TOOL, '--logs-dir', logs_dir,
                         '--baseline', baseline_path],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     check('UTF-16BE log with BOM reports a new FAIL',
           r.returncode == 1 and 'demo::new regression' in r.stdout + r.stderr,
           f'rc={r.returncode}')

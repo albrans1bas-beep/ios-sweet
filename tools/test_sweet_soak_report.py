@@ -55,7 +55,7 @@ def run_tool(log_texts, metrics=None, extra_args=None, raw_metrics=None):
         args += ['--metrics', mpath]
     if extra_args:
         args += extra_args
-    r = subprocess.run(args, capture_output=True, text=True)
+    r = subprocess.run(args, encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -137,7 +137,7 @@ def main():
 
     # 13. missing input exits 2
     r = subprocess.run([sys.executable, TOOL, '/nonexistent/ring.txt'],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     check('a missing log file exits 2', r.returncode == 2,
           f'rc={r.returncode}')
 

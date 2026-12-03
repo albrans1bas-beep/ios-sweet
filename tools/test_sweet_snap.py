@@ -84,7 +84,7 @@ def run(action, name=None, fake=None):
     cmd = [sys.executable, TOOL, '--mon', f'tcp:127.0.0.1:{fake.port}', action]
     if name is not None:
         cmd.append(name)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
 
 
 def main():

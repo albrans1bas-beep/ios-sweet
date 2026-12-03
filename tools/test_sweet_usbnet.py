@@ -209,7 +209,7 @@ class FakeNet:
         self._write('sudo', _log_and_exit(self.sudo_log, '', '0'))
         self._write('nc', _log_and_exit(self.nc_log, self.nc_lines, '0'))
         r = subprocess.run(['sh', self.launcher] + args,
-                           capture_output=True,
+                           encoding='utf-8', errors='replace', capture_output=True,
                            text=True, env=self.env, timeout=30)
         return (r.returncode, r.stdout, r.stderr,
                 {'ip': self._calls(self.ip_log),

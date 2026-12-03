@@ -69,7 +69,7 @@ def cli(*args, path=None):
     if path is not None:
         cmd += ['--file', path]
     cmd += list(args)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
 
 
 def main():

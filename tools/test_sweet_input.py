@@ -144,7 +144,7 @@ def test_tap_events(mod):
 def test_help(mod):
     r = subprocess.run([sys.executable,
                         os.path.join(HERE, "sweet-input.py"), "--help"],
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     check("--help exits 0 without a QMP connection", r.returncode == 0,
           r.stderr[:200])
     check("--help names the silent-ignore failure mode",

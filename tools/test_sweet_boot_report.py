@@ -64,7 +64,7 @@ def write(tmp, name, text):
 
 def run_cli(args, stdin_text=None, timeout=60):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=timeout,
+                          encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=timeout,
                           input=stdin_text)
 
 

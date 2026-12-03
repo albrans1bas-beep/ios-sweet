@@ -142,7 +142,7 @@ class FakeImage:
         self.env['FAKE_MKIOSROOT_RC'] = mkiosroot_rc
 
     def run(self, args, cwd=None):
-        p = subprocess.run([self.script] + args, env=self.env,
+        p = subprocess.run([self.script] + args, encoding='utf-8', errors='replace', env=self.env,
                            capture_output=True, text=True, timeout=30,
                            cwd=cwd or self.dir)
         return p.returncode, p.stdout, p.stderr

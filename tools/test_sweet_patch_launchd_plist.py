@@ -73,7 +73,7 @@ def make_plist(path, jobs=None, extra=None):
 
 def run_tool(args):
     r = subprocess.run([sys.executable, TOOL] + args,
-                       capture_output=True, text=True)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True)
     return r.returncode, r.stdout, r.stderr
 
 

@@ -202,7 +202,7 @@ def test_repo_flag(prune):
 
 def test_help_subprocess():
     r = subprocess.run([sys.executable, TOOL, "--help"],
-                       capture_output=True, text=True, timeout=60)
+                       encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
     check("help exit 0", r.returncode == 0, r.stderr)
     check("help names --delete", "--delete" in r.stdout, r.stdout)
 
