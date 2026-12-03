@@ -50,6 +50,11 @@ stub lacks gtk, the fork stub has it), so the three dispatch cases —
 image-only, stock smoke, alternate-binary smoke — are covered
 separately; the stub half is skipped where the fake cannot start
 (Windows shebang), the static wiring checks still run everywhere. The
+probe's own exit status is checked before anything is matched, and the
+match is a whole backend entry, not a substring (issue #82): a missing
+executable, a failing probe that names the backend, and a listing with
+only a near-miss name all refuse, and the gate's inline check carries
+the same guard, pinned by a static check and a mutant.
 static checks also run against three mutants of the workflow (a renamed
 download, a dropped rebase, a dropped --resume) and must fail exactly
 the checks they break, so a check that cannot fail cannot ship.
@@ -226,6 +231,15 @@ def gate_checks(text):
         len(gate_display) == 1
         and 'if: ${{' not in gate_display[0]
         and 'qemu-system-aarch64 -display help' in gate_display[0])
+    # The gate's inline check runs the same probe the helper does, so it
+    # carries the same #82 guard: the probe's exit status is checked
+    # before anything is matched, and the match is a whole backend
+    # entry, not a substring.
+    has('m0-gate display check refuses a failed probe before matching (#82)',
+        len(gate_display) == 1
+        and '|| probe_rc=$?' in gate_display[0]
+        and 'could not list display backends' in gate_display[0]
+        and '$1 == want' in gate_display[0])
     return out
 
 
@@ -292,6 +306,34 @@ if sys.argv[1:] == ['-display', 'help']:
     print('none')
     print('egl-headless')
     print('gtk')
+    sys.exit(0)
+print('unexpected qemu call', file=sys.stderr)
+sys.exit(1)
+'''
+
+
+FAKE_QEMU_FAILS = '''#!/usr/bin/env python3
+"""Stub QEMU whose `-display help` fails naming the backend (#82).
+
+A loader error can mention the requested backend in its own text; the
+probe's exit status is what must refuse it, not the match.
+"""
+import sys
+if sys.argv[1:] == ['-display', 'help']:
+    print('qemu: could not load module gtk', file=sys.stderr)
+    sys.exit(1)
+print('unexpected qemu call', file=sys.stderr)
+sys.exit(1)
+'''
+
+
+FAKE_QEMU_NEAR = '''#!/usr/bin/env python3
+"""Stub QEMU listing a name that contains gtk but is not gtk (#82)."""
+import sys
+if sys.argv[1:] == ['-display', 'help']:
+    print('none')
+    print('egl-headless')
+    print('gtk2')
     sys.exit(0)
 print('unexpected qemu call', file=sys.stderr)
 sys.exit(1)
@@ -447,6 +489,10 @@ def main():
                       '"$QEMU_SYSTEM_AARCH64"',
                       'run: echo display check skipped'),
          'image job checks the qemu-vphone binary after its build, only for a vphone smoke (#80)'),
+        ('dropped gate probe-status guard',
+         text.replace('probe_out=$(qemu-system-aarch64 -display help 2>&1) || probe_rc=$?',
+                      'probe_out=$(qemu-system-aarch64 -display help 2>&1)'),
+         'm0-gate display check refuses a failed probe before matching (#82)'),
     ]
     for label, mutant, broken in mutants:
         got = {n: ok for n, ok, _ in gate_checks(mutant)}
@@ -541,6 +587,31 @@ def main():
             check("display check refuses an unknown display (#80)",
                   rc == 1 and "unknown display 'bogus'" in out,
                   f'rc={rc} out={out.strip()[:100]!r}')
+            # Issue #82: the probe itself must succeed before anything
+            # is matched, and the match is a whole backend entry, not a
+            # substring — a missing executable, a loader error, or a
+            # near-miss name must not read as available.
+            fails = os.path.join(tmp, 'qemu-fails')
+            near = os.path.join(tmp, 'qemu-near')
+            for path, body in ((fails, FAKE_QEMU_FAILS), (near, FAKE_QEMU_NEAR)):
+                with open(path, 'w') as fh:
+                    fh.write(body)
+                os.chmod(path, 0o755)
+            rc, out = run_display_check('gtk', os.path.join(tmp, 'gtk', 'qemu-system-aarch64'))
+            check("display check refuses a missing executable whose path names the backend (#82)",
+                  rc == 1 and 'could not list display backends' in out
+                  and "display backend 'gtk' available" not in out,
+                  f'rc={rc} out={out.strip()[:160]!r}')
+            rc, out = run_display_check('gtk', fails)
+            check("display check refuses a failed probe that mentions the backend (#82)",
+                  rc == 1 and 'could not list display backends' in out
+                  and "display backend 'gtk' available" not in out,
+                  f'rc={rc} out={out.strip()[:160]!r}')
+            rc, out = run_display_check('gtk', near)
+            check("display check refuses a listing with only a near-miss name (#82)",
+                  rc == 1 and "QEMU has no 'gtk' display backend" in out
+                  and "display backend 'gtk' available" not in out,
+                  f'rc={rc} out={out.strip()[:160]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
