@@ -49,6 +49,15 @@ socket - fake roots only. The tool chowns its files to root/mobile,
 so the suite patches os.chown (recording the requested owners) and
 runs the CLI in-process; that is also what keeps the suite runnable
 as a non-root CI user and on Windows, where os.chown does not exist.
+The same treatment covers modes: NTFS cannot store POSIX mode bits,
+so on Windows os.chmod only toggles the read-only flag and st_mode
+always reads back 0o666 for a file / 0o777 for a directory, whatever
+was asked. The suite therefore also patches os.chmod (recording the
+requested modes, then calling through) and the mode checks assert
+the recorded request on Windows and the on-disk mode everywhere else.
+A check that only ever looked at the disk would fail on Windows
+even though the tool asked for exactly the right mode - that was
+the whole root_tweaks baseline (issue #9).
 """
 import contextlib
 import importlib.util
@@ -65,6 +74,7 @@ TOOL = os.path.join(HERE, 'sweet-root-tweaks.py')
 
 results = []
 CHOWN_CALLS = []
+CHMOD_CALLS = []
 
 
 def check(name, ok, detail=''):
@@ -92,6 +102,19 @@ def read_plist(path):
 
 def mode(path):
     return os.stat(path).st_mode & 0o777
+
+
+def mode_ok(path, want):
+    """The mode the tool set on path is want.
+
+    On POSIX that is read back from the disk. On Windows NTFS cannot
+    store POSIX mode bits (st_mode always reports 0o666 / 0o777), so
+    the recorded chmod request is the assertion instead - the tool
+    asked for want, and the disk cannot show otherwise.
+    """
+    if sys.platform == 'win32':
+        return (path, want) in CHMOD_CALLS
+    return mode(path) == want
 
 
 def fresh_root(mod):
@@ -170,9 +193,21 @@ def main():
     record_chown = mock.patch('os.chown', create=True,
                               side_effect=lambda p, u, g: CHOWN_CALLS.append((p, u, g)))
     record_chown.start()
+    real_chmod = os.chmod
+
+    def record_chmod(path, want):
+        CHMOD_CALLS.append((path, want))
+        return real_chmod(path, want)
+
+    record_chmod_patch = mock.patch('os.chmod', side_effect=record_chmod)
+    record_chmod_patch.start()
 
     # 1-4. launchd.plist: rename, remove, keep, idempotent.
     root = fresh_root(mod)
+    cache_path = os.path.join(root, 'System/Library/xpc/launchd.plist')
+    # launchd() preserves the mode the file already had, so the mode
+    # it asks for is whatever the file reports before the call.
+    before_mode = mode(cache_path)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         mod.launchd(root)
@@ -191,10 +226,10 @@ def main():
           and '3 noisy jobs removed' in out.getvalue(),
           f'jobs={sorted(jobs)}')
     check('launchd keeps the file mode and chowns it to its own owner',
-          mode(os.path.join(root, 'System/Library/xpc/launchd.plist')) == 0o644
-          and (os.path.join(root, 'System/Library/xpc/launchd.plist'),
-               os.stat(os.path.join(root, 'System/Library/xpc/launchd.plist')).st_uid,
-               os.stat(os.path.join(root, 'System/Library/xpc/launchd.plist')).st_gid)
+          mode_ok(cache_path, before_mode)
+          and (cache_path,
+               os.stat(cache_path).st_uid,
+               os.stat(cache_path).st_gid)
           in CHOWN_CALLS)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -216,7 +251,7 @@ def main():
           f'{sorted(os.listdir(base))}')
     check('containers leaves an existing dir (and its contents) alone',
           os.path.exists(marker)
-          and mode(os.path.join(base, 'Shared/SystemGroup')) == 0o755)
+          and mode_ok(os.path.join(base, 'Shared/SystemGroup'), 0o755))
 
     # 7-9. activation: seeded ark, missing container warned, idempotent.
     root = fresh_root(mod)
@@ -232,7 +267,7 @@ def main():
           and data.get('-BuildVersion') == '20H392'
           and data.get('-ProductVersion') == '16.7.16'
           and data.get('-DataMigrationCompleted') is True
-          and mode(ark) == 0o600
+          and mode_ok(ark, 0o600)
           and (ark, 501, 501) in CHOWN_CALLS,
           f'{data}')
     out = io.StringIO()
@@ -323,7 +358,7 @@ def main():
           f'acc={acc} uni={uni}')
     check('reduce-motion merges instead of replacing the pref file',
           acc.get('VoiceOverEnabled') is False
-          and mode(os.path.join(prefs, 'com.apple.Accessibility.plist')) == 0o600
+          and mode_ok(os.path.join(prefs, 'com.apple.Accessibility.plist'), 0o600)
           and (os.path.join(prefs, 'com.apple.Accessibility.plist'), 501, 501)
           in CHOWN_CALLS)
 
@@ -339,14 +374,13 @@ def main():
           made == ['com.apple.PosterBoard', 'com.apple.Preferences',
                    'com.apple.mobilesafari', 'com.apple.purplebuddy'],
           f'made={made}')
-    meta = read_plist(os.path.join(
+    meta_path = os.path.join(
         data_dir, 'com.apple.Preferences',
-        '.com.apple.mobile_container_manager.metadata.plist'))
+        '.com.apple.mobile_container_manager.metadata.plist')
+    meta = read_plist(meta_path)
     check('ls-preseed metadata carries MCMMetadataIdentifier, mobile-owned 0600',
           meta.get('MCMMetadataIdentifier') == 'com.apple.Preferences'
-          and mode(os.path.join(
-              data_dir, 'com.apple.Preferences',
-              '.com.apple.mobile_container_manager.metadata.plist')) == 0o600)
+          and mode_ok(meta_path, 0o600))
     root = fresh_root(mod)
     write_plist(os.path.join(root, 'Applications/Preferences.app/Info.plist'),
                 {'CFBundleIdentifier': 'com.example.Prefs'})
@@ -417,12 +451,12 @@ def main():
     job = read_plist(plist_dst)
     check('install-bridge copies the binary 0755 root-owned, byte-identical',
           open(bin_dst, 'rb').read() == open(binary, 'rb').read()
-          and mode(bin_dst) == 0o755 and (bin_dst, 0, 0) in CHOWN_CALLS)
+          and mode_ok(bin_dst, 0o755) and (bin_dst, 0, 0) in CHOWN_CALLS)
     check('install-bridge writes the RunAtLoad plist with no KeepAlive',
           job.get('Label') == 'com.sweet.bridge'
           and job.get('ProgramArguments') == ['/usr/local/bin/sweetbridge']
           and job.get('RunAtLoad') is True and 'KeepAlive' not in job
-          and mode(plist_dst) == 0o644,
+          and mode_ok(plist_dst, 0o644),
           f'{job}')
     check('install-bridge inserts the job into the compiled cache by exact path',
           cache['Daemons'].get('/Library/LaunchDaemons/com.sweet.bridge.plist')
@@ -546,6 +580,7 @@ def main():
           == b'fake staged helper\n')
 
     record_chown.stop()
+    record_chmod_patch.stop()
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1
