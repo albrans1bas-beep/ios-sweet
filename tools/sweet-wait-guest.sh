@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# sweet-wait-guest.sh - wait until the guest has drawn its home screen, then
+# let the caller snapshot it (issue #1, item 3 of #30).
+#
+# Why this exists: the CI job used to take its snapshot at two fixed fractions
+# of --secs. Run 46942612833 read 0.8 % lit at 33.75 min AND at 41.4 min -- the
+# guest was still on the Apple logo -- so both passes missed the window and no
+# snapshot was published. A guest that boots in 30 minutes on a workstation and
+# slower on a shared runner cannot be caught by a schedule; it has to be polled
+# for.
+#
+# The signal is the same one tools/sweet-latency.py --probe reports: the share of
+# panel pixels that are not near-black (home screen ~28.8 %, drawn Settings
+# ~98.3 %, black ~0.4 %).
+#
+# Every poll prints a line, so a failed run shows the boot curve instead of going
+# silent. Exit codes: 0 ready (and snapshotted), 3 deadline, 4 probe could not
+# read the panel, 2 usage.
+set -u
+
+# PYTHON is overridable so the suite can drive this with the interpreter
+# that is actually installed (Windows has python, not always python3).
+PYTHON="${PYTHON:-python3}"
+
+MON=""
+OUTDIR="qemu-out"
+DEADLINE=2700
+START=900
+POLL=120
+SETTLE=25
+LO=20
+HI=45
+SNAP_CMD=""
+
+usage() {
+  cat >&2 <<'EOF'
+usage: sweet-wait-guest.sh --mon ENDPOINT --outdir DIR --deadline SECS
+                           [--start SECS] [--poll SECS] [--settle SECS]
+                           [--lo PCT] [--hi PCT]
+                           [--snap-cmd 'COMMAND']
+EOF
+  exit 2
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mon) MON="${2:-}"; shift 2 ;;
+    --outdir) OUTDIR="${2:-}"; shift 2 ;;
+    --deadline) DEADLINE="${2:-}"; shift 2 ;;
+    --start) START="${2:-}"; shift 2 ;;
+    --poll) POLL="${2:-}"; shift 2 ;;
+    --settle) SETTLE="${2:-}"; shift 2 ;;
+    --lo) LO="${2:-}"; shift 2 ;;
+    --hi) HI="${2:-}"; shift 2 ;;
+    --snap-cmd) SNAP_CMD="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) echo "sweet-wait-guest: unknown argument $1" >&2; usage ;;
+  esac
+done
+
+[ -n "$MON" ] || usage
+
+probe_lit() {
+  # Prints the lit percentage, or nothing when the probe cannot read the panel.
+  "$PYTHON" tools/sweet-latency.py --mon "$MON" --probe 2>/dev/null \
+    | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1
+}
+
+in_band() {
+  # $1 = lit value; 0 when inside [LO, HI].
+  "$PYTHON" -c "import sys; v=float('$1'); sys.exit(0 if $LO <= v <= $HI else 1)" 2>/dev/null
+}
+
+echo "wait-guest: starting at ${START}s, polling every ${POLL}s until ${DEADLINE}s (band ${LO}-${HI}%)"
+sleep "$START"
+t=$START
+
+while [ "$t" -lt "$DEADLINE" ]; do
+  LIT=$(probe_lit)
+  if [ -z "$LIT" ]; then
+    echo "wait-guest: ${t}s probe could not read the panel"
+    echo "WAIT_GUEST=probe_failed"
+    exit 4
+  fi
+  echo "wait-guest: ${t}s lit ${LIT}%"
+  if in_band "$LIT"; then
+    if [ -n "$SNAP_CMD" ]; then
+      if eval "$SNAP_CMD"; then
+        echo "wait-guest: snapshot taken at ${t}s (lit ${LIT}%)"
+      else
+        echo "wait-guest: snapshot-save failed at ${t}s -- continuing to poll"
+      fi
+    fi
+    echo "WAIT_GUEST=ready lit=${LIT}% at=${t}s"
+    exit 0
+  fi
+
+  # Not there yet. Wake the display and try the unlock gesture, which the guest
+  # drops before the screen is on -- then look again, because the gesture can
+  # take the panel from "logo" to "home" between two polls.
+  "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" tap 562 1218 >/dev/null 2>&1 || true
+  "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" --steps 60 --ms 45 \
+      swipe 562 2380 562 400 >/dev/null 2>&1 || true
+  sleep "$SETTLE"
+  LIT2=$(probe_lit)
+  if [ -n "$LIT2" ]; then
+    echo "wait-guest: ${t}s after the gesture lit ${LIT2}%"
+    if in_band "$LIT2"; then
+      if [ -n "$SNAP_CMD" ]; then
+        eval "$SNAP_CMD" && echo "wait-guest: snapshot taken at ${t}s (lit ${LIT2}%)"
+      fi
+      echo "WAIT_GUEST=ready lit=${LIT2}% at=${t}s"
+      exit 0
+    fi
+  fi
+
+  sleep "$POLL"
+  t=$(( t + POLL ))
+done
+
+echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
+echo "WAIT_GUEST=timeout"
+exit 3

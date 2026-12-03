@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-wait-guest.sh (issue #1, item 3 of #30).
+
+The script decides whether a CI run publishes a snapshot, and it replaced two
+fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit at
+33.75 and 41.4 min). These checks pin the behaviour that matters:
+
+  1-2  it returns ready on the first in-band reading, and runs the snapshot
+       command exactly once;
+  3    a gesture that moves the panel into the band counts (the wake+swipe path);
+  4    it keeps polling, and prints a lit figure at every poll, when out of band;
+  5    it gives up at the deadline with exit 3 rather than looping forever;
+  6    a probe that cannot read the panel is exit 4, not "out of band" - an
+       unmeasured panel must never look like a slow boot;
+  7    usage without --mon is exit 2 and names the option.
+
+Run: python tools/test_sweet_wait_guest.py
+Exit status is 0 when every check passes.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
+import pathlib
+import subprocess
+
+HERE = pathlib.Path(__file__).resolve().parent
+SCRIPT = HERE / 'sweet-wait-guest.sh'
+BASH = shutil.which('bash') or 'bash'
+
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+
+
+LATENCY_STUB = '''import sys
+# Prints the next scripted lit value; an empty script means "cannot read".
+values = [l.strip() for l in open('values.txt') if l.strip()]
+v = values.pop(0) if values else ''
+open('values.txt', 'w').write('\\n'.join(values) + ('\\n' if values else ''))
+if not v:
+    sys.exit(1)
+print(f'probe: panel 1125x2436 lit {v}%')
+'''
+
+INPUT_STUB = 'import sys\nsys.exit(0)\n'
+
+
+def sandbox(values, snap_log):
+    """A temp cwd holding stub tools/ and the scripts under test."""
+    tmp = tempfile.mkdtemp(prefix='wait-guest-')
+    tools = os.path.join(tmp, 'tools')
+    os.makedirs(tools)
+    with open(os.path.join(tools, 'sweet-latency.py'), 'w', encoding='utf-8') as f:
+        f.write(LATENCY_STUB)
+    with open(os.path.join(tools, 'sweet-input.py'), 'w', encoding='utf-8') as f:
+        f.write(INPUT_STUB)
+    with open(os.path.join(tmp, 'values.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(str(v) for v in values) + '\n')
+    return tmp
+
+
+def run(tmp, *args, snap=True):
+    snap_log = os.path.join(tmp, 'snapped.txt')
+    cmd = [BASH, str(SCRIPT), '--mon', 'tcp:127.0.0.1:1', '--outdir', tmp,
+           '--settle', '0', '--poll', '0'] + list(args)
+    if snap:
+        # The snapshot command appends to a file so we can count invocations.
+        snap_cmd = f'echo snap >> "{snap_log}"'
+        cmd += ['--snap-cmd', snap_cmd]
+    env = dict(os.environ)
+    env['PYTHON'] = sys.executable
+    r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', env=env, timeout=120)
+    return r, snap_log
+
+
+def snaps(snap_log):
+    if not os.path.exists(snap_log):
+        return 0
+    with open(snap_log, encoding='utf-8') as f:
+        return len([ln for ln in f if ln.strip()])
+
+
+def main():
+    # 1-2: ready on the first in-band poll, snapshotted exactly once
+    tmp = sandbox([5, 30], '')
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0')
+    check('returns ready when the first reading is in band',
+          r.returncode == 0 and 'WAIT_GUEST=ready lit=30%' in r.stdout,
+          f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
+    check('the snapshot command runs exactly once', snaps(snap_log) == 1,
+          f'runs={snaps(snap_log)}')
+
+    # 3: out of band on the first read, in band after the wake+swipe gesture
+    tmp = sandbox([5, 30], '')
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0')
+    check('a gesture that lands the panel in band is accepted',
+          r.returncode == 0 and 'after the gesture lit 30%' in r.stdout,
+          f'rc={r.returncode}')
+    check('the after-gesture path also snapshots once', snaps(snap_log) == 1,
+          f'runs={snaps(snap_log)}')
+
+    # 4-5: never in band -> deadline, with a lit figure at every poll.
+    # A nonzero --poll is required here: the deadline is measured by the clock
+    # the loop advances, so poll 0 would never reach it (and the script would
+    # then only stop when the probe runs dry, which is a different exit).
+    tmp = sandbox([1] * 10, '')
+    r, snap_log = run(tmp, '--deadline', '2', '--start', '0', '--poll', '1')
+    polls = [ln for ln in r.stdout.splitlines() if 'lit ' in ln]
+    check('gives up at the deadline with exit 3',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout, f'rc={r.returncode}')
+    check('every poll prints a lit figure', len(polls) >= 2, f'{len(polls)} polls')
+    check('nothing is snapshotted out of band', snaps(snap_log) == 0,
+          f'runs={snaps(snap_log)}')
+
+    # 6: a probe that cannot read the panel is its own failure
+    tmp = sandbox([], '')
+    r, _ = run(tmp, '--deadline', '60', '--start', '0')
+    check('an unreadable panel is exit 4, not "out of band"',
+          r.returncode == 4 and 'WAIT_GUEST=probe_failed' in r.stdout,
+          f'rc={r.returncode}')
+
+    # 7: usage
+    r = subprocess.run([BASH, str(SCRIPT)], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', timeout=60)
+    check('no --mon is exit 2 and names the option',
+          r.returncode == 2 and '--mon' in (r.stderr or ''), f'rc={r.returncode}')
+
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
