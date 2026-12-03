@@ -39,7 +39,8 @@ Checks:
  25. CLI dump --hex prints the u32 in angle brackets;
  26. CLI unwrap writes the raw IM4P payload and exits 0;
  27. CLI unwrap of a plain ADT copies the bytes through;
- 28. CLI dump of a missing file exits nonzero.
+ 28. CLI dump of a missing file exits nonzero;
+ 29. _windows_batch leaves a missing helper alone (the .bat routing pin).
 
 Run: python tools/test_sweet_adt.py
 Exit status is 0 when every check passes. No kernel, no guest, no
@@ -126,15 +127,27 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         # 7: bvx2 goes through lzfse. The fake one just marks the bytes so
         # the test proves the decode step ran instead of passing the
-        # compressed payload through untouched.
+        # compressed payload through untouched. On Windows the fake cannot
+        # be a shebang script: CreateProcess finds no PATHEXT match for
+        # the extensionless file (the sweep showed FileNotFoundError
+        # [WinError 2]), so it is a .bat that runs the same Python payload
+        # with the interpreter running this suite, and adt.py routes .bat
+        # helpers through cmd /c.
         bindir = os.path.join(d, 'bin')
         os.mkdir(bindir)
-        fake_lzfse = os.path.join(bindir, 'lzfse')
-        with open(fake_lzfse, 'w') as f:
-            f.write('#!/usr/bin/env python3\n'
-                    'import sys\n'
+        fake_src = ('import sys\n'
                     'sys.stdout.buffer.write(b"DECODED:" + sys.stdin.buffer.read())\n')
-        os.chmod(fake_lzfse, os.stat(fake_lzfse).st_mode | stat.S_IXUSR)
+        if os.name == 'nt':
+            with open(os.path.join(bindir, 'lzfse.py'), 'w') as f:
+                f.write(fake_src)
+            fake_lzfse = os.path.join(bindir, 'lzfse.bat')
+            with open(fake_lzfse, 'w') as f:
+                f.write(f'@"{sys.executable}" "%~dp0lzfse.py" %*\n')
+        else:
+            fake_lzfse = os.path.join(bindir, 'lzfse')
+            with open(fake_lzfse, 'w') as f:
+                f.write('#!/usr/bin/env python3\n' + fake_src)
+            os.chmod(fake_lzfse, os.stat(fake_lzfse).st_mode | stat.S_IXUSR)
         old_path = os.environ.get('PATH', '')
         os.environ['PATH'] = bindir + os.pathsep + old_path
         try:
@@ -248,6 +261,13 @@ def main():
                            capture_output=True, text=True, cwd=d)
         check('CLI dump of a missing file exits nonzero',
               r.returncode != 0, f'rc={r.returncode}')
+
+        # 29: the .bat routing pin — a helper that is not on PATH at all
+        # comes back unchanged on every platform, so the check runs on
+        # Windows too and fails if _windows_batch ever mangles argv.
+        check('_windows_batch leaves a missing helper alone',
+              adt._windows_batch(['lzfse-missing-xyz', '-decode'])
+              == ['lzfse-missing-xyz', '-decode'])
 
     passed = sum(1 for _, ok in results if ok)
     print(f'\n{passed}/{len(results)} checks passed')
