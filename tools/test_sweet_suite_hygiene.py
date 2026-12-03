@@ -55,9 +55,23 @@ def text_calls_without_encoding(path):
     return bad
 
 
+PROBE_MARKER = "# cp1252-probe:"
+
+
 def non_utf8_encodings(path):
-    """Text-producing calls whose encoding= is not utf-8."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    """Text-producing calls whose encoding= is not utf-8 and not a declared probe.
+
+    A test that proves the tool's Windows behaviour has to *decode cp1252 on
+    purpose* - test_sweet_package_licenses.py says so in its own comment
+    ("cp1252-representable characters only survive with this decode"). Banning
+    the string outright would fail the one test that pins the bug, so a
+    non-utf-8 encoding is allowed only when the call's own lines carry
+    `# cp1252-probe: <why>`. An empty reason is not a declaration: "cp1252 for
+    reasons" must not read the same as an unexplained one.
+    """
+    src = path.read_text(encoding="utf-8")
+    lines = src.splitlines()
+    tree = ast.parse(src)
     bad = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -66,10 +80,16 @@ def non_utf8_encodings(path):
         if name not in CALLS:
             continue
         kw = {k.arg: k.value for k in node.keywords if k.arg}
-        if ("text" in kw or "universal_newlines" in kw) and "encoding" in kw:
-            value = kw["encoding"]
-            if not (isinstance(value, ast.Constant) and value.value == "utf-8"):
-                bad.append(node.lineno)
+        if not (("text" in kw or "universal_newlines" in kw) and "encoding" in kw):
+            continue
+        value = kw["encoding"]
+        if isinstance(value, ast.Constant) and value.value == "utf-8":
+            continue
+        span = lines[node.lineno - 1:getattr(node, "end_lineno", node.lineno)]
+        if any(PROBE_MARKER in ln and ln.split(PROBE_MARKER, 1)[1].strip()
+               for ln in span):
+            continue
+        bad.append(node.lineno)
     return bad
 
 
@@ -118,6 +138,31 @@ def main():
             wrong[p.name] = lines
     check("every text-call encoding= is utf-8",
           not wrong, f"non-utf-8={wrong}" if wrong else "")
+
+    tmp = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
+
+    def probe(*source_lines):
+        tmp.write_text(chr(10).join(source_lines), encoding="utf-8")
+
+    try:
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='cp1252')")
+        bare = non_utf8_encodings(tmp)
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='cp1252')  # cp1252-probe:")
+        empty = non_utf8_encodings(tmp)
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='cp1252')  "
+              "# cp1252-probe: the tool writes cp1252")
+        declared = non_utf8_encodings(tmp)
+        check("an undeclared non-utf-8 encoding still fails",
+              bare == [2] and empty == [2],
+              f"bare={bare} empty-reason={empty}")
+        check("a cp1252 probe with a stated reason passes",
+              declared == [], f"declared={declared}")
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
     # 3. No text-producing subprocess call without errors='replace'.
     # Skips the exempt file like check 1: test-guest-m0.py is the
