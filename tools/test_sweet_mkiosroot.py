@@ -145,6 +145,32 @@ def main():
         check('script under test is byte-identical to tools/mkiosroot.sh',
               real == open(script, 'rb').read())
 
+        # Bash resolution on a real POSIX host (issue #19): a non-executable file
+        # named bash earlier on PATH must lose to an executable one later. This has
+        # to run where chmod means something - on Windows every file is executable
+        # by extension, so os.access(X_OK) is True for a 0644 file and the branch
+        # cannot be exercised at all. The check is therefore POSIX-only and the
+        # Windows run reports it as a named skip, not a pass.
+        if os.name == 'posix':
+            a = os.path.join(tmp, 'nonexec')
+            b = os.path.join(tmp, 'exec')
+            os.makedirs(a)
+            os.makedirs(b)
+            stub = os.path.join(a, 'bash')
+            with open(stub, 'w') as f:
+                f.write('#!/bin/sh' + chr(10))
+            os.chmod(stub, 0o644)
+            good = os.path.join(b, 'bash')
+            with open(good, 'w') as f:
+                f.write('#!/bin/sh' + chr(10))
+            os.chmod(good, 0o755)
+            found = find_bash(a + os.pathsep + b)
+            check('a non-executable bash on PATH loses to an executable one',
+                  found == good, f'chose {found!r}')
+        else:
+            print('SKIP - a non-executable bash on PATH loses to an executable one'
+                  '  [needs POSIX chmod; os.access(X_OK) is always true on Windows]')
+
         # Bash resolution (see find_bash): pin it with a fake PATH
         # before any guard check runs the script. A System32 dir
         # holding a bash must lose to a later Git-style dir, and with
