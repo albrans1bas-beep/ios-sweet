@@ -88,6 +88,9 @@ Checks:
  41. FirstLineOfFile reads into an AnsiString — the type
      LoadStringFromFile declares — and decodes it into a String,
      so the script compiles (issue #34);
+ 42. the native x64 QEMU wins over an x86 copy in Program Files
+     (x86): the installer probes commonpf64, not pf, which in
+     32-bit install mode is the x86 path (issue #37);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -209,16 +212,23 @@ def iss_fallback_dirs(body):
 
     Each fallback branch names '<dir>\\qemu-system-aarch64.exe' as
     a single-quoted literal; the `where` probe names the binary
-    without a preceding backslash, so it is not picked up. {pf}
-    expands to the configured Program Files path, which on a
-    standard machine is C:\\Program Files.
+    without a preceding backslash, so it is not picked up.
+    {commonpf64} expands to the native x64 Program Files path,
+    which on a standard machine is C:\\Program Files; {pf} expands
+    to the x86 path (Setup runs in 32-bit install mode by default),
+    which on a standard machine is C:\\Program Files (x86) — issue
+    #37. Expanding {pf} to the native path here is what masked the
+    bug: the suite compared equal lists while Setup and the
+    launcher resolved to different binaries.
     """
     dirs = []
     for lit in re.findall(
             r"FileExists\((?:ExpandConstant\()?'([^']*\\qemu-system-aarch64\.exe)'",
             body):
         d = lit[:len(lit) - len('\\qemu-system-aarch64.exe')]
-        dirs.append(d.replace('{pf}', 'C:\\Program Files').lower())
+        d = d.replace('{commonpf64}', 'C:\\Program Files')
+        d = d.replace('{pf}', 'C:\\Program Files (x86)')
+        dirs.append(d.lower())
     return dirs
 
 
@@ -506,8 +516,9 @@ def main():
     # directories, so a pinned QEMU under D:\QEMU read as missing
     # and Setup offered a redundant download. The installer must
     # probe exactly the directories find_qemu probes, in the
-    # launcher's order: env var, PATH, then {pf}\QEMU, {pf}\qemu,
-    # C:\Program Files\QEMU, D:\QEMU, D:\qemu. Pin the order by
+    # launcher's order: env var, PATH, then {commonpf64}\QEMU,
+    # {commonpf64}\qemu, C:\Program Files\QEMU, D:\QEMU, D:\qemu.
+    # Pin the order by
     # extracting both lists and comparing them, and pin the
     # fallback-only case with a simulated Windows fixture — the
     # repro from the issue, where the binary exists only under
@@ -524,7 +535,8 @@ def main():
     where_at = resolve_body.find('where qemu-system-aarch64.exe')
     first_fallback_at = min(
         (resolve_body.find(d) for d in
-         ("{pf}\\QEMU", "{pf}\\qemu", "C:\\Program Files\\QEMU",
+         ("{commonpf64}\\QEMU", "{commonpf64}\\qemu",
+          "C:\\Program Files\\QEMU",
           "D:\\QEMU", "D:\\qemu") if resolve_body.find(d) >= 0),
         default=-1)
     check('PATH is consulted before the fallback directories (issue #28)',
@@ -548,6 +560,26 @@ def main():
     check('fallback-only fixture resolves under D:\\QEMU (issue #28)',
           fixture_ok,
           'env / PATH / fallback precedence wrong' if not fixture_ok else '')
+    # Issue #37: Setup runs in 32-bit install mode by default, so
+    # {pf} is the x86 Program Files path, not the native one — the
+    # installer probed {pf}\QEMU first and selected an old x86
+    # QEMU while the launcher (native process, ProgramFiles env
+    # var) picked the native 11.1.0. The native probes must use
+    # {commonpf64}. Pin it with the issue's fixture: both binaries
+    # present, native 11.1.0 and x86 10.2.1, env var and PATH empty
+    # — the sim must resolve to the native path, and no {pf} probe
+    # may remain in ResolveQemuPath, so a revert fails here even
+    # if the fixture is later widened.
+    both_files = {'c:\\program files\\qemu\\qemu-system-aarch64.exe',
+                  'c:\\program files (x86)\\qemu\\qemu-system-aarch64.exe'}
+    native_ok = (bool(iss_dirs)
+                 and sim(both_files) ==
+                 'c:\\program files\\qemu\\qemu-system-aarch64.exe'
+                 and '{pf}' not in resolve_body.replace('{commonpf64}', ''))
+    check('native x64 QEMU wins over the x86 copy (issue #37)',
+          native_ok,
+          f'iss={iss_dirs} sim={sim(both_files)}'
+          if not native_ok else '')
     # Issue #34: FirstLineOfFile passed a String variable to
     # LoadStringFromFile, whose output parameter Inno Setup declares
     # as `var S: AnsiString` — a var parameter must match its
