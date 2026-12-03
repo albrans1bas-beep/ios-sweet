@@ -29,6 +29,10 @@ Covers GUEST-BRIDGE.md checklist item 2 (length-prefixed frames):
  17. --bridge with a non-tcp value is refused, exit 2
  18. file-put against the REAL sweetbridge.c host-test build: a .txt lands
      in Media/Downloads and a .jpg in Media, both byte-identical
+     (skipped on Windows: the runner's MinGW gcc exists but
+     sweetbridge.c needs POSIX headers — sys/socket.h, arpa/inet.h —
+     so the host-test build cannot compile there; the Linux CI run
+     still builds and exercises it)
  19. clip-set: text reaches the fake bridge, exit 0, pinged first
  20. clip-set unicode + empty text round-trip
  21. clip-get prints the pasteboard text; --out writes it to a file
@@ -60,6 +64,19 @@ def _ascii(line):
     # verdict prints, on any code page, with the evidence still readable
     # as \u0645\u0631\u062d\u0628\u0627.
     return line.encode('ascii', 'backslashreplace').decode('ascii')
+
+
+def _host_test_buildable(platform, gcc):
+    """Can sweetbridge.c compile as a host-test binary on this host?
+
+    Windows has a gcc (MinGW, via Git) so "gcc exists" is not enough:
+    the host-test build needs POSIX headers — sys/socket.h,
+    arpa/inet.h, unistd.h — which MinGW does not provide, so run
+    47001695020 failed the whole bridge suite on that one check even
+    though every protocol check passed. No gcc at all is the same
+    answer on any platform.
+    """
+    return platform != 'win32' and gcc is not None
 
 
 def check(name, cond, extra=''):
@@ -530,11 +547,22 @@ def main():
         fake2.join(timeout=2)
 
         # --- file-put against the REAL sweetbridge.c host-test build ---
+        # Pins the skip decision: a Windows gcc is not enough, the
+        # build needs POSIX headers, so win32 skips even with gcc
+        # present; Linux with gcc builds, Linux without gcc skips.
+        check('real-helper build skipped where it cannot compile',
+              _host_test_buildable('win32', '/fake/gcc') is False
+              and _host_test_buildable('linux', '/fake/gcc') is True
+              and _host_test_buildable('linux', None) is False)
         sb_c = os.path.join(HERE, 'sweetbridge.c')
         sb_bin = os.path.join(tmp, 'sweetbridge-test')
         gcc = shutil.which('gcc')
-        if gcc is None:
-            print('SKIP real-helper file-put: no gcc on this host')
+        if not _host_test_buildable(sys.platform, gcc):
+            if sys.platform == 'win32':
+                print('SKIP real-helper file-put: host-test build needs '
+                      'POSIX headers (sys/socket.h), not on Windows')
+            else:
+                print('SKIP real-helper file-put: no gcc on this host')
         else:
             build = subprocess.run(
                 [gcc, '-DSWEETBRIDGE_HOST_TEST', '-Wall', '-Wextra', '-O2',
