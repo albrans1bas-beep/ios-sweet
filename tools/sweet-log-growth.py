@@ -35,7 +35,10 @@ Exit codes, so a job can tell the outcomes apart:
 SIGTERM or SIGINT stops the loop early and the summary is still printed
 from the readings already taken (issue #53): the workflow kills the
 sampler when the smoke step ends, and a short run must still report its
-verdict instead of leaving an empty file behind.
+verdict instead of leaving an empty file behind. The handler only flips
+a plain flag and the loop polls it in short sleeps (issue #70): calling
+Event.set() from the handler deadlocked when the signal landed while the
+main thread held the event's condition lock inside Event.wait().
 
 Run: python tools/sweet-log-growth.py --log <path> [--interval S] [--samples N]
 """
@@ -44,7 +47,6 @@ import json
 import os
 import signal
 import sys
-import threading
 import time
 
 if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
@@ -67,18 +69,66 @@ def rate_mb_per_min(start_bytes, end_bytes, seconds):
     return round((end_bytes - start_bytes) / MB / (seconds / 60.0), 3)
 
 
+class StopFlag:
+    """A stop flag a signal handler may set without touching any lock.
+
+    The old code trapped SIGTERM/SIGINT with a handler that called
+    threading.Event.set(), and the sample loop waited on that same event.
+    When the signal landed while the main thread held the event's
+    condition lock inside Event.wait(), the handler ran on that same
+    thread and deadlocked reacquiring the non-reentrant lock (issue #70):
+    the sampler hung with its rows flushed and no verdict. This flag is
+    a plain attribute -- the handler flips it, the loop polls it -- so
+    no lock is ever held across the signal boundary.
+    """
+
+    def __init__(self):
+        self.requested = False
+
+    def request(self):
+        self.requested = True
+
+    def is_set(self):
+        return self.requested
+
+
+def _sleep_interval(seconds, stop):
+    """Sleep up to `seconds`, waking early when `stop` is requested.
+
+    Short bounded sleeps against a monotonic deadline (issue #70): the
+    old code waited on a threading.Event, and a SIGTERM landing while
+    the main thread held the event's condition lock inside Event.wait()
+    ran the handler on that same thread, which deadlocked calling
+    Event.set(). This wait holds no lock the handler could want, so a
+    stop is answered within one 50 ms slice. Returns True when the stop
+    was requested, False when the full interval elapsed.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        if stop is not None and stop.is_set():
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(remaining, 0.05))
+
+
 def install_stop_handlers(stop):
     """Trap SIGTERM/SIGINT so the sampler stops gracefully (issue #53).
 
     The workflow kills the sampler mid-run when the smoke step ends; without
     this the process dies in its sleep with its stdout and jsonl buffers
-    unflushed and no verdict at all. The handler only sets the event -- the
-    sample loop wakes from its wait, breaks out, and the normal summary runs
-    on the readings already taken. A platform without the signal (or a
-    non-main thread) keeps the old behaviour: the loop runs to completion.
+    unflushed and no verdict at all. The handler only flips a plain flag
+    (issue #70) -- it must never call Event.set() or any other locking
+    primitive, because the signal runs on the main thread, which may
+    already hold that lock inside the wait; reacquiring it deadlocks the
+    process. The sample loop polls the flag during short bounded sleeps,
+    breaks out, and the normal summary runs on the readings already taken.
+    A platform without the signal (or a non-main thread) keeps the old
+    behaviour: the loop runs to completion.
     """
     def _request_stop(signum, frame):
-        stop.set()
+        stop.request()
 
     for name in ('SIGTERM', 'SIGINT'):
         sig = getattr(signal, name, None)
@@ -99,7 +149,7 @@ def sample_loop(path, interval, samples, jsonl=None, stop=None):
     the readings taken so far -- the caller still prints the summary, so a
     short run reports a verdict instead of silence.
     """
-    stop = stop or threading.Event()
+    stop = stop or StopFlag()
     readings, rotations = [], 0
     start_bytes = size_of(path)
     if start_bytes is None:
@@ -116,7 +166,7 @@ def sample_loop(path, interval, samples, jsonl=None, stop=None):
             log.flush()
         last = start_bytes
         for i in range(1, samples):
-            if stop.wait(interval):
+            if _sleep_interval(interval, stop):
                 break
             cur = size_of(path)
             if cur is None:
@@ -175,7 +225,7 @@ def main(argv=None):
         sys.stdout.reconfigure(line_buffering=True)
     except (AttributeError, ValueError):
         pass
-    stop = threading.Event()
+    stop = StopFlag()
     install_stop_handlers(stop)
     readings, rotations = sample_loop(args.log, args.interval, args.samples,
                                       args.jsonl, stop)
