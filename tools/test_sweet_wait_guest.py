@@ -51,6 +51,16 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        by timeout (124).
   19   a zero deadline is a timeout, not probe_failed: the startup guard
        exits before any probe runs, so no probe was attempted (#59).
+  20-22 a zero-padded deadline means the same as the unpadded one
+       (#61): with a clock that sits at the 8 s deadline on the
+       post-probe check, --deadline 8 and --deadline 08 both time
+       out with no snapshot, while --deadline 010 behaves as
+       decimal 10 and snapshots. The old script read 08 as octal,
+       errored "value too great for base", and the empty remaining()
+       let the deadline check fall through -- it snapshotted after
+       the budget was spent.
+  23   a non-numeric deadline is usage, not a hang or a silent
+       default: --deadline 8x exits 2 naming the option.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -196,6 +206,35 @@ def clock_sandbox(threshold):
     with open(os.path.join(tmp, 'tools', 'sweet-latency.py'), 'w',
               encoding='utf-8') as f:
         f.write(MARKER_LATENCY_STUB)
+    return tmp, launcher
+
+
+# A `date` function for #61: it returns 100 until the 5th call, 108 after
+# it, so the simulated clock sits at the 8 s deadline on the post-probe
+# check -- exactly the issue's repro, which runs --start 0 with a [30]
+# reading. The probe reads the panel (unlike clock_sandbox), so the bug
+# shows as a snapshot taken after the budget was spent.
+DATE_FUNC_61 = '''date() {
+  local n=0
+  if [[ -f date.calls ]]; then read -r n < date.calls; fi
+  n=$((n + 1))
+  printf '%s\\n' "$n" > date.calls
+  if ((n < 5)); then printf '100\\n'; else printf '108\\n'; fi
+}
+'''
+
+
+def decimal_deadline_sandbox():
+    """A sandbox for #61: a [30] reading and a clock that crosses the
+    8 s deadline on the post-probe check. Modelled on clock_sandbox,
+    but the probe reads the panel, so the verdict is decided by the
+    deadline parsing, not by probe failure. Returns (tmp, launcher)."""
+    tmp = sandbox([30], '')
+    launcher = os.path.join(tmp, 'launcher.sh')
+    with open(launcher, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('#!/usr/bin/env bash\n')
+        f.write(DATE_FUNC_61)
+        f.write('. ' + _sh_quote(SCRIPT) + ' "$@"\n')
     return tmp, launcher
 
 
@@ -421,6 +460,51 @@ def main():
           and 'WAIT_GUEST=probe_failed' not in r.stdout
           and not os.path.exists(os.path.join(tmp, 'probe-ran')),
           f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
+
+    # 20-21: a zero-padded deadline means the same as the unpadded one
+    # (#61). The clock sits at 100 until the post-probe check, then
+    # jumps to 108: at --deadline 8 the budget is spent, so the in-band
+    # reading must time out with no snapshot. The old script read 08
+    # as octal, errored "value too great for base", and the empty
+    # remaining() let the deadline check fall through -- it snapshotted
+    # and exited 0. Five `date` calls: T0, the start-sleep cap, the
+    # startup check, the loop condition, and the post-probe check.
+    for deadline in ('8', '08'):
+        tmp, launcher = decimal_deadline_sandbox()
+        snap_log = os.path.join(tmp, 'snapped.txt')
+        r = run_clock(tmp, launcher, '--deadline', deadline, '--start', '0',
+                      '--snap-cmd', f'echo snap >> "{snap_log}"')
+        check(f'a zero-padded deadline {deadline} times out like the unpadded one',
+              r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+              and 'WAIT_GUEST=ready' not in r.stdout and snaps(snap_log) == 0
+              and 'value too great for base' not in r.stderr
+              and date_calls(tmp) == 5,
+              f'rc={r.returncode} snaps={snaps(snap_log)} calls={date_calls(tmp)} '
+              f'out={r.stdout.strip().splitlines()[-1:]!r}')
+
+    # 22: 010 is decimal 10, not octal 8: at 8 s the budget is not
+    # spent, so the same fixture must snapshot and exit ready. The
+    # old script read it as octal 8 and timed out.
+    tmp, launcher = decimal_deadline_sandbox()
+    snap_log = os.path.join(tmp, 'snapped.txt')
+    r = run_clock(tmp, launcher, '--deadline', '010', '--start', '0',
+                  '--snap-cmd', f'echo snap >> "{snap_log}"')
+    check('a zero-padded deadline 010 behaves as decimal 10, not octal 8',
+          r.returncode == 0 and 'WAIT_GUEST=ready lit=30%' in r.stdout
+          and snaps(snap_log) == 1,
+          f'rc={r.returncode} snaps={snaps(snap_log)} '
+          f'out={r.stdout.strip().splitlines()[-1:]!r}')
+
+    # 23: a non-numeric deadline is usage, naming the option.
+    tmp = sandbox([30], '')
+    r = subprocess.run([BASH, str(SCRIPT), '--mon', 'dummy', '--outdir', tmp,
+                        '--deadline', '8x'],
+                       capture_output=True, text=True, encoding='utf-8',
+                       errors='replace', timeout=30)
+    check('a non-numeric deadline is usage, naming the option',
+          r.returncode == 2 and '--deadline' in (r.stderr or '')
+          and 'needs a whole number' in (r.stderr or ''),
+          f'rc={r.returncode} err={(r.stderr or "").strip()!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
