@@ -73,7 +73,26 @@ def test_defaults(mod):
     check("resolve_swipe respects explicit steps",
           mod.resolve_swipe(5, None, 562, 2380, 562, 400) == (5, 45))
     check("resolve_swipe respects explicit ms",
-          mod.resolve_swipe(None, 10, 562, 2380, 562, 400) == (79, 10))
+          mod.resolve_swipe(None, mod.SWIPE_MS_MIN, 562, 2380, 562, 400)
+          == (79, mod.SWIPE_MS_MIN))
+    # issue #30 item 4: below the floor is a refusal, not a clamp. usb-kbd
+    # polls at 10 ms with a 16-entry queue, so injection faster than that is
+    # dropped or coalesced and the guest sees one jump, not a drag - which is
+    # how 16- and 30-step swipes were silently ignored in #4 while the 60-step
+    # 45 ms drag worked.
+    check("the floor is the usb-kbd poll plus a margin", mod.SWIPE_MS_MIN == 12,
+          str(mod.SWIPE_MS_MIN))
+    try:
+        mod.resolve_swipe(None, 10, 562, 2380, 562, 400)
+        refused, why = False, 'accepted 10 ms'
+    except SystemExit as e:
+        refused, why = True, str(e)
+    check("a --ms below the floor exits instead of clamping", refused, why)
+    check("the refusal names the queue and the poll, not just the flag",
+          refused and 'usb-kbd' in why and '16-entry' in why and '--ms 10' in why,
+          why[:80])
+    check("the refusal does not silently produce the floor",
+          refused and 'is 12' not in why.replace('--ms 12', ''), why[:80])
     check("home gesture is the measured one",
           mod.HOME_GESTURE == (562, 2380, 562, 400, 60, 45))
 
