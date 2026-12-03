@@ -104,34 +104,16 @@ jobs:
           grep -q hfsplus /proc/filesystems && echo "hfsplus ready"
           apfs-fuse --help 2>&1 | head -2 || true
 
+      # The display check only applies when a smoke will actually run
+      # (#80): a skip_smoke dispatch builds an image only, and the step
+      # that uses the display is already skipped, so checking the backend
+      # here used to abort an image-only build when the runner lacked
+      # gtk/sdl. And it only checks the stock apt QEMU: a qemu-vphone
+      # smoke launches the fork build instead, which gets its own check
+      # after the build below, against the binary it will use.
       - name: Check the requested display backend exists
-        run: |
-          # 669d234 made egl-headless the default display, but its module
-          # (ui-egl-headless.so) ships in qemu-system-modules-opengl, which
-          # the stock --no-install-recommends install above used to omit.
-          # Without it QEMU dies before the guest boots, after the image
-          # build. Fail here instead, before the expensive work (#75).
-          # sdl/gtk are not provisioned: they need a GUI module package the
-          # headless runner does not install, so the check fails fast with
-          # a clear error instead of dying at launch.
-          case '${{ inputs.display }}' in
-            egl-headless) WANT=egl-headless ;;
-            sdl) WANT=sdl ;;
-            gtk) WANT=gtk ;;
-            none) echo "display=none: no backend needed"; exit 0 ;;
-            *) echo "::error::unknown display '${{ inputs.display }}'"; exit 1 ;;
-          esac
-          if qemu-system-aarch64 -display help 2>&1 | grep -q "$WANT"; then
-            echo "display backend '$WANT' available"
-          else
-            case "$WANT" in
-              egl-headless) HINT="install qemu-system-modules-opengl" ;;
-              *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
-            esac
-            echo "::error::QEMU has no '$WANT' display backend - $HINT"
-            qemu-system-aarch64 -display help 2>&1 || true
-            exit 1
-          fi
+        if: ${{ !inputs.skip_smoke && !inputs.qemu_vphone }}
+        run: bash tools/check-qemu-display.sh '${{ inputs.display }}'
 
       - name: Choose the big volume
         run: |
@@ -349,6 +331,14 @@ jobs:
           ninja -C build install 2>&1 | tail -2
           ls -la "$BIG/qvp/bin"
           echo "QEMU_SYSTEM_AARCH64=$BIG/qvp/bin/qemu-system-aarch64" >> "$GITHUB_ENV"
+
+      # The vphone smoke launches the fork binary, not the stock one:
+      # check the binary the smoke will actually use, after its build
+      # (#80). The stock check above is skipped for this input, and an
+      # image-only dispatch skips this one too.
+      - name: Check the requested display backend exists
+        if: ${{ inputs.qemu_vphone && !inputs.skip_smoke }}
+        run: bash tools/check-qemu-display.sh '${{ inputs.display }}' "$QEMU_SYSTEM_AARCH64"
 
       - name: Fetch the latest kernel from the rolling release
         run: |
