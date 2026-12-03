@@ -14,7 +14,7 @@ on:
       display:
         description: 'QEMU display backend; none is the #69 discriminator - a pmemsave-only probe with no display at all'
         type: choice
-        options: ['egl-headless', 'none', 'sdl', 'gtk']
+        options: ['egl-headless', 'none']
         default: 'egl-headless'
       snap_every:
         description: 'Framebuffer snapshot interval in seconds'
@@ -77,7 +77,7 @@ jobs:
           # overlay before QEMU starts, so a missing qemu-img kills the smoke
           # before the guest boots (run 46860894597).
           sudo apt-get install -y --no-install-recommends \
-            hfsprogs qemu-system-arm qemu-utils libfuse3-dev bzip2 libbz2-dev zlib1g-dev \
+            hfsprogs qemu-system-arm qemu-system-modules-opengl qemu-utils libfuse3-dev bzip2 libbz2-dev zlib1g-dev \
             libattr1-dev cmake ninja-build g++ rsync clang llvm
           # sgan81/apfs-fuse: Alpine pins 66b86bd (2023-03-12); use the same.
           git clone -q https://github.com/sgan81/apfs-fuse
@@ -97,6 +97,12 @@ jobs:
           }
           grep -q hfsplus /proc/filesystems && echo "hfsplus ready"
           apfs-fuse --help 2>&1 | head -2 || true
+
+      - name: Check QEMU display backend
+        if: ${{ !inputs.skip_smoke && !inputs.qemu_vphone }}
+        env:
+          QEMU_DISPLAY: ${{ inputs.display }}
+        run: bash tools/check-qemu-display.sh
 
       - name: Choose the big volume
         run: |
@@ -314,6 +320,12 @@ jobs:
           ninja -C build install 2>&1 | tail -2
           ls -la "$BIG/qvp/bin"
           echo "QEMU_SYSTEM_AARCH64=$BIG/qvp/bin/qemu-system-aarch64" >> "$GITHUB_ENV"
+
+      - name: Check QEMU display backend
+        if: ${{ !inputs.skip_smoke && inputs.qemu_vphone }}
+        env:
+          QEMU_DISPLAY: ${{ inputs.display }}
+        run: bash tools/check-qemu-display.sh
 
       - name: Fetch the latest kernel from the rolling release
         run: |
@@ -1154,7 +1166,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-arm qemu-utils llvm
+            qemu-system-arm qemu-system-modules-opengl qemu-utils llvm
+
+      - name: Check QEMU display backend
+        env:
+          QEMU_DISPLAY: ${{ inputs.display }}
+        run: bash tools/check-qemu-display.sh
 
       - name: Choose the big volume
         run: |
