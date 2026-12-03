@@ -151,6 +151,16 @@ def main():
     log = os.path.join(tmp, 'qemu.log')
     with open(log, 'wb') as f:
         f.write(b'0' * 4096)
+    for interval in ('-60', 'nan', 'inf', '-inf'):
+        jsonl = os.path.join(tmp, 'invalid.jsonl')
+        r = run_tool('--log', log, '--interval=' + interval, '--jsonl', jsonl)
+        check(f'invalid interval {interval} rejects sampling before the first row',
+              r.returncode == 2 and '--interval' in r.stderr
+              and not summary(r.stdout) and not os.path.exists(jsonl))
+    r = run_tool('--log', log, '--interval', '0')
+    check('a zero interval still takes two readings',
+          r.returncode == 0 and 'samples=2' in summary(r.stdout))
+
     g = Grower(log)
     g.start()
     r = run_tool('--log', log, '--interval', '0.1', '--samples', '4')

@@ -41,6 +41,7 @@ Run: python tools/sweet-log-growth.py --log <path> [--interval S] [--samples N]
 """
 import argparse
 import json
+import math
 import os
 import signal
 import sys
@@ -158,6 +159,9 @@ def main(argv=None):
         print(f'log-growth: {args.log} {cur / MB:.1f} MB ({cur} bytes)')
         print(f'LOG_GROWTH=size size_mb={cur / MB:.1f}')
         return 0
+
+    if not math.isfinite(args.interval) or args.interval < 0:
+        ap.error('--interval must be finite and nonnegative')
 
     if args.samples < 2:
         # One reading cannot say whether a log is growing. Refuse rather than
