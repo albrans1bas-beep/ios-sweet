@@ -58,6 +58,11 @@ Checks:
      track B);
  28. host-tools.yml runs this suite;
  29. host-tools.yml triggers on packaging/** so a script change runs it.
+ 30. the AppVersion / ForkCommit defaults are guarded by #ifndef, so a
+     release /D survives preprocessing (issue #20);
+ 31. a mini ISPP simulation proves a supplied /DAppVersion + /DForkCommit
+     win over the defaults, and that a missing ForkCommit still fails
+     the build (issue #20);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -111,6 +116,56 @@ def section(src, name):
     rest = src[m.end():]
     nxt = re.search(r'(?m)^\[', rest)
     return rest[:nxt.start()] if nxt else rest
+
+
+def ispp_defines(iss, supplied):
+    """Minimal ISPP simulation over the script's preprocessor lines.
+
+    Only what this script uses: #ifndef / #ifdef / #if (NAME == "lit")
+    / #define / #error / #else / #endif. Returns (defines, errored).
+    It is not a general preprocessor — it exists so the /D behaviour
+    in check 31 is verified by execution, not by eyeballing the
+    #ifndef text. The real check is still iscc on Windows; this pins
+    the logic so a future unconditional #define cannot slip past the
+    static suite the way the #20 bug did.
+    """
+    defines = dict(supplied)
+    # Each frame: (parent_active, condition). Active = parent and cond.
+    stack = [(True, True)]
+    errored = False
+    for raw in iss.splitlines():
+        line = raw.strip()
+        m = re.match(r'#ifndef\s+([A-Za-z_][A-Za-z0-9_]*)', line)
+        if m:
+            stack.append((stack[-1][0] and stack[-1][1],
+                          m.group(1) not in defines))
+            continue
+        m = re.match(r'#ifdef\s+([A-Za-z_][A-Za-z0-9_]*)', line)
+        if m:
+            stack.append((stack[-1][0] and stack[-1][1],
+                          m.group(1) in defines))
+            continue
+        m = re.match(r'#if\s+([A-Za-z_][A-Za-z0-9_]*)\s*==\s*"([^"]*)"', line)
+        if m:
+            stack.append((stack[-1][0] and stack[-1][1],
+                          defines.get(m.group(1), '') == m.group(2)))
+            continue
+        if line == '#else':
+            if len(stack) > 1:
+                parent, cond = stack[-1]
+                stack[-1] = (parent, not cond)
+            continue
+        if line == '#endif':
+            if len(stack) > 1:
+                stack.pop()
+            continue
+        m = re.match(r'#define\s+([A-Za-z_][A-Za-z0-9_]*)\s+"([^"]*)"', line)
+        if m and stack[-1][0] and stack[-1][1]:
+            defines[m.group(1)] = m.group(2)
+            continue
+        if line.startswith('#error') and stack[-1][0] and stack[-1][1]:
+            errored = True
+    return defines, errored
 
 
 def main():
@@ -215,6 +270,31 @@ def main():
           'run: python3 tools/test_sweet_packaging.py' in ht)
     check('host-tools.yml triggers on packaging/**',
           "'packaging/**'" in ht)
+    # Issue #20: the two unconditional #defines overwrote the release
+    # /DAppVersion and /DForkCommit, so a release build always reported
+    # 0.1.0 and then failed on the empty ForkCommit. The defaults must
+    # be guarded, and each name must be defined exactly once.
+    def guarded(name):
+        return re.search(
+            r'(?m)^#ifndef ' + name + r'\s*\n#define ' + name +
+            r' "[^"]*"\s*\n#endif\s*$', iss) is not None
+    single = all(len(re.findall(r'(?m)^#define ' + n + r' ', iss)) == 1
+                 for n in ('AppVersion', 'ForkCommit'))
+    check('release /D defaults are #ifndef-guarded (issue #20)',
+          guarded('AppVersion') and guarded('ForkCommit') and single)
+    supplied, err_supplied = ispp_defines(
+        iss, {'AppVersion': '1.2.3', 'ForkCommit': 'abc'})
+    default, err_default = ispp_defines(iss, {})
+    version_only, err_version_only = ispp_defines(
+        iss, {'AppVersion': '1.2.3'})
+    check('supplied /D wins; missing ForkCommit still fails (issue #20)',
+          supplied.get('AppVersion') == '1.2.3'
+          and supplied.get('ForkCommit') == 'abc' and not err_supplied
+          and default.get('AppVersion') == '0.1.0'
+          and default.get('ForkCommit') == '' and err_default
+          and err_version_only,
+          f"supplied={supplied} err={err_supplied}; "
+          f"default err={err_default}; version-only err={err_version_only}")
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
