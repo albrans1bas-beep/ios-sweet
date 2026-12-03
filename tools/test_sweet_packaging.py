@@ -99,6 +99,11 @@ Checks:
  46. moving the env probe below the PATH probe (the issue's own
      mutation) flips the order and the fixture, so a future
      reorder cannot stay green (issue #38);
+ 47. no { ... } comment in [Code] nests a brace: the Inno Setup
+     lexer ends a brace comment at the first }, so a {pf} or
+     {#QemuSha512} in a comment's prose would expose the rest as
+     code and block compilation — and a control mutation proves
+     the detector catches one (issue #39);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -176,12 +181,17 @@ def resolve_qemu_path_body(code):
 
 
 def strip_pascal_comments(src):
-    """Remove { ... } comments, honouring nesting and string literals.
+    """Remove Pascal comments the way the Inno Setup lexer sees them.
 
-    Comments here nest a {pf} constant inside their prose, so a
-    flat {[^}]*} would stop at the wrong brace; and {pf} / {tmp}
-    also appear inside single-quoted string literals, where the
-    braces are not comments at all.
+    A { ... } comment ends at the FIRST }, it does not nest — a
+    {pf} or {#QemuSha512} inside a comment's prose ends the comment
+    early and exposes the rest of the prose as code (issue #39).
+    // comments run to end of line. Braces inside single-quoted
+    Pascal strings ('{tmp}') and double-quoted Inno values
+    ("{app}") are not comments at all. A // inside a double-quoted
+    value (the https:// in a #define) is not a comment either, so
+    only lines outside a quoted value are truncated in the stripped
+    view; checks that need those lines read the raw script.
     """
     out = []
     i = 0
@@ -199,20 +209,65 @@ def strip_pascal_comments(src):
                 j += 1
             out.append(src[i:j + 1])
             i = j + 1
+        elif c == '"':
+            j = src.find('"', i + 1)
+            if j == -1:
+                out.append(src[i:])
+                break
+            out.append(src[i:j + 1])
+            i = j + 1
+        elif c == '/' and i + 1 < n and src[i + 1] == '/':
+            j = src.find('\n', i)
+            i = n if j == -1 else j
         elif c == '{':
-            depth = 1
-            j = i + 1
-            while j < n and depth:
-                if src[j] == '{':
-                    depth += 1
-                elif src[j] == '}':
-                    depth -= 1
-                j += 1
-            i = j
+            j = src.find('}', i)
+            i = n if j == -1 else j + 1
         else:
             out.append(c)
             i += 1
     return ''.join(out)
+
+
+def nested_brace_comments(src):
+    """Lines where a { ... } comment's prose contains another {.
+
+    Uses the same first-} rule as strip_pascal_comments, so a hit
+    is exactly what the Inno Setup lexer would end early on. Each
+    hit is (line number, first 60 characters of the comment body).
+    """
+    bad = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c == "'":
+            j = i + 1
+            while j < n:
+                if src[j] == "'":
+                    if j + 1 < n and src[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            i = j + 1
+        elif c == '"':
+            j = src.find('"', i + 1)
+            i = n if j == -1 else j + 1
+        elif c == '/' and i + 1 < n and src[i + 1] == '/':
+            j = src.find('\n', i)
+            i = n if j == -1 else j
+        elif c == '{':
+            j = src.find('}', i)
+            if j == -1:
+                bad.append((src[:i].count('\n') + 1, 'unterminated comment'))
+                break
+            if '{' in src[i + 1:j]:
+                bad.append((src[:i].count('\n') + 1,
+                            src[i + 1:j][:60].replace('\n', ' ')))
+            i = j + 1
+        else:
+            i += 1
+    return bad
 
 
 def iss_fallback_dirs(body):
@@ -725,6 +780,26 @@ def main():
             first_detail = 'no LoadStringFromFile(Path, ...) call'
     check('FirstLineOfFile reads into AnsiString, decodes to String (issue #34)',
           first_ok, first_detail)
+    # Issue #39: the Inno Setup Pascal Script lexer ends a { ... }
+    # comment at the FIRST }, so a {pf} or {#QemuSha512} inside a
+    # comment's prose ends the comment early and exposes the rest of
+    # the prose as code — the installer does not compile. The
+    # suite's stripper used to honour nesting, so it stayed green
+    # while ISCC would fail. The stripper now follows the lexer,
+    # and this check pins both halves: no comment in [Code] nests
+    # a brace, and a control mutation that puts one back is caught
+    # (the detector flags it, and the stripped view still holds the
+    # leaked prose — exactly what the compiler would choke on).
+    nested = nested_brace_comments(code)
+    control_src = ("  { prose with {#QemuSha512} inside }\n"
+                   "  Result := True;\n")
+    control_nested = nested_brace_comments(control_src)
+    control_leaked = 'inside }' in strip_pascal_comments(control_src)
+    check('no { ... } comment nests a brace (issue #39)',
+          not nested and len(control_nested) == 1 and control_leaked,
+          f'nested at {nested}' if nested else
+          ('control not flagged' if not control_nested else
+           'control prose not leaked' if not control_leaked else ''))
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
