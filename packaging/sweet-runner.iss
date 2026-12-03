@@ -75,7 +75,7 @@ DefaultGroupName=Sweet Runner
 PrivilegesRequired=lowest
 ; v1.0 is x64 Windows only. ARM64 Windows is track B (docs/PLAN-V2.md §4)
 ; and waits on a boot test there; do not widen this until that lands.
-ArchitecturesAllowed=x64compatible
+ArchitecturesAllowed=x64os
 OutputDir=..\release
 OutputBaseFilename=SweetRunner-{#AppVersion}-setup
 Compression=lzma2
