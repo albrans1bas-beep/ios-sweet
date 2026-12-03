@@ -269,6 +269,25 @@ def _logfile_ok(result, path):
     return True
 
 
+def _fresh_rot_path(outdir):
+    """A logfile switch target no earlier attempt created (issue #18).
+
+    A previous run can leave its switch target behind when the switch
+    back to qemu.log fails — QEMU keeps logging to it, so it holds the
+    only copy of that run's post-switch diagnostics. The old code
+    deleted that file up front (to keep the "QEMU created the target"
+    check honest) and so erased the previous run's tail before even
+    connecting to QMP. A fresh name per attempt keeps that check honest
+    without touching anything an earlier attempt retained.
+    """
+    base = os.path.join(outdir, 'qemu.log.rot')
+    for i in range(1000):
+        candidate = f'{base}.{os.getpid()}.{i}'
+        if not os.path.exists(candidate):
+            return candidate
+    return f'{base}.{os.getpid()}.{time.time_ns()}'
+
+
 def rotate_log(mon, outdir, session_fn=None):
     """Rotate qemu.log through QEMU's HMP `logfile` command (issue #7).
 
@@ -291,21 +310,18 @@ def rotate_log(mon, outdir, session_fn=None):
     field counts as a refusal, and the rename only happens after QEMU
     has actually created the switch target (issue #12) — otherwise the
     launcher could report success while QEMU kept writing to a file
-    the launch loop no longer watches.
+    the launch loop no longer watches. The switch target is fresh per
+    attempt (issue #18): output a previous run retained under
+    qemu.log.rot is never deleted or folded, and only this attempt's
+    file is folded into qemu.log.1 and removed after a successful
+    switch back.
     """
     log = os.path.join(outdir, 'qemu.log')
     rotated = os.path.join(outdir, 'qemu.log.1')
-    tmp = os.path.join(outdir, 'qemu.log.rot')
+    tmp = _fresh_rot_path(outdir)
     if not os.path.exists(log):
         return False
     try:
-        # A stale tmp from an earlier run would make the "QEMU created
-        # the switch target" check below meaningless; a previous run's
-        # QEMU is gone, so its tmp holds nothing live.
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
         open_session = session_fn or qmp_session
         s, call = open_session(mon)
         try:
