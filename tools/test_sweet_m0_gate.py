@@ -29,6 +29,10 @@ checks pin the wiring that has to agree across the two jobs:
   * the verdict runs sweet-app-check.py --app Preferences and prints
     M0: PASS / M0: FAIL, and the gate installs qemu-utils (rebase needs
     qemu-img).
+  * both jobs install qemu-system-modules-opengl (the egl-headless
+    module) and check the requested display backend before the expensive
+    work, so a missing backend fails fast instead of dying at launch
+    (issue #75).
 
 The last two checks run the real tools/qemu-sweet.py against a fake
 qemu-img and a fake QEMU: --resume must keep a pre-placed overlay
@@ -148,6 +152,23 @@ def gate_checks(text):
         and 'M0: PASS' in gate and 'M0: FAIL' in gate)
     has('gate installs qemu-utils (rebase needs qemu-img)',
         'qemu-system-arm qemu-utils llvm' in gate)
+    # 669d234 made egl-headless the default display, but its module
+    # (ui-egl-headless.so) ships in qemu-system-modules-opengl, only a
+    # Recommended package of qemu-system-arm, so a stock
+    # --no-install-recommends install used to omit it and QEMU died
+    # before the guest booted (issue #75). Both jobs install the module
+    # and check the requested backend with `qemu-system-aarch64
+    # -display help` before the expensive work (image build / artifact
+    # downloads), so a missing backend fails fast with a clear error.
+    has('image job installs qemu-system-modules-opengl (egl-headless module, #75)',
+        'clang llvm \\\n            qemu-system-modules-opengl' in rootfs)
+    has('gate job installs qemu-system-modules-opengl (egl-headless module, #75)',
+        'qemu-system-arm qemu-utils llvm qemu-system-modules-opengl' in gate)
+    has('both jobs check the requested display backend before the expensive work (#75)',
+        'Check the requested display backend exists' in rootfs
+        and 'Check the requested display backend exists' in gate
+        and 'qemu-system-aarch64 -display help' in rootfs
+        and 'qemu-system-aarch64 -display help' in gate)
     return out
 
 
@@ -294,6 +315,14 @@ def main():
         ('dropped --resume',
          text.replace('            --resume --dump-symbol', '            --dump-symbol'),
          'gate launches the launcher on gate-out with --overlay --resume'),
+        ('dropped opengl module from the gate job',
+         text.replace('qemu-system-arm qemu-utils llvm qemu-system-modules-opengl',
+                      'qemu-system-arm qemu-utils llvm'),
+         'gate job installs qemu-system-modules-opengl (egl-headless module, #75)'),
+        ('dropped opengl module from the image job',
+         text.replace('clang llvm \\\n            qemu-system-modules-opengl',
+                      'clang llvm'),
+         'image job installs qemu-system-modules-opengl (egl-headless module, #75)'),
     ]
     for label, mutant, broken in mutants:
         got = {n: ok for n, ok, _ in gate_checks(mutant)}
