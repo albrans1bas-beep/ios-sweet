@@ -603,8 +603,12 @@ def main():
                   f'match local {local_sha}', file=sys.stderr)
             return 1
         dest = f"{guest_dest_dir(name)}/{name}"
+        # ASCII-only verdict: the suite reads this line back and prints
+        # it in its own verdicts, and on Windows stdout is cp1252 — the
+        # U+2026 this line used to end with came back as byte 0x85,
+        # which the suite's UTF-8 decode then choked on (issue #9).
         print(f'file-put {name} -> {dest} '
-              f'({size} bytes, sha256 {local_sha[:12]}…)')
+              f'({size} bytes, sha256 {local_sha[:12]}...)')
         return 0
 
     if a.cmd == 'launch':
