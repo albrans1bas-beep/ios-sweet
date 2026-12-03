@@ -85,6 +85,9 @@ Checks:
  40. a Windows fixture with the pinned binary only under D:\\QEMU
      resolves there, and PATH / the env var still win when set
      (issue #28);
+ 41. FirstLineOfFile reads into an AnsiString — the type
+     LoadStringFromFile declares — and decodes it into a String,
+     so the script compiles (issue #34);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -545,6 +548,39 @@ def main():
     check('fallback-only fixture resolves under D:\\QEMU (issue #28)',
           fixture_ok,
           'env / PATH / fallback precedence wrong' if not fixture_ok else '')
+    # Issue #34: FirstLineOfFile passed a String variable to
+    # LoadStringFromFile, whose output parameter Inno Setup declares
+    # as `var S: AnsiString` — a var parameter must match its
+    # declared type, so the script did not compile and the QEMU
+    # probes that call FirstLineOfFile could not build. Pin the
+    # declared type of the variable the call passes, and that the
+    # function still hands its callers a String first line: the
+    # AnsiString is decoded into a String and the line splitting
+    # still runs on that String.
+    first_body = re.search(
+        r'(?ms)^function FirstLineOfFile\(const Path: String\): String;\n'
+        r'var\n(.*?)\nbegin\n(.*?)\nend;', code)
+    first_ok = False
+    first_detail = 'FirstLineOfFile not found in the expected shape'
+    if first_body:
+        var_block, first_code = first_body.group(1), first_body.group(2)
+        call = re.search(r'LoadStringFromFile\(Path, (\w+)\)', first_code)
+        if call:
+            name = call.group(1)
+            decl = re.search(r'(?m)^\s*' + re.escape(name) + r': (\w+);',
+                             var_block)
+            first_ok = (decl is not None and decl.group(1) == 'AnsiString'
+                        and re.search(r'(?m)^\s*Content: String;',
+                                      var_block) is not None
+                        and re.search(r'(?m)^\s*Content := ' + re.escape(name) + r';',
+                                      first_code) is not None
+                        and 'Pos(#13#10, Content)' in first_code)
+            first_detail = (f'{name}: {decl.group(1)}' if decl else
+                            f'{name} not declared')
+        else:
+            first_detail = 'no LoadStringFromFile(Path, ...) call'
+    check('FirstLineOfFile reads into AnsiString, decodes to String (issue #34)',
+          first_ok, first_detail)
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
