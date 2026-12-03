@@ -23,8 +23,8 @@ Checks:
  2. [Setup] AppName is "Sweet Runner";
  3. PrivilegesRequired=lowest (per-user, no admin);
  4. DefaultDirName is {localappdata}\\Programs\\Sweet Runner;
- 5. no install path under Program Files (the only "Program Files" in
-    the file is the QEMU detection path in [Code]);
+ 5. no install path under Program Files (every "Program Files"
+    in the file is a QEMU detection path in [Code]);
  6. AppVersion is a dotted x.y.z (the tag without its leading v);
  7. OutputBaseFilename is SweetRunner-{#AppVersion}-setup;
  8. [Files] installs SweetRunner.exe;
@@ -78,6 +78,13 @@ Checks:
      path is the one the version check runs (issue #25);
  37. the startup warning names a wrong-version QEMU instead of
      claiming QEMU is missing (issue #25);
+ 38. ResolveQemuPath probes the launcher's fallback directories, in
+     the launcher's order (issue #28);
+ 39. PATH is consulted before the fallback directories, the way
+     find_qemu does (issue #28);
+ 40. a Windows fixture with the pinned binary only under D:\\QEMU
+     resolves there, and PATH / the env var still win when set
+     (issue #28);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -142,6 +149,120 @@ def qemu_found_body(code):
     """
     m = re.search(r'(?ms)^function QemuFound\(\).*?\nend;', code)
     return m.group(0) if m else ''
+
+
+def resolve_qemu_path_body(code):
+    """Text of ResolveQemuPath, from its header to its closing end.
+
+    The nested blocks are indented, so the closing `end;` is the
+    first one at column 0 after the header.
+    """
+    m = re.search(r'(?ms)^function ResolveQemuPath\(\).*?^end;', code)
+    return m.group(0) if m else ''
+
+
+def strip_pascal_comments(src):
+    """Remove { ... } comments, honouring nesting and string literals.
+
+    Comments here nest a {pf} constant inside their prose, so a
+    flat {[^}]*} would stop at the wrong brace; and {pf} / {tmp}
+    also appear inside single-quoted string literals, where the
+    braces are not comments at all.
+    """
+    out = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c == "'":
+            j = i + 1
+            while j < n:
+                if src[j] == "'":
+                    if j + 1 < n and src[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            out.append(src[i:j + 1])
+            i = j + 1
+        elif c == '{':
+            depth = 1
+            j = i + 1
+            while j < n and depth:
+                if src[j] == '{':
+                    depth += 1
+                elif src[j] == '}':
+                    depth -= 1
+                j += 1
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def iss_fallback_dirs(body):
+    """Fallback directories ResolveQemuPath probes, in order.
+
+    Each fallback branch names '<dir>\\qemu-system-aarch64.exe' as
+    a single-quoted literal; the `where` probe names the binary
+    without a preceding backslash, so it is not picked up. {pf}
+    expands to the configured Program Files path, which on a
+    standard machine is C:\\Program Files.
+    """
+    dirs = []
+    for lit in re.findall(
+            r"FileExists\((?:ExpandConstant\()?'([^']*\\qemu-system-aarch64\.exe)'",
+            body):
+        d = lit[:len(lit) - len('\\qemu-system-aarch64.exe')]
+        dirs.append(d.replace('{pf}', 'C:\\Program Files').lower())
+    return dirs
+
+
+def launcher_fallback_dirs(src):
+    """Fallback directories find_qemu probes, in order.
+
+    Parsed from tools/qemu-sweet.py: os.path.join(pf, '<dir>')
+    entries use the ProgramFiles env var, r'...' entries are
+    literal paths. Normalised the same way as iss_fallback_dirs so
+    the two lists compare directly.
+    """
+    m = re.search(r'(?ms)def find_qemu\(.*?\n    for d in \((.*?)\)\s*:', src)
+    if m is None:
+        return []
+    dirs = []
+    for joined, literal in re.findall(
+            r"os\.path\.join\(pf, '([^']+)'\)|r'([^']+)'", m.group(1)):
+        if joined:
+            dirs.append(('C:\\Program Files\\' + joined).lower())
+        else:
+            dirs.append(literal.lower())
+    return dirs
+
+
+def resolve_qemu_sim(dirs, files, env_path='', path_entries=()):
+    """Mirror of ResolveQemuPath's order over a fake filesystem.
+
+    dirs is the fallback-directory list extracted from the .iss, in
+    order; files is the set of paths that exist. Only what the
+    installer consults: the env var, PATH entries in order, then
+    each fallback directory in order. '' when nothing resolves.
+    The real check is still a compiled installer run on Windows;
+    this pins the order so a future .iss edit that drops a fallback
+    directory, or probes PATH after it, fails here first — the same
+    reason check 31 simulates the preprocessor instead of eyeballing
+    the #ifndef text.
+    """
+    if env_path and env_path in files:
+        return env_path
+    for entry in path_entries:
+        if entry in files:
+            return entry
+    for d in dirs:
+        cand = d + '\\qemu-system-aarch64.exe'
+        if cand in files:
+            return cand
+    return ''
 
 
 def ispp_defines(iss, supplied):
@@ -213,14 +334,21 @@ def main():
     check('install dir is {localappdata}\\Programs\\Sweet Runner',
           re.search(r'(?m)^DefaultDirName=\{localappdata\}\\Programs\\Sweet Runner\s*$',
                      setup) is not None)
-    # "Program Files" may appear exactly once: the QEMU detection path
-    # in [Code] (the pinned installer's default directory). It must
-    # never be an install target.
-    pf = [line for line in iss.splitlines() if 'Program Files' in line]
+    # "Program Files" may appear only as a QEMU detection path in
+    # [Code] — never as an install target. Pascal comments ({ ... })
+    # can mention it in prose, so strip them first; what is left
+    # must all be detection paths naming the QEMU binary, including
+    # the hard-coded C:\Program Files\QEMU fallback (issue #28).
+    # The install sections must not mention it at all.
+    code_nocomments = strip_pascal_comments(iss)
+    pf = [line for line in code_nocomments.splitlines()
+          if 'Program Files' in line]
     check('no install path under Program Files',
-          len(pf) == 1 and 'qemu-system-aarch64.exe' in pf[0]
-          and 'C:\\Program Files\\qemu' in pf[0],
-          f'{len(pf)} line(s) mention it')
+          len(pf) >= 1
+          and all('qemu-system-aarch64.exe' in line for line in pf)
+          and 'C:\\Program Files\\QEMU\\qemu-system-aarch64.exe' in code_nocomments
+          and 'Program Files' not in setup + files + dirs,
+          f'{len(pf)} detection line(s)')
     m = re.search(r'(?m)^#define AppVersion "([0-9]+\.[0-9]+\.[0-9]+)"\s*$', iss)
     check('AppVersion is a dotted x.y.z', m is not None,
           m.group(1) if m else 'no match')
@@ -365,10 +493,58 @@ def main():
           'old FileExists-alone shape still present'
           if "Result := True;" in qemu_found_body(code) else '')
     check('PATH branch returns the found path (issue #25)',
-          'Result := FirstLineOfFile(WhereOut);' in code)
+          'Candidate := FirstLineOfFile(WhereOut);' in code
+          and 'Result := Candidate;' in code)
     check('startup warning names a wrong-version QEMU (issue #25)',
           'not the pinned version' in code
           and "else if not QemuVersionIsPinned(QemuPath) then" in code)
+    # Issue #28: ResolveQemuPath checked the default directory
+    # before PATH and never looked in the launcher's fallback
+    # directories, so a pinned QEMU under D:\QEMU read as missing
+    # and Setup offered a redundant download. The installer must
+    # probe exactly the directories find_qemu probes, in the
+    # launcher's order: env var, PATH, then {pf}\QEMU, {pf}\qemu,
+    # C:\Program Files\QEMU, D:\QEMU, D:\qemu. Pin the order by
+    # extracting both lists and comparing them, and pin the
+    # fallback-only case with a simulated Windows fixture — the
+    # repro from the issue, where the binary exists only under
+    # D:\QEMU and PATH is empty.
+    resolve_body = resolve_qemu_path_body(code)
+    iss_dirs = iss_fallback_dirs(resolve_body)
+    qemu_sweet = open(os.path.join(HERE, 'qemu-sweet.py'),
+                      encoding='utf-8').read() \
+        if os.path.isfile(os.path.join(HERE, 'qemu-sweet.py')) else ''
+    launch_dirs = launcher_fallback_dirs(qemu_sweet)
+    check('installer probes the launcher fallback directories, in order (issue #28)',
+          bool(iss_dirs) and iss_dirs == launch_dirs,
+          f'iss={iss_dirs} launcher={launch_dirs}')
+    where_at = resolve_body.find('where qemu-system-aarch64.exe')
+    first_fallback_at = min(
+        (resolve_body.find(d) for d in
+         ("{pf}\\QEMU", "{pf}\\qemu", "C:\\Program Files\\QEMU",
+          "D:\\QEMU", "D:\\qemu") if resolve_body.find(d) >= 0),
+        default=-1)
+    check('PATH is consulted before the fallback directories (issue #28)',
+          resolve_body.find("GetEnv('QEMU_SYSTEM_AARCH64')") >= 0
+          and 0 <= where_at < first_fallback_at,
+          'where probe missing or after a fallback dir'
+          if not (0 <= where_at < first_fallback_at) else '')
+    fixture_files = {'d:\\qemu\\qemu-system-aarch64.exe'}
+    sim = lambda files, env='', path=(): resolve_qemu_sim(
+        iss_dirs, files, env, path)
+    fixture_ok = (
+        bool(iss_dirs)
+        and sim(fixture_files) == 'd:\\qemu\\qemu-system-aarch64.exe'
+        and sim(fixture_files | {'c:\\tools\\qemu-system-aarch64.exe'},
+                path=('c:\\tools\\qemu-system-aarch64.exe',))
+        == 'c:\\tools\\qemu-system-aarch64.exe'
+        and sim(fixture_files | {'e:\\custom\\qemu-system-aarch64.exe'},
+                env='e:\\custom\\qemu-system-aarch64.exe')
+        == 'e:\\custom\\qemu-system-aarch64.exe'
+        and sim(set()) == '')
+    check('fallback-only fixture resolves under D:\\QEMU (issue #28)',
+          fixture_ok,
+          'env / PATH / fallback precedence wrong' if not fixture_ok else '')
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
