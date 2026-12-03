@@ -21,6 +21,11 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        out-of-band guest with --deadline 1 --settle 2 finishes in ~1 s,
        not ~3 s. The old loop counted only POLL, so the settle and the
        probe/gesture time ran past the deadline it printed.
+  11-12 a probe that returns after the deadline is never accepted
+       (#50 follow-up): a late in-band reading is a timeout with no
+       snapshot, and a late out-of-band reading starts no gestures.
+       The old script snapshotted [30] and exited 0 after 1.26 s,
+       and ran both gestures on [1] before exiting 3 after 3.69 s.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -59,18 +64,28 @@ if not v:
 print(f'probe: panel 1125x2436 lit {v}%')
 '''
 
-INPUT_STUB = 'import sys\nsys.exit(0)\n'
+INPUT_STUB = 'import sys\nopen("gestures.txt", "a").write("x\\n")\nsys.exit(0)\n'
+
+# A slow stub sleeps 2.2 s before answering, the way a real probe/gesture
+# call can when QEMU is busy -- the verification repro for #50's follow-up.
+# The checks use a 2 s deadline with it: a 1 s deadline would race the
+# one-second granularity of `date +%s` (the script can straddle a second
+# boundary and exit before the probe even runs), while 2.2 s past a 2 s
+# deadline always reads as spent.
+SLOW_PREFIX = 'import time; time.sleep(2.2)\n'
 
 
-def sandbox(values, snap_log):
+def sandbox(values, snap_log, slow=False):
     """A temp cwd holding stub tools/ and the scripts under test."""
     tmp = tempfile.mkdtemp(prefix='wait-guest-')
     tools = os.path.join(tmp, 'tools')
     os.makedirs(tools)
+    latency = (SLOW_PREFIX + LATENCY_STUB) if slow else LATENCY_STUB
+    gesture = (SLOW_PREFIX + INPUT_STUB) if slow else INPUT_STUB
     with open(os.path.join(tools, 'sweet-latency.py'), 'w', encoding='utf-8') as f:
-        f.write(LATENCY_STUB)
+        f.write(latency)
     with open(os.path.join(tools, 'sweet-input.py'), 'w', encoding='utf-8') as f:
-        f.write(INPUT_STUB)
+        f.write(gesture)
     with open(os.path.join(tmp, 'values.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(str(v) for v in values) + '\n')
     return tmp
@@ -95,6 +110,14 @@ def snaps(snap_log):
     if not os.path.exists(snap_log):
         return 0
     with open(snap_log, encoding='utf-8') as f:
+        return len([ln for ln in f if ln.strip()])
+
+
+def gestures(tmp):
+    log = os.path.join(tmp, 'gestures.txt')
+    if not os.path.exists(log):
+        return 0
+    with open(log, encoding='utf-8') as f:
         return len([ln for ln in f if ln.strip()])
 
 
@@ -174,6 +197,31 @@ def main():
           f'rc={r.returncode} elapsed={elapsed:.2f}s')
     check('nothing is snapshotted on a wall-clock timeout', snaps(snap_log) == 0,
           f'runs={snaps(snap_log)}')
+
+    # 11-12: a probe that returns after the deadline is never accepted
+    # (#50 follow-up). Both stubs sleep 2.2 s, the deadline is 2 s, and
+    # settle/poll are zero -- the verification repro, with the deadline
+    # widened from 1 s so `date +%s` granularity cannot end the run
+    # before the probe even starts. The lower elapsed bound proves the
+    # slow probe actually ran; the upper bound proves no extra work ran.
+    tmp = sandbox([30], '', slow=True)
+    t0 = time.monotonic()
+    r, snap_log = run(tmp, '--deadline', '2', '--start', '0')
+    elapsed = time.monotonic() - t0
+    check('a late in-band probe is a timeout, not ready, with no snapshot',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+          and 'WAIT_GUEST=ready' not in r.stdout and snaps(snap_log) == 0
+          and 2.0 <= elapsed < 4.0,
+          f'rc={r.returncode} snaps={snaps(snap_log)} elapsed={elapsed:.2f}s')
+    tmp = sandbox([1] * 10, '', slow=True)
+    t0 = time.monotonic()
+    r, snap_log = run(tmp, '--deadline', '2', '--start', '0')
+    elapsed = time.monotonic() - t0
+    check('a late out-of-band probe starts no gestures',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+          and gestures(tmp) == 0 and snaps(snap_log) == 0
+          and 2.0 <= elapsed < 4.0,
+          f'rc={r.returncode} gestures={gestures(tmp)} elapsed={elapsed:.2f}s')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
