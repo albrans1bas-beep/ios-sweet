@@ -105,33 +105,10 @@ jobs:
           apfs-fuse --help 2>&1 | head -2 || true
 
       - name: Check the requested display backend exists
-        run: |
-          # 669d234 made egl-headless the default display, but its module
-          # (ui-egl-headless.so) ships in qemu-system-modules-opengl, which
-          # the stock --no-install-recommends install above used to omit.
-          # Without it QEMU dies before the guest boots, after the image
-          # build. Fail here instead, before the expensive work (#75).
-          # sdl/gtk are not provisioned: they need a GUI module package the
-          # headless runner does not install, so the check fails fast with
-          # a clear error instead of dying at launch.
-          case '${{ inputs.display }}' in
-            egl-headless) WANT=egl-headless ;;
-            sdl) WANT=sdl ;;
-            gtk) WANT=gtk ;;
-            none) echo "display=none: no backend needed"; exit 0 ;;
-            *) echo "::error::unknown display '${{ inputs.display }}'"; exit 1 ;;
-          esac
-          if qemu-system-aarch64 -display help 2>&1 | grep -q "$WANT"; then
-            echo "display backend '$WANT' available"
-          else
-            case "$WANT" in
-              egl-headless) HINT="install qemu-system-modules-opengl" ;;
-              *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
-            esac
-            echo "::error::QEMU has no '$WANT' display backend - $HINT"
-            qemu-system-aarch64 -display help 2>&1 || true
-            exit 1
-          fi
+        if: ${{ !inputs.skip_smoke && !inputs.qemu_vphone }}
+        env:
+          QEMU_DISPLAY: ${{ inputs.display }}
+        run: bash tools/check-qemu-display.sh "${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}"
 
       - name: Choose the big volume
         run: |
@@ -349,6 +326,12 @@ jobs:
           ninja -C build install 2>&1 | tail -2
           ls -la "$BIG/qvp/bin"
           echo "QEMU_SYSTEM_AARCH64=$BIG/qvp/bin/qemu-system-aarch64" >> "$GITHUB_ENV"
+
+      - name: Check the qemu-vphone display backend
+        if: ${{ !inputs.skip_smoke && inputs.qemu_vphone }}
+        env:
+          QEMU_DISPLAY: ${{ inputs.display }}
+        run: bash tools/check-qemu-display.sh "${QEMU_SYSTEM_AARCH64:?}"
 
       - name: Fetch the latest kernel from the rolling release
         run: |

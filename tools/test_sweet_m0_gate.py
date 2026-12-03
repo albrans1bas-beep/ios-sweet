@@ -167,7 +167,8 @@ def gate_checks(text):
     has('both jobs check the requested display backend before the expensive work (#75)',
         'Check the requested display backend exists' in rootfs
         and 'Check the requested display backend exists' in gate
-        and 'qemu-system-aarch64 -display help' in rootfs
+        and 'bash tools/check-qemu-display.sh "${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}"' in rootfs
+        and 'if: ${{ !inputs.skip_smoke && !inputs.qemu_vphone }}' in rootfs
         and 'qemu-system-aarch64 -display help' in gate)
     return out
 
