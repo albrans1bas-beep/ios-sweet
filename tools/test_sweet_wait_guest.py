@@ -322,12 +322,16 @@ def main():
           f'rc={r.returncode} snaps={snaps(snap_log)}')
 
     # 15-16: the deadline verdict tells "no probe ran" apart from "a probe
-    # ran and could not read" (#59). 15 crosses the deadline between the
-    # startup check (3rd `date` call) and the first loop condition (4th):
-    # the loop is skipped, no probe runs, and the verdict must be a
-    # timeout (3), not probe_failed. The old script returned 4.
-    tmp, clockdir = clock_sandbox(threshold=3)
-    r = run_clock(tmp, clockdir, '--deadline', '1', '--start', '0')
+    # ran and could not read" (#59). 15 uses a zero deadline rather than a
+    # stub clock: the loop cannot start, so no probe runs and the verdict
+    # must be a timeout (3), not probe_failed.  The earlier shape counted
+    # `date` calls (crossing at the 4th) and assumed the same count on every
+    # platform; on Linux the crossing landed a call late, the first probe
+    # ran, and the check failed on a script that was right - a test pinned
+    # to an exact call count is a test of the interpreter, not the invariant.
+    # The old script returned 4.
+    tmp = sandbox([], '')
+    r, _ = run(tmp, '--deadline', '0', '--start', '0')
     check('a deadline before the first probe is a timeout, not probe_failed',
           r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
           and 'WAIT_GUEST=probe_failed' not in r.stdout
