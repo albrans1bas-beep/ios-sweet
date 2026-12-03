@@ -725,6 +725,26 @@ def main():
         # the console then routes the event to the guest's input device, so
         # the emulated GPU exists purely as an injection entry point.
         display_args += ['-device', 'virtio-gpu-pci,id=sweetgpu']
+    # Issue #69: say which emulator is about to run, once, before it
+    # starts. Run 47026742660 polled a 0.8 % panel for 48 min while the
+    # guest was alive, and nothing in the log said which QEMU ran or what
+    # display it was given: qemu_vphone defaults to false, so the fork
+    # build step is skipped and find_qemu() silently falls back to the
+    # apt 8.2.2 install; and the smoke passes --gpu with no --display, so
+    # the launcher resolves -nographic. A black panel with chrome is
+    # exactly what the wrong emulator (or a display with no GL) looks
+    # like, so the next run has to show it. Never fail the launch on
+    # this: a --version that cannot run is itself the diagnosis.
+    try:
+        _ver = subprocess.run([qemu, '--version'], encoding='utf-8',
+                              errors='replace', capture_output=True,
+                              text=True, timeout=30)
+        _first = (_ver.stdout.splitlines()[0].strip()
+                  if _ver.stdout else '(no output)')
+    except (OSError, subprocess.SubprocessError):
+        _first = '(could not run --version)'
+    print(f'qemu: {qemu} ({_first})', flush=True)
+    print(f'display: {" ".join(display_args)}', flush=True)
     cmd += display_args + [
            '-nodefaults', '-serial', f'file:{q_out}/serial.txt', '-qmp', mon_arg,
            # -d int is gone on purpose (issue #7): it logs every IRQ
