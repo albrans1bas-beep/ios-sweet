@@ -85,20 +85,23 @@ def lstat_sig(path):
 
 
 def declaration_comments(src):
-    """Real comment text by line number, from tokenize COMMENT tokens.
+    """Real declaration comments as (line, column, text), from tokenize.
 
     A "#" inside a string literal is a STRING token, not a COMMENT, so
     this is what separates a declaration comment from marker text that
-    merely sits in an argument (issue #67). Fail-closed: if the source
-    does not tokenize, no line counts as declared.
+    merely sits in an argument (issue #67). The column matters as much
+    as the line: two calls can share one physical line, and a comment
+    trailing the second must not exempt the first, so the caller
+    associates each comment with the call it trails by position.
+    Fail-closed: if the source does not tokenize, no comment counts.
     """
-    comments = {}
+    comments = []
     try:
         for tok in tokenize.generate_tokens(io.StringIO(src).readline):
             if tok.type == tokenize.COMMENT:
-                comments.setdefault(tok.start[0], []).append(tok.string)
+                comments.append((tok.start[0], tok.start[1], tok.string))
     except (tokenize.TokenError, SyntaxError, IndentationError):
-        return {}
+        return []
     return comments
 
 
@@ -110,17 +113,28 @@ def non_utf8_encodings(path):
     ("cp1252-representable characters only survive with this decode"). Banning
     the string outright would fail the one test that pins the bug, so a
     non-utf-8 encoding is allowed only when both hold (issue #67):
-    the codec is the literal string "cp1252", and the call's own lines
-    carry a real declaration comment `# cp1252-probe: <why>`. A marker
+    the codec is the literal string "cp1252", and a real declaration
+    comment `# cp1252-probe: <why>` is associated with the call. A marker
     inside a string argument is not a comment, and a declaration does
     not rescue a different codec such as latin-1. An empty reason is
     not a declaration: "cp1252 for reasons" must not read the same as
-    an unexplained one.
+    an unexplained one. Association is positional, by token line and
+    column: the comment must sit inside the call's own text (between
+    its start and its closing paren) or trail it on its last line -
+    a comment on a line above the call does not count - and the call
+    must be the nearest one to the comment, so when two calls share
+    one physical line a comment trailing the second leaves the first
+    flagged. The one real probe in the tree declares itself on an
+    interior line of a multi-line call (the encoding= line of
+    test_sweet_package_licenses.py), and that shape still counts.
     """
     src = path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     comments = declaration_comments(src)
-    bad = []
+    declarations = [(ln, cc, text) for (ln, cc, text) in comments
+                    if PROBE_MARKER in text
+                    and text.split(PROBE_MARKER, 1)[1].strip()]
+    calls = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -128,8 +142,18 @@ def non_utf8_encodings(path):
         if name not in CALLS:
             continue
         kw = {k.arg: k.value for k in node.keywords if k.arg}
-        if not (("text" in kw or "universal_newlines" in kw) and "encoding" in kw):
-            continue
+        if (("text" in kw or "universal_newlines" in kw)
+                and "encoding" in kw):
+            calls.append(node)
+
+    def span(node):
+        return ((node.lineno, node.col_offset),
+                (getattr(node, "end_lineno", node.lineno),
+                 getattr(node, "end_col_offset", 0)))
+
+    bad = []
+    for node in calls:
+        kw = {k.arg: k.value for k in node.keywords if k.arg}
         value = kw["encoding"]
         if isinstance(value, ast.Constant) and value.value == "utf-8":
             continue
@@ -137,12 +161,29 @@ def non_utf8_encodings(path):
         if not (isinstance(value, ast.Constant) and value.value == "cp1252"):
             bad.append(node.lineno)
             continue
-        first, last = node.lineno, getattr(node, "end_lineno", node.lineno)
-        declared = any(
-            PROBE_MARKER in text and text.split(PROBE_MARKER, 1)[1].strip()
-            for ln in range(first, last + 1)
-            for text in comments.get(ln, [])
-        )
+        start, end = span(node)
+        declared = False
+        for (ln, cc, _text) in declarations:
+            pos = (ln, cc)
+            inside = start <= pos <= end
+            trailing = end <= pos and ln == end[0]
+            if not (inside or trailing):
+                continue
+            # A nearer call owns this comment, not us: one that ends
+            # between our end and the comment, or one that starts
+            # after us and encloses the comment.
+            nearer = False
+            for other in calls:
+                if other is node:
+                    continue
+                o_start, o_end = span(other)
+                if end < o_end <= pos or start < o_start <= pos <= o_end:
+                    nearer = True
+                    break
+            if nearer:
+                continue
+            declared = True
+            break
         if not declared:
             bad.append(node.lineno)
     return bad
@@ -244,6 +285,28 @@ def main():
                   "subprocess.run(['x'], text=True, encoding='latin-1')  "
                   "# cp1252-probe: the tool writes latin-1")
             latin = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "subprocess.run(['x'], text=True, encoding='cp1252'); "
+                  "subprocess.run(['y'], text=True, encoding='cp1252')  "
+                  "# cp1252-probe: second only")
+            sameline = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "subprocess.run(['x'], text=True, encoding='cp1252')  "
+                  "# cp1252-probe: first",
+                  "subprocess.run(['y'], text=True, encoding='cp1252')  "
+                  "# cp1252-probe: second")
+            separate = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "x = \"a" + chr(0x2028) + "b\"",
+                  "subprocess.run(['x'], text=True, encoding='cp1252')  "
+                  "# cp1252-probe: intentional fixture")
+            u2028 = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "subprocess.run(",
+                  "    ['x'], text=True, encoding='cp1252',  "
+                  "# cp1252-probe: the tool writes cp1252",
+                  "    errors='replace')")
+            multiline = non_utf8_encodings(tmp)
             check("an undeclared non-utf-8 encoding still fails",
                   bare == [2] and empty == [2],
                   f"bare={bare} empty-reason={empty}")
@@ -253,6 +316,17 @@ def main():
                   "declaration does not rescue latin-1 (issue #67)",
                   literal == [2] and latin == [2],
                   f"literal={literal} latin-1={latin}")
+            check("a declaration trailing the second call on a line does "
+                  "not exempt the first, and two declared calls on "
+                  "separate lines still pass (issue #67)",
+                  sameline == [2] and separate == [],
+                  f"same-line={sameline} separate={separate}")
+            check("a declaration on an interior line of a multi-line "
+                  "call still counts (issue #67)",
+                  multiline == [], f"multi-line={multiline}")
+            check("a U+2028 inside a string does not shift the declared "
+                  "probe's line (issue #67)",
+                  u2028 == [], f"u2028={u2028}")
         utf8_survived = utf8_sentinel.read_bytes() == utf8_bytes
         check("a pre-existing UTF-8 root sentinel survives the probe",
               utf8_survived,
