@@ -33,6 +33,12 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        is a timeout at the deadline, not probe_failed after a second,
        and an outage followed by a readable panel recovers to ready.
        The old script exited 4 on the first empty probe in both cases.
+  15-16 the deadline verdict tells "no probe ran" apart from "a probe
+       ran and could not read" (#59): a clock stub that crosses the
+       deadline between the startup check and the first loop condition
+       is a timeout (3) with no probe attempted, while a probe that was
+       attempted but unreadable is still probe_failed (4). The old
+       script returned 4 in both cases.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -74,6 +80,23 @@ print(f'probe: panel 1125x2436 lit {v}%')
 '''
 
 INPUT_STUB = 'import sys\nopen("gestures.txt", "a").write("x\\n")\nsys.exit(0)\n'
+
+# A `date` stub for #59: it counts its own calls in date.calls and returns
+# 100 until the threshold-th call, 101 after it, so the simulated clock
+# crosses the deadline at a chosen point in the script. The probe stub
+# below marks that a probe was attempted and then fails to read the panel,
+# so the two checks can tell "no probe ran" from "a probe ran unreadable".
+DATE_STUB = '''#!/usr/bin/env bash
+n=0
+if [[ -f date.calls ]]; then read -r n < date.calls; fi
+printf '%s\\n' "$((n+1))" > date.calls
+if (( n < {threshold} )); then printf '100\\n'; else printf '101\\n'; fi
+'''
+
+MARKER_LATENCY_STUB = '''import sys
+open("probe-ran", "a").close()
+sys.exit(1)
+'''
 
 # A slow stub sleeps 2.2 s before answering, the way a real probe/gesture
 # call can when QEMU is busy -- the verification repro for #50's follow-up.
@@ -128,6 +151,33 @@ def gestures(tmp):
         return 0
     with open(log, encoding='utf-8') as f:
         return len([ln for ln in f if ln.strip()])
+
+
+def clock_sandbox(threshold):
+    """A sandbox whose `date` crosses the deadline at the threshold-th call,
+    and whose probe marks that it was attempted and then fails to read."""
+    tmp = sandbox([], '')
+    clockdir = os.path.join(tmp, 'clock')
+    os.makedirs(clockdir)
+    date_stub = os.path.join(clockdir, 'date')
+    with open(date_stub, 'w', encoding='utf-8') as f:
+        f.write(DATE_STUB.format(threshold=threshold))
+    os.chmod(date_stub, 0o755)
+    with open(os.path.join(tmp, 'tools', 'sweet-latency.py'), 'w',
+              encoding='utf-8') as f:
+        f.write(MARKER_LATENCY_STUB)
+    return tmp, clockdir
+
+
+def run_clock(tmp, clockdir, *args):
+    env = dict(os.environ)
+    env['PYTHON'] = sys.executable
+    env['PATH'] = clockdir + os.pathsep + env.get('PATH', '')
+    cmd = [BASH, str(SCRIPT), '--mon', 'tcp:127.0.0.1:1', '--outdir', tmp,
+           '--settle', '0', '--poll', '0'] + list(args)
+    return subprocess.run(cmd, cwd=tmp, capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', env=env,
+                          timeout=120)
 
 
 def main():
@@ -264,6 +314,28 @@ def main():
           r.returncode == 0 and 'WAIT_GUEST=ready lit=30%' in r.stdout
           and 'retrying' in r.stdout and snaps(snap_log) == 1,
           f'rc={r.returncode} snaps={snaps(snap_log)}')
+
+    # 15-16: the deadline verdict tells "no probe ran" apart from "a probe
+    # ran and could not read" (#59). 15 crosses the deadline between the
+    # startup check (3rd `date` call) and the first loop condition (4th):
+    # the loop is skipped, no probe runs, and the verdict must be a
+    # timeout (3), not probe_failed. The old script returned 4.
+    tmp, clockdir = clock_sandbox(threshold=3)
+    r = run_clock(tmp, clockdir, '--deadline', '1', '--start', '0')
+    check('a deadline before the first probe is a timeout, not probe_failed',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+          and 'WAIT_GUEST=probe_failed' not in r.stdout
+          and not os.path.exists(os.path.join(tmp, 'probe-ran')),
+          f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
+    # 16: the clock crosses one call later, after the first probe was
+    # attempted but before it could read -- the same deadline, but a
+    # probe genuinely failed, so the verdict stays probe_failed (4).
+    tmp, clockdir = clock_sandbox(threshold=5)
+    r = run_clock(tmp, clockdir, '--deadline', '1', '--start', '0')
+    check('a deadline after an attempted but unreadable probe is still probe_failed',
+          r.returncode == 4 and 'WAIT_GUEST=probe_failed' in r.stdout
+          and os.path.exists(os.path.join(tmp, 'probe-ran')),
+          f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
