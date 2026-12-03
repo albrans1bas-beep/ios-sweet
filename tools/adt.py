@@ -7,7 +7,26 @@
 ADT layout: node = {u32 nprops, u32 nchildren, props..., children...};
 prop = {char name[32], u32 size (bit31 = placeholder flag), value padded to 4}.
 """
-import struct, subprocess, sys
+import os, shutil, struct, subprocess, sys
+
+
+def _windows_batch(argv):
+    """On Windows, route a helper that resolves to a .bat/.cmd through cmd /c.
+
+    CreateProcess cannot execute a .bat at all, so a fake `lzfse`
+    installed as lzfse.bat on PATH is never called - the
+    host-tools-windows sweep showed the ADT suite dying with
+    FileNotFoundError [WinError 2] on the bvx2 check. cmd resolves the
+    helper the way a Windows user expects: PATH order with PATHEXT. A
+    real .exe helper comes back unchanged, so production behaviour is
+    identical. (Same fix as sweet-crash.py / sweet-remotezip.py.)
+    """
+    if os.name != 'nt':
+        return argv
+    found = shutil.which(argv[0])
+    if found and found.lower().endswith(('.bat', '.cmd')):
+        return ['cmd', '/c', found] + argv[1:]
+    return argv
 
 
 def der(buf, off):
@@ -36,7 +55,8 @@ def im4p_payload(buf):
             'encrypted': any(t == 0x04 for t, _ in items[4:])}
     payload = items[3][1]
     if payload[:4] == b'bvx2':
-        payload = subprocess.run(['lzfse', '-decode'], input=payload,
+        payload = subprocess.run(_windows_batch(['lzfse', '-decode']),
+                                 input=payload,
                                  capture_output=True, check=True).stdout
     return payload, info
 
