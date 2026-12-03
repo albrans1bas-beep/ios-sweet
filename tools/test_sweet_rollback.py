@@ -21,7 +21,10 @@ checks pin the rules that matter:
   * the QEMU-alive guard: a QMP endpoint in mon.txt that answers
     exits 4 before any qemu-img call, while a refused connection,
     a missing mon.txt, or an unparseable mon.txt all let the tool
-    proceed (the qemu-img lock is the backstop there);
+    proceed (the qemu-img lock is the backstop there). The refused
+    port is held bound while the check runs: a freed port can come
+    back as the prober's own local port, and TCP then connects the
+    socket to itself, which the probe reads as a live QEMU;
   * the exit codes: 0 done or dry-run, 1 usage / missing overlay
     or qemu-img, 2 no snapshots or unknown name, 3 qemu-img
     failed (with the "image is locked" hint when the lock is the
@@ -323,20 +326,32 @@ def main():
             qmp.close()
 
         # 14. a refused QMP connection means QEMU is gone: proceed
+        #
+        # The probe port stays bound (not listening) while the tool
+        # runs. A bind-then-close fixture is not enough on Windows:
+        # the freed port can come back as the tool's own outgoing
+        # local port, and TCP then connects the socket to itself, so
+        # the probe reports a QEMU that does not exist - three
+        # windows-latest sweeps in a row failed this check as rc=4
+        # with no qemu-img call. Holding the port bound makes the
+        # refusal real and takes the port out of the local pool at
+        # the same time.
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         probe.bind(('127.0.0.1', 0))
         closed_port = probe.getsockname()[1]
-        probe.close()
-        rundir_dead = make_rundir({
-            'rootfs-overlay.qcow2': b'qcow2\n',
-            'mon.txt': 'tcp:127.0.0.1:%d\n' % closed_port})
-        rc, out, err, calls = run_tool(
-            fake, ['--rundir', rundir_dead, '--qemu-img', fake.path,
-                   'rollback', 'boot'])
-        check('refused QMP connection lets the rollback proceed',
-              rc == 0 and 'dry-run' in out
-              and calls == [['snapshot', '-l', overlay_path(rundir_dead)]],
-              f'rc={rc} out={out.strip()!r} calls={calls}')
+        try:
+            rundir_dead = make_rundir({
+                'rootfs-overlay.qcow2': b'qcow2\n',
+                'mon.txt': 'tcp:127.0.0.1:%d\n' % closed_port})
+            rc, out, err, calls = run_tool(
+                fake, ['--rundir', rundir_dead, '--qemu-img', fake.path,
+                       'rollback', 'boot'])
+            check('refused QMP connection lets the rollback proceed',
+                  rc == 0 and 'dry-run' in out
+                  and calls == [['snapshot', '-l', overlay_path(rundir_dead)]],
+                  f'rc={rc} out={out.strip()!r} err={err.strip()!r} calls={calls}')
+        finally:
+            probe.close()
 
         # 15. no mon.txt at all lets the rollback proceed
         rc, out, err, calls = run_tool(
@@ -425,6 +440,43 @@ def main():
                            encoding='utf-8', errors='replace', capture_output=True, text=True)
         check('--help exits 0', r.returncode == 0 and 'rundir' in r.stdout,
               f'rc={r.returncode}')
+
+        # 25. the hazard check 14 guards against, pinned at the socket
+        # level: a socket whose local port is the port it connects to
+        # connects to itself and reads its own bytes back. That is why
+        # the refused-connection fixture holds its port bound instead
+        # of closing it first.
+        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        held.bind(('127.0.0.1', 0))
+        self_port = held.getsockname()[1]
+        held.close()
+        echoed = None
+        detail = ''
+        for _ in range(3):
+            s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s2.bind(('127.0.0.1', self_port))
+            except OSError as e:
+                detail = f'could not hold port {self_port}: {e}'
+                s2.close()
+                held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                held.bind(('127.0.0.1', 0))
+                self_port = held.getsockname()[1]
+                held.close()
+                continue
+            s2.settimeout(2)
+            try:
+                s2.connect(('127.0.0.1', self_port))
+                s2.send(b'ping')
+                echoed = s2.recv(16)
+            except OSError as e:
+                detail = f'connect/send/recv failed: {e}'
+            finally:
+                s2.close()
+            break
+        check('a socket connecting to its own local port answers itself',
+              echoed == b'ping',
+              f'port={self_port} echoed={echoed!r} {detail}')
     finally:
         fake.cleanup()
 
