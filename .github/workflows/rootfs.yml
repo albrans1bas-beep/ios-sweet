@@ -554,6 +554,37 @@ jobs:
             echo "WARNING: qemu-nbd unavailable -- post-smoke diagnostics will read the PRE-BOOT base image, not the booted state"
           fi
 
+      - name: Record what this run launched
+        if: always() && !inputs.skip_smoke
+        run: |
+          # issue #69: the identity block in the snapshot step sits after its
+          # no-snapshot `exit 0`, so the run that cannot draw is exactly the run
+          # that cannot say what it launched. Run 47026742660 reported counts
+          # (1488 touches, 1074 app execs) and no SHA at all.
+          #
+          # Compare these against a working host before theorising about the
+          # framebuffer: a different kernel, payload or emulator means the panel
+          # never had a chance, and a matching set means the fault is in the
+          # draw path itself.
+          {
+            echo "### What this run launched"
+            echo
+            echo '```'
+            echo "kernel   $(sha256sum kernel/kernel.development.sweet 2>/dev/null | cut -c1-12)"
+            echo "payload  $(sha256sum "$BIG"/payload.bin 2>/dev/null | cut -c1-12)"
+            echo "adt      $(sha256sum "$BIG"/sweet-qemu.adt 2>/dev/null | cut -c1-12)"
+            echo "rootfs   $(sha256sum "$BIG"/rootfs.img 2>/dev/null | cut -c1-12)"
+            echo "emulator $(qemu-system-aarch64 --version 2>/dev/null | head -1)"
+            echo "which    $(command -v qemu-system-aarch64 2>/dev/null)"
+            echo "glxinfo  $(glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version' | head -2 | paste -sd';')"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # A missing glxinfo is "GL provider unknown", not "no GL provider":
+          # the two lead to opposite fixes, so the log has to say which it is.
+          if ! command -v glxinfo >/dev/null 2>&1; then
+            echo "glxinfo not installed -- GL provider unknown, not 'none'"
+          fi
+
       - name: Snapshot artifact key
         id: snapkey
         if: always() && !inputs.skip_smoke && env.SNAPSHOT_TAKEN == '1'
