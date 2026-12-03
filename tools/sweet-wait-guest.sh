@@ -16,7 +16,30 @@
 # Every poll prints a line, so a failed run shows the boot curve instead of going
 # silent. Exit codes: 0 ready (and snapshotted), 3 deadline, 4 probe could not
 # read the panel, 5 snapshot-save failed, 2 usage.
+#
+# The deadline is a wall-clock budget from the moment this script starts
+# (issue #50): the old loop advanced a logical clock by POLL per cycle, so a
+# 25 s settle plus the probe/gesture time on every cycle ran long past the
+# deadline it printed -- --deadline 1 took 3.08 s. Every sleep below is capped
+# by the time left, and the loop re-checks the clock before each probe, so the
+# script stops at the deadline plus at most one probe/gesture invocation.
+# date +%s is seconds-granular, which is fine: every duration here is whole
+# seconds, and the regression check allows a second of slack.
 set -u
+
+T0=$(date +%s)
+
+elapsed() { echo $(( $(date +%s) - T0 )); }
+remaining() { echo $(( DEADLINE - $(elapsed) )); }
+
+sleep_capped() {
+  # Sleep at most $1 seconds, and never past the deadline.
+  local secs="$1" rem
+  rem=$(remaining)
+  if [ "$rem" -le 0 ]; then return 0; fi
+  if [ "$secs" -gt "$rem" ]; then secs="$rem"; fi
+  if [ "$secs" -gt 0 ]; then sleep "$secs"; fi
+}
 
 # PYTHON is overridable so the suite can drive this with the interpreter
 # that is actually installed (Windows has python, not always python3).
@@ -81,28 +104,32 @@ save_snapshot() {
     return 0
   fi
   if eval "$SNAP_CMD"; then
-    echo "wait-guest: snapshot taken at ${t}s (lit $1%)"
+    echo "wait-guest: snapshot taken at $(elapsed)s (lit $1%)"
     return 0
   fi
-  echo "wait-guest: snapshot-save failed at ${t}s (lit $1%)"
+  echo "wait-guest: snapshot-save failed at $(elapsed)s (lit $1%)"
   return 1
 }
 
 echo "wait-guest: starting at ${START}s, polling every ${POLL}s until ${DEADLINE}s (band ${LO}-${HI}%)"
-sleep "$START"
-t=$START
+sleep_capped "$START"
+if [ "$(remaining)" -le 0 ]; then
+  echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
+  echo "WAIT_GUEST=timeout"
+  exit 3
+fi
 
-while [ "$t" -lt "$DEADLINE" ]; do
+while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   LIT=$(probe_lit)
   if [ -z "$LIT" ]; then
-    echo "wait-guest: ${t}s probe could not read the panel"
+    echo "wait-guest: $(elapsed)s probe could not read the panel"
     echo "WAIT_GUEST=probe_failed"
     exit 4
   fi
-  echo "wait-guest: ${t}s lit ${LIT}%"
+  echo "wait-guest: $(elapsed)s lit ${LIT}%"
   if in_band "$LIT"; then
     if save_snapshot "$LIT"; then
-      echo "WAIT_GUEST=ready lit=${LIT}% at=${t}s"
+      echo "WAIT_GUEST=ready lit=${LIT}% at=$(elapsed)s"
       exit 0
     fi
     echo "WAIT_GUEST=snapshot_failed"
@@ -115,13 +142,16 @@ while [ "$t" -lt "$DEADLINE" ]; do
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" tap 562 1218 >/dev/null 2>&1 || true
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" --steps 60 --ms 45 \
       swipe 562 2380 562 400 >/dev/null 2>&1 || true
-  sleep "$SETTLE"
+  sleep_capped "$SETTLE"
+  if [ "$(remaining)" -le 0 ]; then
+    break
+  fi
   LIT2=$(probe_lit)
   if [ -n "$LIT2" ]; then
-    echo "wait-guest: ${t}s after the gesture lit ${LIT2}%"
+    echo "wait-guest: $(elapsed)s after the gesture lit ${LIT2}%"
     if in_band "$LIT2"; then
       if save_snapshot "$LIT2"; then
-        echo "WAIT_GUEST=ready lit=${LIT2}% at=${t}s"
+        echo "WAIT_GUEST=ready lit=${LIT2}% at=$(elapsed)s"
         exit 0
       fi
       echo "WAIT_GUEST=snapshot_failed"
@@ -129,8 +159,7 @@ while [ "$t" -lt "$DEADLINE" ]; do
     fi
   fi
 
-  sleep "$POLL"
-  t=$(( t + POLL ))
+  sleep_capped "$POLL"
 done
 
 echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
