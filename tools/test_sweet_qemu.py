@@ -338,6 +338,20 @@ def hmp_logfile_target(cmd):
     return target
 
 
+def _hmp_quote(path):
+    """Quote a path the way HMP needs it (issue #12), for the checks.
+
+    This mirrors qemu-sweet.py's _hmp_quote instead of importing it:
+    the suite pins the quoting contract, so a regression in the tool
+    must fail here rather than move the expectation with it. Inside
+    double quotes HMP treats backslash as an escape, so every Windows
+    separator is doubled — which is why the old checks compared the
+    raw logdir (single backslashes, forward-slash join) and failed on
+    Windows while the rotation itself succeeded.
+    """
+    return '"' + path.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
 class StubSession:
     """A qmp_session stand-in: records logfile commands, answers ''.
 
@@ -590,6 +604,11 @@ def main():
             rotated = open(os.path.join(logdir, 'qemu.log.1'), 'rb').read()
         except OSError:
             pass
+        # The paths are compared unquoted (what QEMU was told to switch
+        # to) and the raw commands against the quoted form: the old
+        # check compared the raw logdir, which never matches the
+        # HMP-escaped command on a host whose paths hold backslashes.
+        targets = [hmp_logfile_target(c) for c in stub.commands]
         check('rotate_log moves qemu.log to qemu.log.1 in logfile order, '
               'folding the switch-window line in',
               ok and rotated == b'old log\nwindow\n'
@@ -598,9 +617,12 @@ def main():
               and not [f for f in os.listdir(logdir)
                        if f.startswith('qemu.log.rot')]
               and len(stub.commands) == 2
-              and stub.commands[0].startswith(
-                  f'logfile "{logdir}/qemu.log.rot.')
-              and stub.commands[1] == f'logfile "{logdir}/qemu.log"',
+              and targets[0] is not None
+              and os.path.dirname(targets[0]) == logdir
+              and os.path.basename(targets[0]).startswith('qemu.log.rot.')
+              and targets[1] == os.path.join(logdir, 'qemu.log')
+              and stub.commands[0] == 'logfile ' + _hmp_quote(targets[0])
+              and stub.commands[1] == 'logfile ' + _hmp_quote(targets[1]),
               f'rotated={rotated!r} commands={stub.commands!r}')
 
         # 16: rotate_log() never raises and never touches the log when
@@ -639,15 +661,21 @@ def main():
             rotated9_size = (os.path.getsize(rotated9)
                              if os.path.exists(rotated9) else -1)
             cmds9 = sleepy.commands()
+            targets9 = [hmp_logfile_target(c) for c in cmds9]
             check('live run rotates qemu.log once past 1 MB (logfile, move, '
                   'logfile) and records it',
                   r9.returncode == 0 and result9.get('log_rotations') == 1
                   and result9.get('log_max_mb') == 1
                   and rotated9_size > 1024 * 1024
                   and len(cmds9) == 4
-                  and cmds9[0].startswith(f'logfile "{outdir9}/qemu.log.rot.')
-                  and cmds9[1:] == [f'logfile "{outdir9}/qemu.log"',
-                                    'stop', 'info registers'],
+                  and targets9[0] is not None
+                  and os.path.dirname(targets9[0]) == outdir9
+                  and os.path.basename(targets9[0]).startswith(
+                      'qemu.log.rot.')
+                  and targets9[1] == os.path.join(outdir9, 'qemu.log')
+                  and cmds9[0] == 'logfile ' + _hmp_quote(targets9[0])
+                  and cmds9[1] == 'logfile ' + _hmp_quote(targets9[1])
+                  and cmds9[2:] == ['stop', 'info registers'],
                   f'rc={r9.returncode} result9={result9!r} '
                   f'rotated9={rotated9_size} cmds={cmds9!r}')
 
@@ -667,15 +695,21 @@ def main():
                             'rb').read()
         except OSError:
             pass
+        targets3 = [hmp_logfile_target(c) for c in stub_space.commands]
         check('rotate_log succeeds through a space in the outdir, '
               'sending HMP-quoted logfile paths',
               ok_space and rotated3 == b'spaced\nwindow\n'
               and open(os.path.join(logdir3, 'qemu.log'),
                        'rb').read() == b''
               and len(stub_space.commands) == 2
-              and stub_space.commands[0].startswith(
-                  f'logfile "{logdir3}/qemu.log.rot.')
-              and stub_space.commands[1] == f'logfile "{logdir3}/qemu.log"',
+              and targets3[0] is not None
+              and os.path.dirname(targets3[0]) == logdir3
+              and os.path.basename(targets3[0]).startswith('qemu.log.rot.')
+              and targets3[1] == os.path.join(logdir3, 'qemu.log')
+              and stub_space.commands[0] == (
+                  'logfile ' + _hmp_quote(targets3[0]))
+              and stub_space.commands[1] == (
+                  'logfile ' + _hmp_quote(targets3[1])),
               f'ok={ok_space} rotated={rotated3!r} '
               f'commands={stub_space.commands!r}')
 
@@ -692,13 +726,18 @@ def main():
                      'line\r\n')
         ok_hmp = mod.rotate_log('unused-mon', logdir4, session_fn=stub_hmp)
         kept4 = open(os.path.join(logdir4, 'qemu.log'), 'rb').read()
+        targets_hmp = [hmp_logfile_target(c) for c in stub_hmp.commands]
         check('rotate_log returns False and leaves the log alone when '
               'the monitor rejects logfile inside a successful QMP reply',
               ok_hmp is False and kept4 == b'stays\n'
               and not os.path.exists(os.path.join(logdir4, 'qemu.log.1'))
               and len(stub_hmp.commands) == 1
-              and stub_hmp.commands[0].startswith(
-                  f'logfile "{logdir4}/qemu.log.rot.'),
+              and targets_hmp[0] is not None
+              and os.path.dirname(targets_hmp[0]) == logdir4
+              and os.path.basename(targets_hmp[0]).startswith(
+                  'qemu.log.rot.')
+              and stub_hmp.commands[0] == (
+                  'logfile ' + _hmp_quote(targets_hmp[0])),
               f'ok={ok_hmp} kept={kept4!r} '
               f'commands={stub_hmp.commands!r}')
 
@@ -733,6 +772,7 @@ def main():
         rotated5 = read_or_deleted(os.path.join(logdir5, 'qemu.log.1'))
         if rotated5 == b'<deleted>':
             rotated5 = b''
+        targets5 = [hmp_logfile_target(c) for c in stub5.commands]
         check('a retained qemu.log.rot survives a failed QMP connection '
               'and a later successful rotation (issue #18)',
               ok_down5 is False and kept5 == b'previous tail\n'
@@ -740,11 +780,15 @@ def main():
               and ok5 and tail5 == b'previous tail\n'
               and rotated5 == b'current run\nwindow\n'
               and len(stub5.commands) == 2
-              and stub5.commands[0] != (
-                  f'logfile "{logdir5}/qemu.log.rot"')
-              and stub5.commands[0].startswith(
-                  f'logfile "{logdir5}/qemu.log.rot.')
-              and stub5.commands[1] == f'logfile "{logdir5}/qemu.log"',
+              and targets5[0] is not None
+              and targets5[0] != os.path.join(logdir5, 'qemu.log.rot')
+              and os.path.dirname(targets5[0]) == logdir5
+              and os.path.basename(targets5[0]).startswith('qemu.log.rot.')
+              and targets5[1] == os.path.join(logdir5, 'qemu.log')
+              and stub5.commands[0] == (
+                  'logfile ' + _hmp_quote(targets5[0]))
+              and stub5.commands[1] == (
+                  'logfile ' + _hmp_quote(targets5[1])),
               f'down={ok_down5} kept={kept5!r} ok={ok5} tail={tail5!r} '
               f'rotated={rotated5!r} commands={stub5.commands!r}')
 
