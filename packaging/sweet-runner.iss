@@ -157,11 +157,19 @@ const
   emit CRLF, and a file with no newline at all is one line. }
 function FirstLineOfFile(const Path: String): String;
 var
+  Raw: AnsiString;
   Content: String;
 begin
   Result := '';
-  if LoadStringFromFile(Path, Content) then
+  { LoadStringFromFile declares its output as `var S: AnsiString`, so
+    a String variable passed by reference does not compile
+    (issue #34) — read into AnsiString and decode. Both writers emit
+    ASCII for what the installer consumes (the `where` path and the
+    `QEMU emulator version ...` line), so the system ANSI code page
+    conversion below is exact for that content. }
+  if LoadStringFromFile(Path, Raw) then
   begin
+    Content := Raw;
     if Pos(#13#10, Content) > 0 then
       Result := Copy(Content, 1, Pos(#13#10, Content) - 1)
     else if Pos(#10, Content) > 0 then
