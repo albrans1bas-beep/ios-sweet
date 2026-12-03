@@ -16,8 +16,9 @@
 # Every poll prints a line, so a failed run shows the boot curve instead of going
 # silent. Exit codes: 0 ready (and snapshotted), 3 deadline, 4 probe could not
 # read the panel, 5 snapshot-save failed, 2 usage. The 3/4 split is the
-# diagnosis rootfs.yml prints: 3 means the panel was readable but the guest
-# never reached the home band, 4 means no probe ever read the panel at all.
+# diagnosis rootfs.yml prints: 3 means the deadline passed before any probe
+# ran, or the panel was readable but the guest never reached the home band;
+# 4 means a probe ran but none ever read the panel.
 #
 # The deadline is a wall-clock budget from the moment this script starts
 # (issue #50): the old loop advanced a logical clock by POLL per cycle, so a
@@ -41,8 +42,13 @@
 # "could not read the panel at all" and never retried. Now a failed read
 # is retried within the deadline, and the exit code is decided at the
 # deadline from whether any probe ever succeeded (EVER_READ): never
-# readable is 4, readable but never in band is 3. A probe that fails after
-# a successful read is the same outage, not a new failure mode.
+# readable is 4, readable but never in band is 3. A probe that was never
+# attempted at all is a timeout (3), not probe_failed (#59): the deadline
+# can fall between the startup check and the first loop condition, and a
+# probe that never ran is not a probe failure. PROBE_TRIED tracks attempts
+# separately from successes, so the verdict never confuses the two.
+# A probe that fails after a successful read is the same outage, not a new
+# failure mode.
 set -u
 
 T0=$(date +%s)
@@ -63,10 +69,11 @@ check_deadline() {
   # Exit when the wall-clock budget is spent. Called after every blocking
   # call (probe, gestures): a call that returns after the deadline must not
   # be accepted as ready and must not trigger more work (#50 follow-up).
-  # The code is the verdict (#51): 4 when no probe ever read the panel,
-  # 3 when the panel was readable but never reached the home band.
+  # The code is the verdict (#51): 4 when a probe was attempted but none
+  # ever read the panel, 3 when the panel was readable but never reached
+  # the home band -- or when no probe was attempted at all (#59).
   if [ "$(remaining)" -le 0 ]; then
-    if [ "$EVER_READ" -eq 0 ]; then
+    if [ "$EVER_READ" -eq 0 ] && [ "$PROBE_TRIED" -eq 1 ]; then
       echo "wait-guest: deadline reached at ${DEADLINE}s without ever reading the panel"
       echo "WAIT_GUEST=probe_failed"
       exit 4
@@ -80,6 +87,12 @@ check_deadline() {
 # Set to 1 by the first probe that returns a reading. Decides the
 # deadline verdict (see check_deadline) and the loop-end exit below.
 EVER_READ=0
+
+# Set to 1 before the first probe attempt. A probe runs in a command
+# substitution, so the flag is set at the call site, not inside probe_lit.
+# It is what separates "a probe ran and could not read" (4) from "the
+# deadline passed before any probe ran" (3) at the loop-end exit (#59).
+PROBE_TRIED=0
 
 # PYTHON is overridable so the suite can drive this with the interpreter
 # that is actually installed (Windows has python, not always python3).
@@ -162,6 +175,7 @@ if [ "$(remaining)" -le 0 ]; then
 fi
 
 while [ "$(elapsed)" -lt "$DEADLINE" ]; do
+  PROBE_TRIED=1
   LIT=$(probe_lit)
   if [ -n "$LIT" ]; then
     EVER_READ=1
@@ -196,6 +210,7 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   if [ "$(remaining)" -le 0 ]; then
     break
   fi
+  PROBE_TRIED=1
   LIT2=$(probe_lit)
   if [ -n "$LIT2" ]; then
     EVER_READ=1
@@ -220,7 +235,7 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   sleep_capped "$POLL"
 done
 
-if [ "$EVER_READ" -eq 0 ]; then
+if [ "$EVER_READ" -eq 0 ] && [ "$PROBE_TRIED" -eq 1 ]; then
   echo "wait-guest: deadline reached at ${DEADLINE}s without ever reading the panel"
   echo "WAIT_GUEST=probe_failed"
   exit 4
