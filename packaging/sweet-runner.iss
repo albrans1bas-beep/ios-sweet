@@ -183,15 +183,18 @@ end;
 { The QEMU binary the launcher will select, in the same order
   qemu-sweet.py's find_qemu does (docs/PACKAGING.md §5): the
   QEMU_SYSTEM_AARCH64 env var, PATH, then the launcher's fallback
-  directories — {pf}\QEMU and {pf}\qemu under the configured
-  Program Files path, C:\Program Files\QEMU, D:\QEMU and D:\qemu.
+  directories — the native x64 Program Files QEMU and qemu
+  (commonpf64), C:\Program Files\QEMU, D:\QEMU and D:\qemu.
   '' when none of them names an existing binary. The PATH branch
   reads the `where` output back — checking only that the file
   exists would lose the path the version check needs. Issue #28:
   the old shape checked the default directory before PATH and
   never looked in the fallback directories at all, so a pinned
   QEMU under D:\QEMU read as missing and Setup offered a redundant
-  download. }
+  download. Issue #37: the native probes use commonpf64, not pf —
+  Setup runs in 32-bit install mode by default, so pf is the x86
+  Program Files path and would select an old x86 QEMU before the
+  native one. }
 function ResolveQemuPath(): String;
 var
   EnvPath, WhereOut, Candidate: String;
@@ -218,19 +221,21 @@ begin
     end;
   end;
   { Launcher fallback directories, in the launcher's order
-    (tools/qemu-sweet.py find_qemu). {pf} is the configured Program
-    Files path, so a non-default Program Files location is covered
-    too; the hard-coded C:\Program Files\QEMU covers the layout
-    where Program Files lives on C: regardless of the configured
-    value. D:\QEMU and D:\qemu are the launcher's last resorts. }
-  if FileExists(ExpandConstant('{pf}\QEMU\qemu-system-aarch64.exe')) then
+    (tools/qemu-sweet.py find_qemu). commonpf64 is the native x64
+    Program Files path, so a non-default Program Files location is
+    covered too (issue #37: pf would be the x86 path, since Setup
+    runs in 32-bit install mode by default); the hard-coded
+    C:\Program Files\QEMU covers the layout where Program Files
+    lives on C: regardless of the configured value. D:\QEMU and
+    D:\qemu are the launcher's last resorts. }
+  if FileExists(ExpandConstant('{commonpf64}\QEMU\qemu-system-aarch64.exe')) then
   begin
-    Result := ExpandConstant('{pf}\QEMU\qemu-system-aarch64.exe');
+    Result := ExpandConstant('{commonpf64}\QEMU\qemu-system-aarch64.exe');
     Exit;
   end;
-  if FileExists(ExpandConstant('{pf}\qemu\qemu-system-aarch64.exe')) then
+  if FileExists(ExpandConstant('{commonpf64}\qemu\qemu-system-aarch64.exe')) then
   begin
-    Result := ExpandConstant('{pf}\qemu\qemu-system-aarch64.exe');
+    Result := ExpandConstant('{commonpf64}\qemu\qemu-system-aarch64.exe');
     Exit;
   end;
   if FileExists('C:\Program Files\QEMU\qemu-system-aarch64.exe') then
