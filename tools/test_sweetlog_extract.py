@@ -36,6 +36,10 @@ Checks:
          reports the path exactly on stderr (issue #17).
   25.    a handler-only PYTHONIOENCODING (':replace', no codec
          named) still decodes the file-output status line (issue #23).
+  26.    the same non-ASCII file output with the child running
+         under a temp directory whose name cp1252 cannot spell
+         (issue #24): the status line names the relative path, so
+         the temp directory's spelling never reaches stderr.
 
 Run: python tools/test_sweetlog_extract.py
 """
@@ -80,7 +84,7 @@ def child_text_encoding(env):
     return sys.stderr.encoding or locale.getpreferredencoding(False) or 'utf-8'
 
 
-def run_cli(args, env=None):
+def run_cli(args, env=None, cwd=None):
     """Run the tool; return a CompletedProcess with str stdout/stderr.
 
     The two streams are different protocols and must be decoded
@@ -98,7 +102,7 @@ def run_cli(args, env=None):
     if env:
         run_env.update(env)
     r = subprocess.run([sys.executable, TOOL] + args,
-                       capture_output=True, timeout=60, env=run_env)
+                       capture_output=True, timeout=60, env=run_env, cwd=cwd)
     r.stdout = r.stdout.decode('utf-8', 'replace')
     r.stderr = r.stderr.decode(child_text_encoding(run_env), 'replace')
     return r
@@ -273,18 +277,23 @@ def main():
         # 24: file output to a non-ASCII path under a cp1252 child:
         # the status line goes through text stderr, so it arrives in
         # cp1252; the suite must read the accented path back exactly
-        # instead of replacing it with U+FFFD (issue #17).
+        # instead of replacing it with U+FFFD (issue #17). The out
+        # path is relative to the temp dir, which is also the child
+        # cwd: the tool prints argv[3] verbatim, so the status line
+        # names only the relative path and never the temp directory's
+        # spelling — a temp dir cp1252 cannot spell (issue #24)
+        # cannot corrupt the comparison.
         cafe = os.path.join(tmp, 'café')
         os.mkdir(cafe)
-        out_accented = os.path.join(cafe, 'out.txt')
+        out_rel = os.path.join('café', 'out.txt')
         ring, total = build_ring(tmp, b'0123456789AB', 8)
-        r = run_cli([ring, total, out_accented],
-                    env={'PYTHONIOENCODING': 'cp1252'})
-        with open(out_accented, encoding='utf-8') as f:
+        r = run_cli([ring, total, out_rel],
+                    env={'PYTHONIOENCODING': 'cp1252'}, cwd=tmp)
+        with open(os.path.join(cafe, 'out.txt'), encoding='utf-8') as f:
             text = f.read()
         check('file output to a non-ASCII path reports the path under cp1252',
               r.returncode == 0 and text == '456789AB'
-              and r.stderr.strip() == f'{out_accented}: 8 bytes from ring offset 4 (total 12)',
+              and r.stderr.strip() == f'{out_rel}: 8 bytes from ring offset 4 (total 12)',
               r.stderr.strip())
 
         # 25: a handler-only PYTHONIOENCODING (':replace', no codec
@@ -300,6 +309,25 @@ def main():
         check('a handler-only PYTHONIOENCODING still decodes the status line',
               r.returncode == 0 and text == '456789AB'
               and r.stderr.strip() == f'{out25}: 8 bytes from ring offset 4 (total 12)',
+              r.stderr.strip())
+
+        # 26: the #24 repro shape, pinned: the child runs under a
+        # temp directory whose name cp1252 cannot spell (東京), and
+        # the out path is still the relative café path. The status
+        # line must name exactly that relative path — the parent
+        # directory's spelling never reaches the child's stderr, so
+        # the exact café comparison holds whatever TMPDIR holds.
+        tokyo = os.path.join(tmp, '東京')
+        os.mkdir(tokyo)
+        os.mkdir(os.path.join(tokyo, 'café'))
+        ring, total = build_ring(tmp, b'0123456789AB', 8)
+        r = run_cli([ring, total, out_rel],
+                    env={'PYTHONIOENCODING': 'cp1252'}, cwd=tokyo)
+        with open(os.path.join(tokyo, 'café', 'out.txt'), encoding='utf-8') as f:
+            text = f.read()
+        check('file output under a non-Western temp dir still reports the café path',
+              r.returncode == 0 and text == '456789AB'
+              and r.stderr.strip() == f'{out_rel}: 8 bytes from ring offset 4 (total 12)',
               r.stderr.strip())
 
     ok = sum(1 for _, p in results if p)
