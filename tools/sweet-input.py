@@ -210,6 +210,21 @@ def main():
     k.add_argument('qcode')
     a = ap.parse_args()
 
+    # issue #77: validate the swipe/back interval before reading mon.txt
+    # or connecting to QMP. resolve_swipe refuses a --ms below the floor,
+    # and that refusal is a local argument error: it must come out as the
+    # pacing diagnostic, not as a connection traceback from a monitor that
+    # was never the problem. back is the same 300 px edge swipe, so it is
+    # validated with the same call; its coordinates do not affect the ms
+    # check. tap, long-press, home and key do not use --ms, so they skip
+    # this.
+    if a.cmd == 'swipe':
+        steps, ms = resolve_swipe(a.steps, a.ms, a.x1, a.y1, a.x2, a.y2)
+    elif a.cmd == 'back':
+        steps, ms = resolve_swipe(a.steps, a.ms, 0, 0, 300, 0)
+    else:
+        steps = ms = None
+
     ep = parse_endpoint(a.mon) if a.mon else parse_endpoint(
         open(os.path.join(a.outdir, 'mon.txt')).read())
     qs = load_qemu_sweet()
@@ -219,7 +234,6 @@ def main():
         print(f'tap {a.x},{a.y}')
         touch.tap(a.x, a.y)
     elif a.cmd == 'swipe':
-        steps, ms = resolve_swipe(a.steps, a.ms, a.x1, a.y1, a.x2, a.y2)
         print(f'swipe {a.x1},{a.y1} -> {a.x2},{a.y2} in {steps} steps x {ms} ms')
         touch.swipe(a.x1, a.y1, a.x2, a.y2, steps, ms)
     elif a.cmd == 'long-press':
