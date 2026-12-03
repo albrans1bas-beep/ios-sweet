@@ -63,6 +63,11 @@ Checks:
  31. a mini ISPP simulation proves a supplied /DAppVersion + /DForkCommit
      win over the defaults, and that a missing ForkCommit still fails
      the build (issue #20);
+ 32. the disk check passes InMegabytes=True to GetSpaceOnDisk, so the
+     figures it compares against MinFreeMB really are megabytes
+     (issue #21);
+ 33. the disk check outputs are Cardinal, the type GetSpaceOnDisk
+     declares (issue #21);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -295,6 +300,16 @@ def main():
           and err_version_only,
           f"supplied={supplied} err={err_supplied}; "
           f"default err={err_default}; version-only err={err_version_only}")
+    # Issue #21: InitializeSetup called GetSpaceOnDisk with two
+    # arguments and Integer outputs, but the documented signature is
+    # GetSpaceOnDisk(Path, InMegabytes, var Free, Total: Cardinal).
+    # Without the True the call cannot compile at all, so the suite
+    # pins both halves of the signature here.
+    check('disk check passes InMegabytes=True to GetSpaceOnDisk (issue #21)',
+          re.search(r"GetSpaceOnDisk\(DataDrive \+ '\\', True, FreeMB, TotalMB\)",
+                    code) is not None)
+    check('disk check outputs are Cardinal (issue #21)',
+          re.search(r'(?m)^\s*FreeMB, TotalMB: Cardinal;', code) is not None)
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
