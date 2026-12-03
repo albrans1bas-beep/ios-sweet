@@ -76,9 +76,15 @@ jobs:
           # qemu-utils provides qemu-img: qemu-sweet.py --overlay builds the
           # overlay before QEMU starts, so a missing qemu-img kills the smoke
           # before the guest boots (run 46860894597).
+          # qemu-system-modules-opengl provides ui-egl-headless.so, the
+          # module for the default egl-headless display (669d234). It is
+          # only a Recommended package of qemu-system-arm, so the stock
+          # --no-install-recommends install used to omit it and QEMU died
+          # before the guest booted (issue #75).
           sudo apt-get install -y --no-install-recommends \
             hfsprogs qemu-system-arm qemu-utils libfuse3-dev bzip2 libbz2-dev zlib1g-dev \
-            libattr1-dev cmake ninja-build g++ rsync clang llvm
+            libattr1-dev cmake ninja-build g++ rsync clang llvm \
+            qemu-system-modules-opengl
           # sgan81/apfs-fuse: Alpine pins 66b86bd (2023-03-12); use the same.
           git clone -q https://github.com/sgan81/apfs-fuse
           git -C apfs-fuse checkout -q 66b86bd525e8cb90f9012543be89b1f092b75cf3
@@ -97,6 +103,35 @@ jobs:
           }
           grep -q hfsplus /proc/filesystems && echo "hfsplus ready"
           apfs-fuse --help 2>&1 | head -2 || true
+
+      - name: Check the requested display backend exists
+        run: |
+          # 669d234 made egl-headless the default display, but its module
+          # (ui-egl-headless.so) ships in qemu-system-modules-opengl, which
+          # the stock --no-install-recommends install above used to omit.
+          # Without it QEMU dies before the guest boots, after the image
+          # build. Fail here instead, before the expensive work (#75).
+          # sdl/gtk are not provisioned: they need a GUI module package the
+          # headless runner does not install, so the check fails fast with
+          # a clear error instead of dying at launch.
+          case '${{ inputs.display }}' in
+            egl-headless) WANT=egl-headless ;;
+            sdl) WANT=sdl ;;
+            gtk) WANT=gtk ;;
+            none) echo "display=none: no backend needed"; exit 0 ;;
+            *) echo "::error::unknown display '${{ inputs.display }}'"; exit 1 ;;
+          esac
+          if qemu-system-aarch64 -display help 2>&1 | grep -q "$WANT"; then
+            echo "display backend '$WANT' available"
+          else
+            case "$WANT" in
+              egl-headless) HINT="install qemu-system-modules-opengl" ;;
+              *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
+            esac
+            echo "::error::QEMU has no '$WANT' display backend - $HINT"
+            qemu-system-aarch64 -display help 2>&1 || true
+            exit 1
+          fi
 
       - name: Choose the big volume
         run: |
@@ -1149,12 +1184,38 @@ jobs:
       # The gate boots QEMU, it does not build an image: no apfs-fuse,
       # hfsprogs or IPSW tools. qemu-utils is qemu-img (rebase the
       # overlay); llvm is llvm-nm, which qemu-sweet.py uses for --kernel
-      # decoding.
+      # decoding. qemu-system-modules-opengl provides ui-egl-headless.so
+      # for the default egl-headless display (669d234); it is only a
+      # Recommended package of qemu-system-arm, so --no-install-recommends
+      # used to omit it and QEMU died before the guest booted (#75).
       - name: Deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-arm qemu-utils llvm
+            qemu-system-arm qemu-utils llvm qemu-system-modules-opengl
+
+      - name: Check the requested display backend exists
+        run: |
+          # Same check as the image job: fail here, before the artifact
+          # downloads, when the requested display backend is missing (#75).
+          case '${{ inputs.display }}' in
+            egl-headless) WANT=egl-headless ;;
+            sdl) WANT=sdl ;;
+            gtk) WANT=gtk ;;
+            none) echo "display=none: no backend needed"; exit 0 ;;
+            *) echo "::error::unknown display '${{ inputs.display }}'"; exit 1 ;;
+          esac
+          if qemu-system-aarch64 -display help 2>&1 | grep -q "$WANT"; then
+            echo "display backend '$WANT' available"
+          else
+            case "$WANT" in
+              egl-headless) HINT="install qemu-system-modules-opengl" ;;
+              *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
+            esac
+            echo "::error::QEMU has no '$WANT' display backend - $HINT"
+            qemu-system-aarch64 -display help 2>&1 || true
+            exit 1
+          fi
 
       - name: Choose the big volume
         run: |
