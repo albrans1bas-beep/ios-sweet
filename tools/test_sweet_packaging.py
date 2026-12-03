@@ -9,13 +9,14 @@ pins a tool that only builds on the macOS runner: the per-user install
 (no admin, nothing under Program Files), the install layout from
 docs/PACKAGING.md §4 (program dir + the five data dirs that uninstall
 must keep), the ten shipping tools from docs/PYTHON-SHIPPING.md §2,
-the six LICENSES/ files from docs/LICENSING.md §3, the 20 GB disk
-budget, the QEMU prerequisite check (same check qemu-sweet.py does,
-pinned installer + SHA-512 from windows-smoke.yml), the no-Apple-bits
-and no-phone-home rules, the ForkCommit guard that fails the build
-when the fork binary's source cannot be named, and the no-signing-in-CI
-rule (signing happens only on the owner's machine). A drift in any of
-those shows up here instead of as a bad installer on the user's machine.
+the six LICENSES/ files from docs/LICENSING.md §3, the 20 GB disk budget, the QEMU prerequisite check (same check
+qemu-sweet.py does, pinned installer + SHA-512 from windows-smoke.yml,
+and the version check that keeps a QEMU 10.x binary from counting as
+"found"), the no-Apple-bits and no-phone-home rules, the ForkCommit
+guard that fails the build when the fork binary's source cannot be
+named, and the no-signing-in-CI rule (signing happens only on the
+owner's machine). A drift in any of those shows up here instead of
+as a bad installer on the user's machine.
 
 Checks:
  1. packaging/sweet-runner.iss exists;
@@ -68,6 +69,15 @@ Checks:
      (issue #21);
  33. the disk check outputs are Cardinal, the type GetSpaceOnDisk
      declares (issue #21);
+ 34. the QEMU check runs --version on the resolved binary and
+     accepts only the pinned version (issue #25);
+ 35. QemuFound is false when the resolved binary is the wrong
+     version — the old shape (FileExists alone counts as found) is
+     gone (issue #25);
+ 36. the PATH branch reads the `where` output back, so the resolved
+     path is the one the version check runs (issue #25);
+ 37. the startup warning names a wrong-version QEMU instead of
+     claiming QEMU is missing (issue #25);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -121,6 +131,17 @@ def section(src, name):
     rest = src[m.end():]
     nxt = re.search(r'(?m)^\[', rest)
     return rest[:nxt.start()] if nxt else rest
+
+
+def qemu_found_body(code):
+    """Text of QemuFound, from its header to its closing end.
+
+    QemuFound has no nested begin/end block, so the first `end;`
+    after its header is its own. (ResolveQemuPath does nest, so
+    this helper is only used for QemuFound.)
+    """
+    m = re.search(r'(?ms)^function QemuFound\(\).*?\nend;', code)
+    return m.group(0) if m else ''
 
 
 def ispp_defines(iss, supplied):
@@ -318,6 +339,36 @@ def main():
                     code) is not None)
     check('disk check outputs are Cardinal (issue #21)',
           re.search(r'(?m)^\s*FreeMB, TotalMB: Cardinal;', code) is not None)
+    # Issue #25: QemuFound returned True for any existing binary, so
+    # a QEMU 10.x install silently suppressed both the pinned
+    # download offer and the startup warning. The prerequisite is
+    # met only when the resolved binary reports the pinned version.
+    # The check runs `qemu-system-aarch64.exe --version` and looks
+    # for the version inside the first line ("QEMU emulator version
+    # 11.1.0 (...)"), because the parenthetical build tag differs
+    # between installers. Pin the mechanism, not just the string:
+    # the version function must exist, QemuFound must gate on it,
+    # the PATH branch must hand the version check a real path, and
+    # the warning must name the wrong-version case.
+    qemu_version = re.search(
+        r"function QemuVersionIsPinned\(const Path: String\): Boolean;",
+        code)
+    check('QEMU version check runs --version on the resolved binary (issue #25)',
+          qemu_version is not None
+          and '" --version > "' in code
+          and "Pos(PinnedQemuVersion, FirstLineOfFile(VersionOut)) > 0" in code,
+          'no QemuVersionIsPinned' if not qemu_version else '')
+    check('QemuFound requires the pinned version (issue #25)',
+          re.search(r"(?m)^\s*PinnedQemuVersion = '11\.1\.0';", code) is not None
+          and "Result := (Path <> '') and QemuVersionIsPinned(Path);" in code
+          and "Result := True;" not in qemu_found_body(code),
+          'old FileExists-alone shape still present'
+          if "Result := True;" in qemu_found_body(code) else '')
+    check('PATH branch returns the found path (issue #25)',
+          'Result := FirstLineOfFile(WhereOut);' in code)
+    check('startup warning names a wrong-version QEMU (issue #25)',
+          'not the pinned version' in code
+          and "else if not QemuVersionIsPinned(QemuPath) then" in code)
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
