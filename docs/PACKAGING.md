@@ -113,9 +113,13 @@ QEMU 11.1.0 installer, not a bundled binary:
 
 1. The installer checks for QEMU the same way `qemu-sweet.py` does:
    `QEMU_SYSTEM_AARCH64`, then `PATH`, then the launcher's fallback
-   directories (`{pf}\QEMU`, `{pf}\qemu`, `C:\Program Files\QEMU`,
-   `D:\QEMU`, `D:\qemu`) — issue #28. A pinned binary found only
-   through a fallback directory counts as found.
+   directories (`{commonpf64}\QEMU`, `{commonpf64}\qemu`,
+   `C:\Program Files\QEMU`, `D:\QEMU`, `D:\qemu`) — issue #28. The
+   native probes use `{commonpf64}`, not `{pf}`: Setup runs in
+   32-bit install mode by default, so `{pf}` is the x86 Program
+   Files path and would select an old x86 QEMU before the native
+   one (issue #37). A pinned binary found only through a fallback
+   directory counts as found.
 2. If it is missing (or a different version), the installer offers to
    run the pinned installer (`qemu-w64-setup-20260811.exe`, SHA-512
    checked — `.github/workflows/windows-smoke.yml`) and refuses to
