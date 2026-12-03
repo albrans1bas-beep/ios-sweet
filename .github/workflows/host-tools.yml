@@ -459,5 +459,5 @@ jobs:
       - name: wait for guest
         shell: bash
         run: python3 tools/test_sweet_wait_guest.py
-      - name: Suite hygiene tests (5 checks, static scan, no guest)
+      - name: Suite hygiene tests (8 checks, static scan, no guest)
         run: python3 tools/test_sweet_suite_hygiene.py
