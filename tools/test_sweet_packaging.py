@@ -104,14 +104,21 @@ Checks:
      {#QemuSha512} in a comment's prose would expose the rest as
      code and block compilation — and a control mutation proves
      the detector catches one (issue #39);
+ 48. no f-string in this file carries a backslash inside a {...}
+     replacement field: Python 3.11 rejects that at parse time,
+     so one bad diagnostic killed the whole suite on the Windows
+     sweep before a check ran — and a control mutation proves the
+     detector flags the exact old shape (issue #47);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
 runs on Windows too.
 """
+import io
 import os
 import re
 import sys
+import tokenize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -454,6 +461,43 @@ def ispp_defines(iss, supplied):
     return defines, errored
 
 
+def fstring_backslash_violations(src):
+    """(line, snippet) for every f-string with a backslash in a {...}.
+
+    Python 3.11 rejects a backslash inside an f-string's replacement
+    field at parse time (PEP 701 lifted this only in 3.12), so one
+    such diagnostic kills the whole module on the Windows sweep
+    before a single check runs (issue #47). On 3.12+ the tokenizer
+    splits f-strings, so walk the token stream and flag a STRING
+    token carrying a backslash while inside an f-string {...}.
+    Returns None before 3.12, where the tokenizer does not split
+    f-strings — but there a violation would already have failed
+    parsing, so the check passing there proves nothing either way
+    and the suite just does not run this detector.
+    """
+    if not hasattr(tokenize, 'FSTRING_START'):
+        return None
+    bad = []
+    stack = []
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        t = tok.type
+        if t == tokenize.FSTRING_START:
+            stack.append('f')
+        elif t == tokenize.FSTRING_END:
+            if stack and stack[-1] == 'f':
+                stack.pop()
+        elif t == tokenize.OP and tok.string == '{' \
+                and stack and stack[-1] == 'f':
+            stack.append('expr')
+        elif t == tokenize.OP and tok.string == '}' \
+                and stack and stack[-1] == 'expr':
+            stack.pop()
+        elif t == tokenize.STRING and stack and stack[-1] == 'expr' \
+                and '\\' in tok.string:
+            bad.append((tok.start[0], tok.string[:60]))
+    return bad
+
+
 def main():
     check('installer script exists', os.path.isfile(ISS))
     if not os.path.isfile(ISS):
@@ -724,14 +768,20 @@ def main():
     both_candidates = {'e:\\custom\\qemu-system-aarch64.exe',
                        'c:\\tools\\qemu-system-aarch64.exe',
                        'd:\\qemu\\qemu-system-aarch64.exe'}
+    # Issue #47: the diagnostic used to re-run the sim inline inside
+    # an f-string, with backslash path literals in the replacement
+    # field — Python 3.11 rejects that while parsing the module, so
+    # the whole suite died on the Windows sweep before a check ran.
+    # The result is computed once here and shared by the assertion
+    # and the diagnostic, so no f-string ever carries a backslash.
+    sim_result = sim(both_candidates,
+                     env='e:\\custom\\qemu-system-aarch64.exe',
+                     path=('c:\\tools\\qemu-system-aarch64.exe',))
     env_wins = (bool(iss_dirs)
-                and sim(both_candidates,
-                        env='e:\\custom\\qemu-system-aarch64.exe',
-                        path=('c:\\tools\\qemu-system-aarch64.exe',))
-                == 'e:\\custom\\qemu-system-aarch64.exe')
+                and sim_result == 'e:\\custom\\qemu-system-aarch64.exe')
     check('env var wins over PATH when both name a binary (issue #38)',
           env_wins,
-          f'sim={sim(both_candidates, env="e:\\custom\\qemu-system-aarch64.exe", path=("c:\\tools\\qemu-system-aarch64.exe",))}'
+          f'sim={sim_result}'
           if not env_wins else '')
     mutated_body = move_env_probe_after_path(resolve_body)
     mutated_order = resolve_qemu_probe_order(mutated_body)
@@ -747,6 +797,22 @@ def main():
         == 'c:\\tools\\qemu-system-aarch64.exe')
     check('moving the env probe below PATH turns the check red (issue #38)',
           control_ok, f'order={mutated_order}')
+    # Issue #47: the suite itself died on the Windows sweep's Python
+    # 3.11 — the #38 diagnostic re-ran the sim inside an f-string
+    # with backslash path literals in the replacement field, which
+    # 3.11 rejects at parse time, so no check ran at all. Scan this
+    # file's own source for that shape, and prove the detector with
+    # a control mutation carrying the exact old shape.
+    own_src = open(__file__, encoding='utf-8').read()
+    fstring_bad = fstring_backslash_violations(own_src)
+    control_bad = fstring_backslash_violations(
+        "f'{x(\"a\\\\b\")}'\n")
+    check('no f-string carries a backslash in a {...} field (issue #47)',
+          (fstring_bad == [] or fstring_bad is None)
+          and (control_bad is None or len(control_bad) == 1),
+          f'violations at {fstring_bad}' if fstring_bad else
+          ('control not flagged' if control_bad is not None
+           and len(control_bad) != 1 else ''))
     # Issue #34: FirstLineOfFile passed a String variable to
     # LoadStringFromFile, whose output parameter Inno Setup declares
     # as `var S: AnsiString` — a var parameter must match its
