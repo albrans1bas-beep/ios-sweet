@@ -66,6 +66,12 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        --lo/--hi, so --lo 30.5 exited 2 before probing. The issue's
        fixture -- a 30.5% reading against a 30.5 bound, on each side
        of the band -- must return ready with one snapshot.
+  26   a slow tap starts no swipe after the deadline (#50 follow-up):
+       the tap and the swipe are two separate blocking calls, and the
+       deadline was only re-checked after both. The issue's repro --
+       readings [1, 30], --deadline 2, a tap that sleeps 2.2 s --
+       ran both gestures on main and exited 3 after 2.30 s. Now only
+       the tap runs, and the swipe never starts.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -108,6 +114,16 @@ print(f'probe: panel 1125x2436 lit {v}%')
 
 INPUT_STUB = 'import sys\nopen("gestures.txt", "a").write("x\\n")\nsys.exit(0)\n'
 
+# A gesture stub that sleeps 2.2 s on tap only and logs swipe immediately --
+# the #50 follow-up repro: the tap is the slow blocking call, the swipe is
+# the work that must not start after the deadline.
+TAP_SLOW_INPUT_STUB = '''import sys, time
+if 'tap' in sys.argv:
+    time.sleep(2.2)
+open("gestures.txt", "a").write("x\\n")
+sys.exit(0)
+'''
+
 # A `date` function for #59/#60: it counts its own calls in date.calls and
 # returns 100 until the threshold-th call, 101 after it, so the simulated
 # clock crosses the deadline at a chosen point in the script. It is a
@@ -145,13 +161,14 @@ sys.exit(1)
 SLOW_PREFIX = 'import time; time.sleep(2.2)\n'
 
 
-def sandbox(values, snap_log, slow=False):
+def sandbox(values, snap_log, slow=False, slow_tap=False):
     """A temp cwd holding stub tools/ and the scripts under test."""
     tmp = tempfile.mkdtemp(prefix='wait-guest-')
     tools = os.path.join(tmp, 'tools')
     os.makedirs(tools)
     latency = (SLOW_PREFIX + LATENCY_STUB) if slow else LATENCY_STUB
-    gesture = (SLOW_PREFIX + INPUT_STUB) if slow else INPUT_STUB
+    gesture = TAP_SLOW_INPUT_STUB if slow_tap else (
+        (SLOW_PREFIX + INPUT_STUB) if slow else INPUT_STUB)
     with open(os.path.join(tools, 'sweet-latency.py'), 'w', encoding='utf-8') as f:
         f.write(latency)
     with open(os.path.join(tools, 'sweet-input.py'), 'w', encoding='utf-8') as f:
@@ -526,6 +543,24 @@ def main():
               and snaps(snap_log) == 1,
               f'rc={r.returncode} snaps={snaps(snap_log)} '
               f'out={r.stdout.strip().splitlines()[-1:]!r}')
+
+    # 26: a slow tap must not start a swipe after the deadline (#50
+    # follow-up). The issue's repro, verbatim: readings [1, 30], zero
+    # poll/settle, --start 0 --deadline 2, a gesture stub that sleeps
+    # 2.2 s on tap and logs swipe immediately. On the first parent both
+    # gestures ran and the run exited 3 after 2.30 s; the fix re-checks
+    # the deadline between tap and swipe, so only the tap runs. The
+    # lower elapsed bound proves the slow tap actually ran.
+    tmp = sandbox([1, 30], '', slow_tap=True)
+    t0 = time.monotonic()
+    r, snap_log = run(tmp, '--deadline', '2', '--start', '0')
+    elapsed = time.monotonic() - t0
+    check('a slow tap starts no swipe after the deadline',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+          and gestures(tmp) == 1 and snaps(snap_log) == 0
+          and 2.0 <= elapsed < 4.0,
+          f'rc={r.returncode} gestures={gestures(tmp)} '
+          f'snaps={snaps(snap_log)} elapsed={elapsed:.2f}s')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
