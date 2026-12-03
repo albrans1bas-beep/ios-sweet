@@ -35,9 +35,14 @@ Run: python3 tools/test_sweet_log_pull.py
 Exit status is 0 when every check passes. No guest, no phone, no
 `adb`: a fake `adb` on PATH answers the shell probes and the pull,
 and a stub `sweet-log.py` next to a byte-identical copy of the script
-records the handoff. The tool itself needs `adb` and GNU `stat`, so
-this suite runs in host-tools.yml on ubuntu-latest, not in the
-Windows workflow.
+records the handoff. The tool itself needs `adb` and a phone, so the script-running half
+only runs where the script can start: it is probed first and skipped
+with a SKIP line where it cannot (Windows cannot execute a shebang
+script through the native CreateProcess, WinError 193 — the same
+harness limitation test_qemu_settings.py probes for, issue #9).
+The byte-identical check still runs everywhere, and the probe is
+pinned by two checks of its own, so a probe that cannot fail cannot
+ship.
 """
 import os
 import shutil
@@ -55,6 +60,27 @@ def check(name, ok, detail=''):
     results.append((name, ok))
     print(f'{"PASS" if ok else "FAIL"} - {name}'
           + (f'  [{detail}]' if detail else ''))
+
+
+def _probe_starts(exe, env):
+    """True when the program at exe starts here, whatever it exits.
+
+    The probe is how the script-running half decides whether to run:
+    the script under test is a `#!/bin/sh` script, and on Windows the
+    native CreateProcess cannot start it at all (WinError 193), so
+    probing once keeps the suite from dying on an uncaught OSError for
+    a harness limitation. The exit code is deliberately ignored: with
+    no arguments the script exits 2 on the usage path, which still
+    proves it started. stdin is closed: a bare interpreter with no
+    script would otherwise wait on it.
+    """
+    try:
+        subprocess.run([exe], encoding='utf-8', errors='replace',
+                       stdin=subprocess.DEVNULL, capture_output=True,
+                       text=True, env=env, timeout=10)
+    except OSError:
+        return False
+    return True
 
 
 FAKE_ADB = '''\
@@ -178,115 +204,129 @@ def main():
         check('copy under test is byte-identical to tools/sweet-log-pull.sh',
               phone.identical)
 
-        # 2. no argument: usage error, exit 2 (dash reports a bad
-        # parameter expansion as 2)
-        rc, out, err = phone.run([])
-        check('no argument exits 2 with a usage line',
-              rc == 2 and 'usage' in err.lower(), f'rc={rc} err={err!r}')
+        # The probe must bite both ways: a program that starts is
+        # runnable and a missing one is not (the Windows case, where
+        # the shebang script cannot start at all).
+        check('probe: an executable program is detected as runnable',
+              _probe_starts(sys.executable, dict(os.environ)))
+        check('probe: a missing program is detected as unrunnable',
+              not _probe_starts(os.path.join(HERE, 'no-such-program'),
+                                dict(os.environ)))
+        script_runs = _probe_starts(phone.script, phone.env)
+        if not script_runs:
+            print('SKIP - usage/happy-path/failure checks: the script '
+                  'under test cannot start on this host (shebang script, '
+                  'no native executable)')
+        else:
+            # 2. no argument: usage error, exit 2 (dash reports a bad
+            # parameter expansion as 2)
+            rc, out, err = phone.run([])
+            check('no argument exits 2 with a usage line',
+                  rc == 2 and 'usage' in err.lower(), f'rc={rc} err={err!r}')
 
-        # 3. happy path: device, size, pull, handoff
-        outpath = os.path.join(tmp, 'phone.txt')
-        rc, out, err = phone.run([outpath])
-        check('happy path exits 0', rc == 0, f'rc={rc} err={err!r}')
-        with open(outpath + '.bin', 'rb') as f:
-            pulled = f.read()
-        check('pulled bytes land byte-identical in <out>.bin',
-              pulled == b'RING' * 64, f'got {len(pulled)} bytes')
-        check('stderr report names device, bytes, block range and size',
-              ('/dev/block/mmcblk0p30: 8388608 bytes' in err
-               and 'read blocks 1023..' in err and '(256 bytes)' in err),
-              f'err={err.strip()!r}')
-        check('sweet-log.py is handed (<out>.bin, <out>)',
-              phone.handoffs() == [repr([outpath + '.bin', outpath])],
-              f'handoffs={phone.handoffs()!r}')
-        with open(outpath) as f:
-            made = f.read()
-        check('stub sweet-log.py wrote the output file',
-              made == 'stub log for ' + outpath + '.bin\n', f'got {made!r}')
+            # 3. happy path: device, size, pull, handoff
+            outpath = os.path.join(tmp, 'phone.txt')
+            rc, out, err = phone.run([outpath])
+            check('happy path exits 0', rc == 0, f'rc={rc} err={err!r}')
+            with open(outpath + '.bin', 'rb') as f:
+                pulled = f.read()
+            check('pulled bytes land byte-identical in <out>.bin',
+                  pulled == b'RING' * 64, f'got {len(pulled)} bytes')
+            check('stderr report names device, bytes, block range and size',
+                  ('/dev/block/mmcblk0p30: 8388608 bytes' in err
+                   and 'read blocks 1023..' in err and '(256 bytes)' in err),
+                  f'err={err.strip()!r}')
+            check('sweet-log.py is handed (<out>.bin, <out>)',
+                  phone.handoffs() == [repr([outpath + '.bin', outpath])],
+                  f'handoffs={phone.handoffs()!r}')
+            with open(outpath) as f:
+                made = f.read()
+            check('stub sweet-log.py wrote the output file',
+                  made == 'stub log for ' + outpath + '.bin\n', f'got {made!r}')
 
-        # 4. the device probe names both by-name paths
-        calls = phone.adb_calls()
-        shell_calls = [c for c in calls if c.startswith("['shell'")]
-        check('device probe names both by-name userdata paths',
-              len(shell_calls) >= 1
-              and '/dev/block/by-name/userdata' in shell_calls[0]
-              and '/dev/block/bootdevice/by-name/userdata' in shell_calls[0],
-              f'calls={shell_calls!r}')
+            # 4. the device probe names both by-name paths
+            calls = phone.adb_calls()
+            shell_calls = [c for c in calls if c.startswith("['shell'")]
+            check('device probe names both by-name userdata paths',
+                  len(shell_calls) >= 1
+                  and '/dev/block/by-name/userdata' in shell_calls[0]
+                  and '/dev/block/bootdevice/by-name/userdata' in shell_calls[0],
+                  f'calls={shell_calls!r}')
 
-        # 5. the pull is dd with the right skip and count
-        dd_calls = [c for c in calls if c.startswith("['exec-out'")]
-        check('pull runs dd bs=4096 skip=1023 count=1025 on the device',
-              len(dd_calls) == 1
-              and 'dd if=/dev/block/mmcblk0p30 bs=4096 skip=1023 count=1025'
-              in dd_calls[0],
-              f'calls={dd_calls!r}')
+            # 5. the pull is dd with the right skip and count
+            dd_calls = [c for c in calls if c.startswith("['exec-out'")]
+            check('pull runs dd bs=4096 skip=1023 count=1025 on the device',
+                  len(dd_calls) == 1
+                  and 'dd if=/dev/block/mmcblk0p30 bs=4096 skip=1023 count=1025'
+                  in dd_calls[0],
+                  f'calls={dd_calls!r}')
 
-        # 6. a different size moves the skip but not the count
-        phone2 = FakePhone(os.path.join(tmp, 't2'),
-                           size=str(4096 * 3000))
-        rc, out, err = phone2.run([os.path.join(tmp, 't2.txt')])
-        dd_calls = [c for c in phone2.adb_calls()
-                    if c.startswith("['exec-out'")]
-        check('skip follows the size (3000 blocks -> skip 1975, count 1025)',
-              rc == 0 and len(dd_calls) == 1
-              and 'skip=1975 count=1025' in dd_calls[0],
-              f'rc={rc} calls={dd_calls!r}')
+            # 6. a different size moves the skip but not the count
+            phone2 = FakePhone(os.path.join(tmp, 't2'),
+                               size=str(4096 * 3000))
+            rc, out, err = phone2.run([os.path.join(tmp, 't2.txt')])
+            dd_calls = [c for c in phone2.adb_calls()
+                        if c.startswith("['exec-out'")]
+            check('skip follows the size (3000 blocks -> skip 1975, count 1025)',
+                  rc == 0 and len(dd_calls) == 1
+                  and 'skip=1975 count=1025' in dd_calls[0],
+                  f'rc={rc} calls={dd_calls!r}')
 
-        # 7. CRLF from the phone's shell is stripped before use
-        phone3 = FakePhone(os.path.join(tmp, 't3'), cr=True)
-        rc, out, err = phone3.run([os.path.join(tmp, 't3.txt')])
-        dd_calls = [c for c in phone3.adb_calls()
-                    if c.startswith("['exec-out'")]
-        check('CRLF device name is stripped (dd sees a clean device)',
-              rc == 0 and len(dd_calls) == 1
-              and 'if=/dev/block/mmcblk0p30 ' in dd_calls[0]
-              and '\\r' not in dd_calls[0]
-              and 'mmcblk0p30: 8388608 bytes' in err,
-              f'rc={rc} calls={dd_calls!r} err={err.strip()!r}')
+            # 7. CRLF from the phone's shell is stripped before use
+            phone3 = FakePhone(os.path.join(tmp, 't3'), cr=True)
+            rc, out, err = phone3.run([os.path.join(tmp, 't3.txt')])
+            dd_calls = [c for c in phone3.adb_calls()
+                        if c.startswith("['exec-out'")]
+            check('CRLF device name is stripped (dd sees a clean device)',
+                  rc == 0 and len(dd_calls) == 1
+                  and 'if=/dev/block/mmcblk0p30 ' in dd_calls[0]
+                  and '\\r' not in dd_calls[0]
+                  and 'mmcblk0p30: 8388608 bytes' in err,
+                  f'rc={rc} calls={dd_calls!r} err={err.strip()!r}')
 
-        # 8. no userdata device: loud failure, no pull, no handoff
-        phone4 = FakePhone(os.path.join(tmp, 't4'), device='')
-        rc, out, err = phone4.run([os.path.join(tmp, 't4.txt')])
-        check('missing userdata device exits 1 naming it, with no pull',
-              rc == 1 and 'userdata block device not found' in err
-              and not [c for c in phone4.adb_calls()
-                       if c.startswith("['exec-out'")]
-              and phone4.handoffs() == [],
-              f'rc={rc} err={err.strip()!r}')
-
-        # 9. a userdata smaller than 1025 blocks reads from block 0
-        # instead of passing a negative skip to dd
-        phone5 = FakePhone(os.path.join(tmp, 't5'),
-                           size=str(4096 * 100))
-        rc, out, err = phone5.run([os.path.join(tmp, 't5.txt')])
-        dd_calls = [c for c in phone5.adb_calls()
-                    if c.startswith("['exec-out'")]
-        check('tiny userdata (100 blocks) reads from block 0, count 1025',
-              rc == 0 and len(dd_calls) == 1
-              and 'skip=0 count=1025' in dd_calls[0]
-              and len(phone5.handoffs()) == 1,
-              f'rc={rc} calls={dd_calls!r} err={err.strip()!r}')
-
-        # 10. a failing adb at each step stops the run before the handoff
-        for step, fail in (('device lookup', 'dev'),
-                           ('blockdev size', 'size'),
-                           ('pull', 'dd')):
-            phonef = FakePhone(os.path.join(tmp, 'tf-' + fail), fail=fail)
-            rc, out, err = phonef.run([os.path.join(tmp, 'tf.txt')])
-            check(f'failing adb at the {step} step exits nonzero, no handoff',
-                  rc != 0 and phonef.handoffs() == [],
+            # 8. no userdata device: loud failure, no pull, no handoff
+            phone4 = FakePhone(os.path.join(tmp, 't4'), device='')
+            rc, out, err = phone4.run([os.path.join(tmp, 't4.txt')])
+            check('missing userdata device exits 1 naming it, with no pull',
+                  rc == 1 and 'userdata block device not found' in err
+                  and not [c for c in phone4.adb_calls()
+                           if c.startswith("['exec-out'")]
+                  and phone4.handoffs() == [],
                   f'rc={rc} err={err.strip()!r}')
 
-        # 11. an output path with a space works
-        spacedir = os.path.join(tmp, 'dir with space')
-        os.makedirs(spacedir)
-        phone6 = FakePhone(os.path.join(tmp, 't6'))
-        out6 = os.path.join(spacedir, 'phone log.txt')
-        rc, out, err = phone6.run([out6])
-        check('output path with a space works',
-              rc == 0 and os.path.exists(out6 + '.bin')
-              and os.path.exists(out6),
-              f'rc={rc} err={err.strip()!r}')
+            # 9. a userdata smaller than 1025 blocks reads from block 0
+            # instead of passing a negative skip to dd
+            phone5 = FakePhone(os.path.join(tmp, 't5'),
+                               size=str(4096 * 100))
+            rc, out, err = phone5.run([os.path.join(tmp, 't5.txt')])
+            dd_calls = [c for c in phone5.adb_calls()
+                        if c.startswith("['exec-out'")]
+            check('tiny userdata (100 blocks) reads from block 0, count 1025',
+                  rc == 0 and len(dd_calls) == 1
+                  and 'skip=0 count=1025' in dd_calls[0]
+                  and len(phone5.handoffs()) == 1,
+                  f'rc={rc} calls={dd_calls!r} err={err.strip()!r}')
+
+            # 10. a failing adb at each step stops the run before the handoff
+            for step, fail in (('device lookup', 'dev'),
+                               ('blockdev size', 'size'),
+                               ('pull', 'dd')):
+                phonef = FakePhone(os.path.join(tmp, 'tf-' + fail), fail=fail)
+                rc, out, err = phonef.run([os.path.join(tmp, 'tf.txt')])
+                check(f'failing adb at the {step} step exits nonzero, no handoff',
+                      rc != 0 and phonef.handoffs() == [],
+                      f'rc={rc} err={err.strip()!r}')
+
+            # 11. an output path with a space works
+            spacedir = os.path.join(tmp, 'dir with space')
+            os.makedirs(spacedir)
+            phone6 = FakePhone(os.path.join(tmp, 't6'))
+            out6 = os.path.join(spacedir, 'phone log.txt')
+            rc, out, err = phone6.run([out6])
+            check('output path with a space works',
+                  rc == 0 and os.path.exists(out6 + '.bin')
+                  and os.path.exists(out6),
+                  f'rc={rc} err={err.strip()!r}')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
