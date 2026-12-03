@@ -22,9 +22,11 @@ checks pin the rules that matter:
     exits 4 before any qemu-img call, while a refused connection,
     a missing mon.txt, or an unparseable mon.txt all let the tool
     proceed (the qemu-img lock is the backstop there). The refused
-    port is held bound while the check runs: a freed port can come
-    back as the prober's own local port, and TCP then connects the
-    socket to itself, which the probe reads as a live QEMU;
+    port lives on 127.0.0.2: a freed port on 127.0.0.1 can come back
+    as the prober's own local port, and TCP then connects the socket
+    to itself, which the probe reads as a live QEMU - and a port
+    held bound on Windows is not refused at all, the connect times
+    out instead;
   * the exit codes: 0 done or dry-run, 1 usage / missing overlay
     or qemu-img, 2 no snapshots or unknown name, 3 qemu-img
     failed (with the "image is locked" hint when the lock is the
@@ -327,31 +329,34 @@ def main():
 
         # 14. a refused QMP connection means QEMU is gone: proceed
         #
-        # The probe port stays bound (not listening) while the tool
-        # runs. A bind-then-close fixture is not enough on Windows:
-        # the freed port can come back as the tool's own outgoing
-        # local port, and TCP then connects the socket to itself, so
-        # the probe reports a QEMU that does not exist - three
-        # windows-latest sweeps in a row failed this check as rc=4
-        # with no qemu-img call. Holding the port bound makes the
-        # refusal real and takes the port out of the local pool at
-        # the same time.
+        # The refused port lives on 127.0.0.2, a different loopback
+        # address from the 127.0.0.1 the prober's socket binds to.
+        # Two fixtures failed before this one, each in a different
+        # way. Bind-then-close on 127.0.0.1 frees the port, and
+        # Windows hands it back as the prober's own local port, so
+        # TCP connects the socket to itself (three sweeps in a row,
+        # rc=4). Holding the port bound instead is not a refusal on
+        # Windows at all: the connect timed out past the probe's
+        # 2 s in three of the last four Windows executions (runs at
+        # 4d791746 and 47196291824, both jobs), after passing once
+        # at e6638a7b. A port that is unbound on 127.0.0.2 can only
+        # be refused, and the address difference means the prober
+        # can never self-connect even if the ephemeral allocator
+        # hands it the same port number.
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        probe.bind(('127.0.0.1', 0))
+        probe.bind(('127.0.0.2', 0))
         closed_port = probe.getsockname()[1]
-        try:
-            rundir_dead = make_rundir({
-                'rootfs-overlay.qcow2': b'qcow2\n',
-                'mon.txt': 'tcp:127.0.0.1:%d\n' % closed_port})
-            rc, out, err, calls = run_tool(
-                fake, ['--rundir', rundir_dead, '--qemu-img', fake.path,
-                       'rollback', 'boot'])
-            check('refused QMP connection lets the rollback proceed',
-                  rc == 0 and 'dry-run' in out
-                  and calls == [['snapshot', '-l', overlay_path(rundir_dead)]],
-                  f'rc={rc} out={out.strip()!r} err={err.strip()!r} calls={calls}')
-        finally:
-            probe.close()
+        probe.close()
+        rundir_dead = make_rundir({
+            'rootfs-overlay.qcow2': b'qcow2\n',
+            'mon.txt': 'tcp:127.0.0.2:%d\n' % closed_port})
+        rc, out, err, calls = run_tool(
+            fake, ['--rundir', rundir_dead, '--qemu-img', fake.path,
+                   'rollback', 'boot'])
+        check('refused QMP connection lets the rollback proceed',
+              rc == 0 and 'dry-run' in out
+              and calls == [['snapshot', '-l', overlay_path(rundir_dead)]],
+              f'rc={rc} out={out.strip()!r} err={err.strip()!r} calls={calls}')
 
         # 15. no mon.txt at all lets the rollback proceed
         rc, out, err, calls = run_tool(
@@ -444,8 +449,8 @@ def main():
         # 25. the hazard check 14 guards against, pinned at the socket
         # level: a socket whose local port is the port it connects to
         # connects to itself and reads its own bytes back. That is why
-        # the refused-connection fixture holds its port bound instead
-        # of closing it first.
+        # the refused-connection fixture puts its port on 127.0.0.2,
+        # a different loopback address from the prober's own.
         held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         held.bind(('127.0.0.1', 0))
         self_port = held.getsockname()[1]
@@ -477,6 +482,44 @@ def main():
         check('a socket connecting to its own local port answers itself',
               echoed == b'ping',
               f'port={self_port} echoed={echoed!r} {detail}')
+
+        # 26. the property check 14 now relies on, pinned at the socket
+        # level: the same port number on a different loopback address
+        # is a different endpoint, so a socket bound to 127.0.0.1:P
+        # that connects to 127.0.0.2:P is refused instead of answering
+        # itself - even with the port number equal, the addresses
+        # differ, so no self-connect is possible.
+        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        held.bind(('127.0.0.2', 0))
+        other_port = held.getsockname()[1]
+        held.close()
+        refused = False
+        detail = ''
+        for _ in range(3):
+            s3 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s3.bind(('127.0.0.1', other_port))
+            except OSError as e:
+                detail = f'could not hold port {other_port}: {e}'
+                s3.close()
+                held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                held.bind(('127.0.0.2', 0))
+                other_port = held.getsockname()[1]
+                held.close()
+                continue
+            s3.settimeout(2)
+            try:
+                s3.connect(('127.0.0.2', other_port))
+            except ConnectionRefusedError:
+                refused = True
+            except OSError as e:
+                detail = f'connect failed: {e}'
+            finally:
+                s3.close()
+            break
+        check('same port on another loopback address is refused, not self-connected',
+              refused,
+              f'port={other_port} {detail}')
     finally:
         fake.cleanup()
 
