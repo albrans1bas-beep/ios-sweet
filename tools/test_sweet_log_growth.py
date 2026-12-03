@@ -14,6 +14,11 @@ number behind it. These checks pin the sampler so the figure means something:
   8    --once prints a size and exits 0;
   9    --jsonl appends one JSON object per reading, with the rotation flagged;
  10    the summary line is ASCII (the product OS is a cp1252 console).
+ 11    SIGTERM mid-run stops the sampler gracefully (issue #53): the summary
+       is still printed from the readings already taken, and the jsonl rows
+       are flushed, not lost with the process;
+ 12    SIGTERM before the second sample is exit 2 (unmeasured), but the one
+       reading taken is still flushed to the jsonl file.
 
 Run: python tools/test_sweet_log_growth.py
 Exit status is 0 when every check passes.
@@ -21,6 +26,7 @@ Exit status is 0 when every check passes.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -157,6 +163,59 @@ def main():
     # 10: the summary is ASCII
     check('the summary line is ASCII',
           all(ord(c) < 128 for c in summary(r.stdout)), summary(r.stdout))
+
+    # 11-12: SIGTERM stops the sampler gracefully (issue #53). Stdout goes
+    # to a file, the way the workflow redirects it: a block-buffered
+    # redirect used to lose every line when the process died in its sleep.
+    # On Windows SIGTERM cannot be trapped (TerminateProcess), so there the
+    # check only pins the flushed jsonl rows; the graceful summary is a
+    # POSIX property and is asserted there.
+    def stop_early(interval, samples, wait_before_kill):
+        tmp = tempfile.mkdtemp(prefix='growth-stop-')
+        log = os.path.join(tmp, 'qemu.log')
+        jsonl = os.path.join(tmp, 'growth.jsonl')
+        out = os.path.join(tmp, 'sampler.out')
+        with open(log, 'wb') as f:
+            f.write(b'0' * 2048)
+        env = dict(os.environ)
+        env['PYTHONIOENCODING'] = 'utf-8'
+        with open(out, 'wb') as outf:
+            proc = subprocess.Popen(
+                [sys.executable, TOOL, '--log', log, '--interval', str(interval),
+                 '--samples', str(samples), '--jsonl', jsonl],
+                stdout=outf, stderr=subprocess.STDOUT, env=env)
+            time.sleep(wait_before_kill)
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        rows = [json.loads(l) for l in open(jsonl, encoding='utf-8')
+                if l.strip()] if os.path.exists(jsonl) else []
+        return proc.returncode, open(out, encoding='utf-8', errors='replace').read(), rows
+
+    rc, out, rows = stop_early(0.1, 90, 0.35)
+    s = summary(out)
+    if sys.platform == 'win32':
+        check('SIGTERM mid-run leaves its readings flushed to the jsonl file',
+              len(rows) >= 2, f'{len(rows)} rows, rc={rc}')
+    else:
+        check('SIGTERM mid-run still prints a verdict from the readings taken',
+              rc == 0 and s.startswith('LOG_GROWTH=') and 'samples=' in s
+              and int(s.split('samples=')[1].split()[0]) >= 2
+              and len(rows) >= 2,
+              f'rc={rc} {s} {len(rows)} rows')
+
+    rc, out, rows = stop_early(30, 90, 0.2)
+    s = summary(out)
+    if sys.platform == 'win32':
+        check('SIGTERM before the second sample still flushes the first reading',
+              len(rows) == 1, f'{len(rows)} rows, rc={rc}')
+    else:
+        check('SIGTERM before the second sample is exit 2, unmeasured',
+              rc == 2 and s == 'LOG_GROWTH=unknown' and len(rows) == 1,
+              f'rc={rc} {s} {len(rows)} rows')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
