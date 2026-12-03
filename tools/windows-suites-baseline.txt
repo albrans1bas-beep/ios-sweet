@@ -6,6 +6,5 @@
 # The gate fails on any entry NOT listed here (new breakage) and on any entry
 # that no longer fails (fixed), so this list can only shrink. Remove a line as
 # soon as its check passes.
-test_sweet_patch_ios_dsc::EXIT1
 test_sweet_unpack_bootv2::EXIT1
 test_sweet_xnu_cc::EXIT1
