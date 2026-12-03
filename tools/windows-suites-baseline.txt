@@ -1,5 +1,5 @@
 # Checks that fail on Windows for a reason that is about the TEST HARNESS or a
-# POSIX-only tool, not a product regression (issue #9). 11 entries from a full
+# POSIX-only tool, not a product regression (issue #9). 3 entries from a full
 # sweep of tools/test_*.py on Windows 11 / CPython 3.11.9, 2026-12-02.
 #
 # Keyed <suite>::<check>; a suite that dies with no verdict is <suite>::EXIT<n>.
@@ -7,13 +7,5 @@
 # that no longer fails (fixed), so this list can only shrink. Remove a line as
 # soon as its check passes.
 test_sweet_patch_ios_dsc::EXIT1
-test_sweet_root_tweaks::EXIT1
-test_sweet_root_tweaks::activation seeds the data ark with Activated / 20H392
-test_sweet_root_tweaks::containers leaves an existing dir (and its contents) alone
-test_sweet_root_tweaks::install-bridge copies the binary 0755 root-owned, byte-identical
-test_sweet_root_tweaks::install-bridge writes the RunAtLoad plist with no KeepAlive
-test_sweet_root_tweaks::launchd keeps the file mode and chowns it to its own owner
-test_sweet_root_tweaks::ls-preseed metadata carries MCMMetadataIdentifier, mobile-owned 0600
-test_sweet_root_tweaks::reduce-motion merges instead of replacing the pref file
 test_sweet_unpack_bootv2::EXIT1
 test_sweet_xnu_cc::EXIT1
