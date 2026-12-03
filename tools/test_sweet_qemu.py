@@ -14,9 +14,15 @@ backend — rootfs run 46870937857 died in the smoke test with
 chardev; only the endpoint sweetctl connects to (`tcp:127.0.0.1:PORT` in
 bridge.txt) is spelled `tcp:`.
 
-The fake QEMU is a shebang script, so this suite is Linux-only by
-construction (same as the rollback suite's fake qemu-img); the Windows job
-runs its own named suites.
+The fake QEMU is a shebang script, which Windows cannot execute through
+the launcher's native CreateProcess (WinError 193) — the same harness
+limitation test_qemu_settings.py probes for (issue #9). The stub half
+(checks 2-14, 17, 22, 23) is probed first and skipped with a SKIP line
+where the fake cannot start; the build_image check and the rotate_log
+stub checks still run everywhere, and the suite stays green on the
+Windows sweep instead of dying on the missing argv.jsonl. The probe is
+pinned by two checks of its own, so a probe that cannot fail cannot
+ship.
 
 Checks:
  1. build_image accepts a minimal fake SWEETXNU payload;
@@ -146,6 +152,25 @@ class FakeQemu:
             if a == '-chardev' and i + 1 < len(argv):
                 out.append(argv[i + 1])
         return out
+
+
+def _probe_runs(exe, env):
+    """True when the program at exe starts and exits 0 here.
+
+    The probe is how the stub half decides whether to run: the fake
+    QEMU is a shebang script, and on Windows the launcher's native
+    CreateProcess cannot start it at all (WinError 193), so probing
+    once keeps the suite from dying on the missing argv.jsonl for a
+    harness limitation. stdin is closed: a bare interpreter with no
+    script would otherwise wait on it.
+    """
+    try:
+        r = subprocess.run([exe], encoding='utf-8', errors='replace',
+                           stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, env=env, timeout=10)
+    except OSError:
+        return False
+    return r.returncode == 0
 
 
 def run_launcher(tmp, fake, extra, outname='out', secs='1'):
@@ -376,160 +401,181 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         fake = FakeQemu(tmp)
-        r, outdir = run_launcher(tmp, fake, ['--bridge'])
-        argv = fake.argv()
-        chardevs = fake.chardevs(argv)
-        bridge = [c for c in chardevs if 'id=sweetbridge' in c]
+        # The probe must bite both ways: a program that starts is
+        # runnable and a missing one is not (the Windows case, where
+        # the shebang fake cannot start at all).
+        check('probe: an executable program is detected as runnable',
+              _probe_runs(sys.executable, dict(os.environ)))
+        check('probe: a missing program is detected as unrunnable',
+              not _probe_runs(os.path.join(HERE, 'no-such-program'),
+                              dict(os.environ)))
+        qemu_runs = _probe_runs(os.path.join(fake.bindir,
+                                             'qemu-system-aarch64'),
+                                fake.env)
+        # The probe runs the fake once with no arguments, which leaves
+        # a one-line recording behind; clear it so the first real run
+        # reads only its own argv.
+        if os.path.exists(fake.log):
+            os.unlink(fake.log)
+        if not qemu_runs:
+            print('SKIP - bridge/chardev/tb-size/net/log-cap checks: the '
+                  'fake QEMU cannot start on this host (shebang script, '
+                  'no native executable)')
+        else:
+            r, outdir = run_launcher(tmp, fake, ['--bridge'])
+            argv = fake.argv()
+            chardevs = fake.chardevs(argv)
+            bridge = [c for c in chardevs if 'id=sweetbridge' in c]
 
-        # 2: the regression — the bridge chardev must be a socket chardev
-        ok = (len(bridge) == 1 and bridge[0].startswith('socket,id=sweetbridge,')
-              and 'host=127.0.0.1,' in bridge[0]
-              and ',server=on,wait=off' in bridge[0])
-        check('--bridge emits a socket chardev, not a tcp one', ok,
-              bridge[0] if bridge else f'chardevs={chardevs!r} rc={r.returncode}')
+            # 2: the regression — the bridge chardev must be a socket chardev
+            ok = (len(bridge) == 1 and bridge[0].startswith('socket,id=sweetbridge,')
+                  and 'host=127.0.0.1,' in bridge[0]
+                  and ',server=on,wait=off' in bridge[0])
+            check('--bridge emits a socket chardev, not a tcp one', ok,
+                  bridge[0] if bridge else f'chardevs={chardevs!r} rc={r.returncode}')
 
-        # 3: nothing in the argv may repeat the run-46870937857 refusal
-        bad = [c for c in chardevs if c.startswith('tcp,')]
-        check('no -chardev value starts with tcp, (QEMU has no tcp backend)',
-              not bad, f'bad={bad!r}')
+            # 3: nothing in the argv may repeat the run-46870937857 refusal
+            bad = [c for c in chardevs if c.startswith('tcp,')]
+            check('no -chardev value starts with tcp, (QEMU has no tcp backend)',
+                  not bad, f'bad={bad!r}')
 
-        # 4: bridge.txt holds the tcp: endpoint on the chardev's port
-        endpoint = ''
-        try:
-            endpoint = open(os.path.join(outdir, 'bridge.txt')).read().strip()
-        except OSError as e:
-            endpoint = f'<missing: {e}>'
-        port = ''
-        if bridge:
-            for part in bridge[0].split(','):
-                if part.startswith('port='):
-                    port = part[5:]
-        check('bridge.txt endpoint matches the chardev port',
-              endpoint == f'tcp:127.0.0.1:{port}' and bool(port),
-              f'endpoint={endpoint!r} port={port!r}')
+            # 4: bridge.txt holds the tcp: endpoint on the chardev's port
+            endpoint = ''
+            try:
+                endpoint = open(os.path.join(outdir, 'bridge.txt')).read().strip()
+            except OSError as e:
+                endpoint = f'<missing: {e}>'
+            port = ''
+            if bridge:
+                for part in bridge[0].split(','):
+                    if part.startswith('port='):
+                        port = part[5:]
+            check('bridge.txt endpoint matches the chardev port',
+                  endpoint == f'tcp:127.0.0.1:{port}' and bool(port),
+                  f'endpoint={endpoint!r} port={port!r}')
 
-        # 5: the virtserialport device hangs off that chardev
-        devices = [argv[i + 1] for i, a in enumerate(argv)
-                   if a == '-device' and i + 1 < len(argv)]
-        ok = any(d.startswith('virtserialport,chardev=sweetbridge,')
-                 and 'name=org.sweet.bridge' in d for d in devices)
-        check('virtserialport uses chardev=sweetbridge, name=org.sweet.bridge',
-              ok, f'devices={devices!r}')
+            # 5: the virtserialport device hangs off that chardev
+            devices = [argv[i + 1] for i, a in enumerate(argv)
+                       if a == '-device' and i + 1 < len(argv)]
+            ok = any(d.startswith('virtserialport,chardev=sweetbridge,')
+                     and 'name=org.sweet.bridge' in d for d in devices)
+            check('virtserialport uses chardev=sweetbridge, name=org.sweet.bridge',
+                  ok, f'devices={devices!r}')
 
-        # 6: without --bridge, nothing sweetbridge-shaped appears
-        # (its own outdir: the bridged run's bridge.txt must not leak in)
-        r2, outdir2 = run_launcher(tmp, fake, [], 'out-nobridge')
-        argv2 = fake.argv()
-        check('without --bridge there is no sweetbridge chardev or device',
-              not any('sweetbridge' in a for a in argv2),
-              f'argv2 has {sum("sweetbridge" in a for a in argv2)} matches')
-        check('without --bridge there is no bridge.txt',
-              not os.path.exists(os.path.join(outdir2, 'bridge.txt')))
+            # 6: without --bridge, nothing sweetbridge-shaped appears
+            # (its own outdir: the bridged run's bridge.txt must not leak in)
+            r2, outdir2 = run_launcher(tmp, fake, [], 'out-nobridge')
+            argv2 = fake.argv()
+            check('without --bridge there is no sweetbridge chardev or device',
+                  not any('sweetbridge' in a for a in argv2),
+                  f'argv2 has {sum("sweetbridge" in a for a in argv2)} matches')
+            check('without --bridge there is no bridge.txt',
+                  not os.path.exists(os.path.join(outdir2, 'bridge.txt')))
 
-        # 7: the monitor is a unix: QMP socket on Linux (a -qmp value, not
-        # a -chardev), and mon.txt holds the bare path, not the QMP argument
-        qmp = [argv[i + 1] for i, a in enumerate(argv)
-               if a == '-qmp' and i + 1 < len(argv)]
-        mon_txt = ''
-        try:
-            mon_txt = open(os.path.join(outdir, 'mon.txt')).read().strip()
-        except OSError:
-            pass
-        ok = (len(qmp) == 1 and qmp[0] == f'unix:{outdir}/mon.sock,server,nowait'
-              and mon_txt == f'unix:{outdir}/mon.sock')
-        check('monitor is a unix QMP socket; mon.txt holds the bare path',
-              ok, f'qmp={qmp!r} mon.txt={mon_txt!r}')
+            # 7: the monitor is a unix: QMP socket on Linux (a -qmp value, not
+            # a -chardev), and mon.txt holds the bare path, not the QMP argument
+            qmp = [argv[i + 1] for i, a in enumerate(argv)
+                   if a == '-qmp' and i + 1 < len(argv)]
+            mon_txt = ''
+            try:
+                mon_txt = open(os.path.join(outdir, 'mon.txt')).read().strip()
+            except OSError:
+                pass
+            ok = (len(qmp) == 1 and qmp[0] == f'unix:{outdir}/mon.sock,server,nowait'
+                  and mon_txt == f'unix:{outdir}/mon.sock')
+            check('monitor is a unix QMP socket; mon.txt holds the bare path',
+                  ok, f'qmp={qmp!r} mon.txt={mon_txt!r}')
 
-        # 8 + 9: tb-size is clamped to 2048 on x86-64, honoured below it
-        r3, _ = run_launcher(tmp, fake, ['--tb-size', '4096'], 'out-tb4096')
-        argv3 = fake.argv()
-        accel = [argv3[i + 1] for i, a in enumerate(argv3)
-                 if a == '-accel' and i + 1 < len(argv3)]
-        check('--tb-size 4096 becomes tcg,tb-size=2048 on x86-64',
-              accel == ['tcg,tb-size=2048'], f'accel={accel!r}')
-        r4, _ = run_launcher(tmp, fake, ['--tb-size', '1024'], 'out-tb1024')
-        argv4 = fake.argv()
-        accel4 = [argv4[i + 1] for i, a in enumerate(argv4)
-                  if a == '-accel' and i + 1 < len(argv4)]
-        check('--tb-size 1024 stays 1024', accel4 == ['tcg,tb-size=1024'],
-              f'accel={accel4!r}')
+            # 8 + 9: tb-size is clamped to 2048 on x86-64, honoured below it
+            r3, _ = run_launcher(tmp, fake, ['--tb-size', '4096'], 'out-tb4096')
+            argv3 = fake.argv()
+            accel = [argv3[i + 1] for i, a in enumerate(argv3)
+                     if a == '-accel' and i + 1 < len(argv3)]
+            check('--tb-size 4096 becomes tcg,tb-size=2048 on x86-64',
+                  accel == ['tcg,tb-size=2048'], f'accel={accel!r}')
+            r4, _ = run_launcher(tmp, fake, ['--tb-size', '1024'], 'out-tb1024')
+            argv4 = fake.argv()
+            accel4 = [argv4[i + 1] for i, a in enumerate(argv4)
+                      if a == '-accel' and i + 1 < len(argv4)]
+            check('--tb-size 1024 stays 1024', accel4 == ['tcg,tb-size=1024'],
+                  f'accel={accel4!r}')
 
-        # 10: the early exit is reported, not hung on
-        result = {}
-        try:
-            result = json.load(open(os.path.join(outdir, 'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('fake QEMU exit is reported as qemu_exited (exit code 1)',
-              r.returncode == 1 and result.get('status') == 'qemu_exited'
-              and result.get('qemu_returncode') == 0,
-              f'rc={r.returncode} result={result!r}')
+            # 10: the early exit is reported, not hung on
+            result = {}
+            try:
+                result = json.load(open(os.path.join(outdir, 'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('fake QEMU exit is reported as qemu_exited (exit code 1)',
+                  r.returncode == 1 and result.get('status') == 'qemu_exited'
+                  and result.get('qemu_returncode') == 0,
+                  f'rc={r.returncode} result={result!r}')
 
-        # 11: without --net the launcher says the guest has no NIC
-        # (issue #5: a blank Safari page must not read like a render bug)
-        result2 = {}
-        try:
-            result2 = json.load(open(os.path.join(outdir2, 'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('without --net the launcher says the guest has no network device',
-              'guest has no network device (see docs/VIRTIO-NET.md)' in r2.stderr
-              and result2.get('network') == 'none',
-              f'network={result2.get("network")!r}')
+            # 11: without --net the launcher says the guest has no NIC
+            # (issue #5: a blank Safari page must not read like a render bug)
+            result2 = {}
+            try:
+                result2 = json.load(open(os.path.join(outdir2, 'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('without --net the launcher says the guest has no network device',
+                  'guest has no network device (see docs/VIRTIO-NET.md)' in r2.stderr
+                  and result2.get('network') == 'none',
+                  f'network={result2.get("network")!r}')
 
-        # 12: with --net the device is attached and nothing is said
-        r5, outdir5 = run_launcher(tmp, fake, ['--net'], 'out-net')
-        argv5 = fake.argv()
-        devices5 = [argv5[i + 1] for i, a in enumerate(argv5)
-                    if a == '-device' and i + 1 < len(argv5)]
-        result5 = {}
-        try:
-            result5 = json.load(open(os.path.join(outdir5, 'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('with --net the usb-net device is attached and no notice is printed',
-              any(d.startswith('usb-net,netdev=net0') for d in devices5)
-              and 'guest has no network device' not in r5.stderr
-              and result5.get('network') == 'usb-net',
-              f'devices={devices5!r} network={result5.get("network")!r}')
+            # 12: with --net the device is attached and nothing is said
+            r5, outdir5 = run_launcher(tmp, fake, ['--net'], 'out-net')
+            argv5 = fake.argv()
+            devices5 = [argv5[i + 1] for i, a in enumerate(argv5)
+                        if a == '-device' and i + 1 < len(argv5)]
+            result5 = {}
+            try:
+                result5 = json.load(open(os.path.join(outdir5, 'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('with --net the usb-net device is attached and no notice is printed',
+                  any(d.startswith('usb-net,netdev=net0') for d in devices5)
+                  and 'guest has no network device' not in r5.stderr
+                  and result5.get('network') == 'usb-net',
+                  f'devices={devices5!r} network={result5.get("network")!r}')
 
-        # 13: a usb-net through --extra-args counts as a NIC too
-        r6, outdir6 = run_launcher(
-            tmp, fake,
-            ['--extra-args',
-             '-device qemu-xhci,id=xhci2 -netdev user,id=n1 '
-             '-device usb-net,netdev=n1,bus=xhci.2'],
-            'out-extra-net')
-        result6 = {}
-        try:
-            result6 = json.load(open(os.path.join(outdir6, 'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('a usb-net attached through --extra-args counts as a NIC',
-              'guest has no network device' not in r6.stderr
-              and result6.get('network') == 'usb-net',
-              f'network={result6.get("network")!r}')
+            # 13: a usb-net through --extra-args counts as a NIC too
+            r6, outdir6 = run_launcher(
+                tmp, fake,
+                ['--extra-args',
+                 '-device qemu-xhci,id=xhci2 -netdev user,id=n1 '
+                 '-device usb-net,netdev=n1,bus=xhci.2'],
+                'out-extra-net')
+            result6 = {}
+            try:
+                result6 = json.load(open(os.path.join(outdir6, 'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('a usb-net attached through --extra-args counts as a NIC',
+                  'guest has no network device' not in r6.stderr
+                  and result6.get('network') == 'usb-net',
+                  f'network={result6.get("network")!r}')
 
-        # 14: the log cap is recorded; the default is 64 MB, 0 disables it,
-        # and a negative cap is refused (issue #7)
-        check('default run records log_max_mb 64 and log_rotations 0',
-              result.get('log_max_mb') == 64
-              and result.get('log_rotations') == 0,
-              f'result={result!r}')
-        r7, outdir7 = run_launcher(tmp, fake, ['--max-log', '0'], 'out-nolog')
-        result7 = {}
-        try:
-            result7 = json.load(open(os.path.join(outdir7, 'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('--max-log 0 records log_max_mb 0 and never rotates',
-              result7.get('log_max_mb') == 0
-              and result7.get('log_rotations') == 0,
-              f'result7={result7!r}')
-        r8, _ = run_launcher(tmp, fake, ['--max-log', '-1'], 'out-neglog')
-        check('--max-log -1 is refused (exit 2)',
-              r8.returncode == 2 and '--max-log needs MB >= 0' in r8.stderr,
-              f'rc={r8.returncode}')
+            # 14: the log cap is recorded; the default is 64 MB, 0 disables it,
+            # and a negative cap is refused (issue #7)
+            check('default run records log_max_mb 64 and log_rotations 0',
+                  result.get('log_max_mb') == 64
+                  and result.get('log_rotations') == 0,
+                  f'result={result!r}')
+            r7, outdir7 = run_launcher(tmp, fake, ['--max-log', '0'], 'out-nolog')
+            result7 = {}
+            try:
+                result7 = json.load(open(os.path.join(outdir7, 'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('--max-log 0 records log_max_mb 0 and never rotates',
+                  result7.get('log_max_mb') == 0
+                  and result7.get('log_rotations') == 0,
+                  f'result7={result7!r}')
+            r8, _ = run_launcher(tmp, fake, ['--max-log', '-1'], 'out-neglog')
+            check('--max-log -1 is refused (exit 2)',
+                  r8.returncode == 2 and '--max-log needs MB >= 0' in r8.stderr,
+                  f'rc={r8.returncode}')
 
         # 15: rotate_log() through a stubbed QMP session — the real helper,
         # no guest, no socket
@@ -574,31 +620,36 @@ def main():
               and not os.path.exists(os.path.join(logdir2, 'qemu.log.1')),
               f'fail={ok_fail} down={ok_down} kept={kept!r}')
 
-        # 17: end to end — a live fake QEMU growing qemu.log past 1 MB is
-        # rotated once by the launcher loop under --max-log 1
-        sleepy = FakeQemuSleeping(tmp)
-        r9, outdir9 = run_launcher(tmp, sleepy, ['--max-log', '1'],
-                                   'out-rotate', secs='6')
-        result9 = {}
-        try:
-            result9 = json.load(open(os.path.join(outdir9, 'result.json')))
-        except (OSError, ValueError):
-            pass
-        rotated9 = os.path.join(outdir9, 'qemu.log.1')
-        rotated9_size = (os.path.getsize(rotated9)
-                         if os.path.exists(rotated9) else -1)
-        cmds9 = sleepy.commands()
-        check('live run rotates qemu.log once past 1 MB (logfile, move, '
-              'logfile) and records it',
-              r9.returncode == 0 and result9.get('log_rotations') == 1
-              and result9.get('log_max_mb') == 1
-              and rotated9_size > 1024 * 1024
-              and len(cmds9) == 4
-              and cmds9[0].startswith(f'logfile "{outdir9}/qemu.log.rot.')
-              and cmds9[1:] == [f'logfile "{outdir9}/qemu.log"',
-                                'stop', 'info registers'],
-              f'rc={r9.returncode} result9={result9!r} '
-              f'rotated9={rotated9_size} cmds={cmds9!r}')
+        if not qemu_runs:
+            print('SKIP - live log-rotation check: the fake QEMU cannot '
+                  'start on this host (shebang script, no native '
+                  'executable)')
+        else:
+            # 17: end to end — a live fake QEMU growing qemu.log past 1 MB is
+            # rotated once by the launcher loop under --max-log 1
+            sleepy = FakeQemuSleeping(tmp)
+            r9, outdir9 = run_launcher(tmp, sleepy, ['--max-log', '1'],
+                                       'out-rotate', secs='6')
+            result9 = {}
+            try:
+                result9 = json.load(open(os.path.join(outdir9, 'result.json')))
+            except (OSError, ValueError):
+                pass
+            rotated9 = os.path.join(outdir9, 'qemu.log.1')
+            rotated9_size = (os.path.getsize(rotated9)
+                             if os.path.exists(rotated9) else -1)
+            cmds9 = sleepy.commands()
+            check('live run rotates qemu.log once past 1 MB (logfile, move, '
+                  'logfile) and records it',
+                  r9.returncode == 0 and result9.get('log_rotations') == 1
+                  and result9.get('log_max_mb') == 1
+                  and rotated9_size > 1024 * 1024
+                  and len(cmds9) == 4
+                  and cmds9[0].startswith(f'logfile "{outdir9}/qemu.log.rot.')
+                  and cmds9[1:] == [f'logfile "{outdir9}/qemu.log"',
+                                    'stop', 'info registers'],
+                  f'rc={r9.returncode} result9={result9!r} '
+                  f'rotated9={rotated9_size} cmds={cmds9!r}')
 
         # 18: rotate_log() through an outdir with a space in it — the
         # exact shape from issue #12. The paths go out HMP-quoted, the
@@ -697,51 +748,56 @@ def main():
               f'down={ok_down5} kept={kept5!r} ok={ok5} tail={tail5!r} '
               f'rotated={rotated5!r} commands={stub5.commands!r}')
 
-        # 22: the startup diagnostic survives a CP1252 stdout when the
-        # version banner holds a CP1252 byte (issue #73) — the old code
-        # died with UnicodeEncodeError on the U+FFFD the launcher's
-        # errors='replace' decode left behind, before QEMU was invoked.
-        fake_ver = FakeQemuVersioned(tmp)
-        rc22, outdir22, stdout22 = run_launcher_encoded(
-            tmp, fake_ver, 'out-cp1252', 'cp1252')
-        argv22 = fake_ver.argv()
-        result22 = {}
-        try:
-            result22 = json.load(open(os.path.join(outdir22,
-                                                   'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('CP1252 stdout + CP1252 version banner still reaches QEMU '
-              'and writes result.json, banner backslash-escaped',
-              rc22 == 1 and result22.get('status') == 'qemu_exited'
-              and len(argv22) > 1 and argv22[0].endswith(
-                  'qemu-system-aarch64')
-              and b'\\ufffd' in stdout22,
-              f'rc={rc22} result={result22!r} argv={argv22!r} '
-              f'stdout={stdout22[-160:]!r}')
+        if not qemu_runs:
+            print('SKIP - CP1252/accented-path diagnostic checks: the '
+                  'fake QEMU cannot start on this host (shebang script, '
+                  'no native executable)')
+        else:
+            # 22: the startup diagnostic survives a CP1252 stdout when the
+            # version banner holds a CP1252 byte (issue #73) — the old code
+            # died with UnicodeEncodeError on the U+FFFD the launcher's
+            # errors='replace' decode left behind, before QEMU was invoked.
+            fake_ver = FakeQemuVersioned(tmp)
+            rc22, outdir22, stdout22 = run_launcher_encoded(
+                tmp, fake_ver, 'out-cp1252', 'cp1252')
+            argv22 = fake_ver.argv()
+            result22 = {}
+            try:
+                result22 = json.load(open(os.path.join(outdir22,
+                                                       'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('CP1252 stdout + CP1252 version banner still reaches QEMU '
+                  'and writes result.json, banner backslash-escaped',
+                  rc22 == 1 and result22.get('status') == 'qemu_exited'
+                  and len(argv22) > 1 and argv22[0].endswith(
+                      'qemu-system-aarch64')
+                  and b'\\ufffd' in stdout22,
+                  f'rc={rc22} result={result22!r} argv={argv22!r} '
+                  f'stdout={stdout22[-160:]!r}')
 
-        # 23: the same diagnostic survives an ASCII stdout when the
-        # QEMU path holds an accented directory (issue #73) — the path
-        # lands backslash-escaped instead of aborting the launch.
-        accented = os.path.join(tmp, 'caf\u00e9')
-        os.makedirs(accented, exist_ok=True)
-        fake_acc = FakeQemu(accented)
-        rc23, outdir23, stdout23 = run_launcher_encoded(
-            tmp, fake_acc, 'out-ascii', 'ascii')
-        argv23 = fake_acc.argv()
-        result23 = {}
-        try:
-            result23 = json.load(open(os.path.join(outdir23,
-                                                   'result.json')))
-        except (OSError, ValueError):
-            pass
-        check('ASCII stdout + accented QEMU path still reaches QEMU and '
-              'writes result.json, path backslash-escaped',
-              rc23 == 1 and result23.get('status') == 'qemu_exited'
-              and len(argv23) > 1
-              and b'\\xe9' in stdout23,
-              f'rc={rc23} result={result23!r} argv={argv23!r} '
-              f'stdout={stdout23[-160:]!r}')
+            # 23: the same diagnostic survives an ASCII stdout when the
+            # QEMU path holds an accented directory (issue #73) — the path
+            # lands backslash-escaped instead of aborting the launch.
+            accented = os.path.join(tmp, 'caf\u00e9')
+            os.makedirs(accented, exist_ok=True)
+            fake_acc = FakeQemu(accented)
+            rc23, outdir23, stdout23 = run_launcher_encoded(
+                tmp, fake_acc, 'out-ascii', 'ascii')
+            argv23 = fake_acc.argv()
+            result23 = {}
+            try:
+                result23 = json.load(open(os.path.join(outdir23,
+                                                       'result.json')))
+            except (OSError, ValueError):
+                pass
+            check('ASCII stdout + accented QEMU path still reaches QEMU and '
+                  'writes result.json, path backslash-escaped',
+                  rc23 == 1 and result23.get('status') == 'qemu_exited'
+                  and len(argv23) > 1
+                  and b'\\xe9' in stdout23,
+                  f'rc={rc23} result={result23!r} argv={argv23!r} '
+                  f'stdout={stdout23[-160:]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
