@@ -22,11 +22,15 @@ checks pin the rules that matter:
     exits 4 before any qemu-img call, while a refused connection,
     a missing mon.txt, or an unparseable mon.txt all let the tool
     proceed (the qemu-img lock is the backstop there). The refused
-    port lives on 127.0.0.2: a freed port on 127.0.0.1 can come back
-    as the prober's own local port, and TCP then connects the socket
-    to itself, which the probe reads as a live QEMU - and a port
-    held bound on Windows is not refused at all, the connect times
-    out instead;
+    port lives on 127.0.0.1 below the dynamic range (18200+): the
+    prober's socket gets its local port from the OS, so a target
+    inside that range can come back as the local port and TCP then
+    connects the socket to itself, which the probe reads as a live
+    QEMU. Three fixtures failed before this one, each in a
+    different way: bind-then-close on 127.0.0.1 (self-connect),
+    holding the port bound (the connect times out on Windows),
+    and 127.0.0.2 (not a loopback the Windows runner answers -
+    the connect times out there too, run 47201959784);
   * the exit codes: 0 done or dry-run, 1 usage / missing overlay
     or qemu-img, 2 no snapshots or unknown name, 3 qemu-img
     failed (with the "image is locked" hint when the lock is the
@@ -49,6 +53,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-rollback.py')
@@ -199,6 +204,65 @@ def run_tool(fake, argv, mode='ok', env_extra=None):
     return r.returncode, r.stdout, r.stderr, fake.calls()
 
 
+# The dynamic (ephemeral) port range starts at 49152 on Windows by
+# default, and no lower on Linux; the OS never assigns a port below
+# it as a socket's local port. Candidates here sit well below it.
+REFUSED_PORT_START = 18200
+REFUSED_PORT_TRIES = 20
+
+
+def refused_port():
+    """Return (port, detail) for a port on 127.0.0.1 that a connect
+    refuses fast, or (None, detail) when no candidate verifies.
+
+    Each candidate is bound first to prove nothing listens on it,
+    then closed, then verified with a connect the way the tool's
+    probe will see it: it must raise ConnectionRefusedError, not
+    connect and not time out. A candidate that connects (something
+    grabbed it, or the socket connected to itself) or times out is
+    skipped, not used. The verify step is the backstop for the
+    range assumption - if a machine's stack ever assigns one of
+    these ports as a local port, or refuses to refuse it, no
+    candidate verifies and the check fails loudly instead of
+    handing the tool a port that lies about QEMU being alive.
+    """
+    last = 'no candidate tried'
+    for port in range(REFUSED_PORT_START,
+                     REFUSED_PORT_START + REFUSED_PORT_TRIES):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            probe.bind(('127.0.0.1', port))
+        except OSError as e:
+            last = 'port %d in use (%s)' % (port, e)
+            probe.close()
+            continue
+        probe.close()
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(2)
+        t0 = time.monotonic()
+        try:
+            s.connect(('127.0.0.1', port))
+            last = ('port %d connected instead of refusing '
+                    '(something grabbed it)' % port)
+        except ConnectionRefusedError:
+            elapsed = time.monotonic() - t0
+            try:
+                local = s.getsockname()[1]
+            except OSError:
+                local = -1
+            return port, ('port=%d refused in %.3fs local=%d'
+                          % (port, elapsed, local))
+        except socket.timeout:
+            last = 'port %d timed out instead of refusing' % port
+        except OSError as e:
+            last = 'port %d: %s' % (port, e)
+        finally:
+            s.close()
+    return None, ('no verified refused port in %d..%d (last: %s)'
+                  % (REFUSED_PORT_START,
+                     REFUSED_PORT_START + REFUSED_PORT_TRIES - 1, last))
+
+
 def main():
     fake = FakeQemuImg()
     try:
@@ -329,34 +393,42 @@ def main():
 
         # 14. a refused QMP connection means QEMU is gone: proceed
         #
-        # The refused port lives on 127.0.0.2, a different loopback
-        # address from the 127.0.0.1 the prober's socket binds to.
-        # Two fixtures failed before this one, each in a different
-        # way. Bind-then-close on 127.0.0.1 frees the port, and
-        # Windows hands it back as the prober's own local port, so
-        # TCP connects the socket to itself (three sweeps in a row,
-        # rc=4). Holding the port bound instead is not a refusal on
-        # Windows at all: the connect timed out past the probe's
-        # 2 s in three of the last four Windows executions (runs at
-        # 4d791746 and 47196291824, both jobs), after passing once
-        # at e6638a7b. A port that is unbound on 127.0.0.2 can only
-        # be refused, and the address difference means the prober
-        # can never self-connect even if the ephemeral allocator
-        # hands it the same port number.
-        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        probe.bind(('127.0.0.2', 0))
-        closed_port = probe.getsockname()[1]
-        probe.close()
-        rundir_dead = make_rundir({
-            'rootfs-overlay.qcow2': b'qcow2\n',
-            'mon.txt': 'tcp:127.0.0.2:%d\n' % closed_port})
-        rc, out, err, calls = run_tool(
-            fake, ['--rundir', rundir_dead, '--qemu-img', fake.path,
-                   'rollback', 'boot'])
-        check('refused QMP connection lets the rollback proceed',
-              rc == 0 and 'dry-run' in out
-              and calls == [['snapshot', '-l', overlay_path(rundir_dead)]],
-              f'rc={rc} out={out.strip()!r} err={err.strip()!r} calls={calls}')
+        # The refused port lives on 127.0.0.1 below the dynamic
+        # range (refused_port() picks it and verifies the refusal
+        # before the tool ever sees it). Three fixtures failed
+        # before this one, each in a different way. Bind-then-close
+        # on 127.0.0.1 frees the port, and Windows hands it back as
+        # the prober's own local port, so TCP connects the socket to
+        # itself (three sweeps in a row, rc=4). Holding the port
+        # bound instead is not a refusal on Windows at all: the
+        # connect timed out past the probe's 2 s in three of the
+        # last four Windows executions (runs at 4d791746 and
+        # 47196291824, both jobs), after passing once at e6638a7b.
+        # Putting the port on 127.0.0.2 failed the same way in run
+        # 47201959784 - both the check and its own pin timed out,
+        # so 127.0.0.2 is not a loopback this Windows runner
+        # answers at all. A port below the dynamic range cannot be
+        # the prober's local port (the OS only assigns locals from
+        # that range), and an unbound port on 127.0.0.1 is refused
+        # fast, so the two properties the check needs are structural
+        # now instead of one address away from the hazard.
+        closed_port, port_detail = refused_port()
+        if closed_port is None:
+            check('refused QMP connection lets the rollback proceed',
+                  False, port_detail)
+        else:
+            rundir_dead = make_rundir({
+                'rootfs-overlay.qcow2': b'qcow2\n',
+                'mon.txt': 'tcp:127.0.0.1:%d\n' % closed_port})
+            rc, out, err, calls = run_tool(
+                fake, ['--rundir', rundir_dead, '--qemu-img', fake.path,
+                       'rollback', 'boot'])
+            check('refused QMP connection lets the rollback proceed',
+                  rc == 0 and 'dry-run' in out
+                  and calls == [['snapshot', '-l',
+                                 overlay_path(rundir_dead)]],
+                  f'rc={rc} out={out.strip()!r} err={err.strip()!r} '
+                  f'calls={calls} [{port_detail}]')
 
         # 15. no mon.txt at all lets the rollback proceed
         rc, out, err, calls = run_tool(
@@ -449,8 +521,9 @@ def main():
         # 25. the hazard check 14 guards against, pinned at the socket
         # level: a socket whose local port is the port it connects to
         # connects to itself and reads its own bytes back. That is why
-        # the refused-connection fixture puts its port on 127.0.0.2,
-        # a different loopback address from the prober's own.
+        # the refused-connection fixture puts its port below the
+        # dynamic range, where the OS can never assign it as a local
+        # port in the first place.
         held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         held.bind(('127.0.0.1', 0))
         self_port = held.getsockname()[1]
@@ -484,42 +557,42 @@ def main():
               f'port={self_port} echoed={echoed!r} {detail}')
 
         # 26. the property check 14 now relies on, pinned at the socket
-        # level: the same port number on a different loopback address
-        # is a different endpoint, so a socket bound to 127.0.0.1:P
-        # that connects to 127.0.0.2:P is refused instead of answering
-        # itself - even with the port number equal, the addresses
-        # differ, so no self-connect is possible.
-        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        held.bind(('127.0.0.2', 0))
-        other_port = held.getsockname()[1]
-        held.close()
+        # level: a port below the dynamic range on 127.0.0.1 is refused
+        # fast, and the socket that probes it is never assigned that
+        # port as its local port, so no self-connect is possible. The
+        # previous pin said the same port on 127.0.0.2 is refused -
+        # that is false on the Windows runner, where the connect
+        # times out instead (run 47201959784), so the pin now says
+        # what the fixture actually depends on.
+        low_port, low_detail = refused_port()
         refused = False
-        detail = ''
-        for _ in range(3):
+        local_port = None
+        elapsed = None
+        detail = low_detail
+        if low_port is not None:
             s3 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            try:
-                s3.bind(('127.0.0.1', other_port))
-            except OSError as e:
-                detail = f'could not hold port {other_port}: {e}'
-                s3.close()
-                held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                held.bind(('127.0.0.2', 0))
-                other_port = held.getsockname()[1]
-                held.close()
-                continue
             s3.settimeout(2)
+            t0 = time.monotonic()
             try:
-                s3.connect(('127.0.0.2', other_port))
+                s3.connect(('127.0.0.1', low_port))
+                detail = 'connected instead of refusing'
             except ConnectionRefusedError:
                 refused = True
             except OSError as e:
-                detail = f'connect failed: {e}'
+                detail = 'connect failed: %s' % e
             finally:
+                elapsed = time.monotonic() - t0
+                try:
+                    local_port = s3.getsockname()[1]
+                except OSError:
+                    local_port = -1
                 s3.close()
-            break
-        check('same port on another loopback address is refused, not self-connected',
-              refused,
-              f'port={other_port} {detail}')
+        check('a port below the dynamic range is refused fast, never self-connected',
+              refused and local_port is not None
+              and local_port != low_port
+              and elapsed is not None and elapsed < 1.0,
+              f'port={low_port} local={local_port} '
+              f'elapsed={elapsed} {detail}')
     finally:
         fake.cleanup()
 
