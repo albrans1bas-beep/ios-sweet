@@ -315,14 +315,14 @@ begin
       Exit;
     end;
   end;
-  { QEMU prerequisite: warn, do not block. The runner refuses to promise
-    a boot until QEMU is there (docs/PACKAGING.md §5); the first-run
-    wizard checks again, and the installer offers the pinned download
-    (the "getqemu" task above) instead of failing obscurely. The
-    SHA-512 to check the download against is {#QemuSha512} — the same
-    value windows-smoke.yml pins. A QEMU of the wrong version gets
-    the same offer, and the warning says so instead of claiming
-    QEMU is missing — issue #25. }
+  // QEMU prerequisite: warn, do not block. The runner refuses to promise
+  // a boot until QEMU is there (docs/PACKAGING.md §5); the first-run
+  // wizard checks again, and the installer offers the pinned download
+  // (the "getqemu" task above) instead of failing obscurely. The
+  // SHA-512 to check the download against is {#QemuSha512} — the same
+  // value windows-smoke.yml pins. A QEMU of the wrong version gets
+  // the same offer, and the warning says so instead of claiming
+  // QEMU is missing — issue #25.
   QemuPath := ResolveQemuPath();
   if QemuPath = '' then
   begin
