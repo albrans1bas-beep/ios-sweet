@@ -445,3 +445,7 @@ jobs:
         run: python3 tools/test_qemu_cmdline.py
       - name: Installer script tests (38 checks, static checks only, no guest)
         run: python3 tools/test_sweet_packaging.py
+
+      - name: package licenses
+        shell: bash
+        run: python3 tools/test_sweet_package_licenses.py
