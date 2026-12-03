@@ -58,6 +58,10 @@ Checks:
      monitor rejects logfile with a diagnostic inside a successful QMP
      reply (issue #12) — the old code reported success, deleted
      qemu.log, and let QEMU keep writing to qemu.log.1.
+ 21. a previous run's retained qemu.log.rot survives a failed QMP
+     connection and a successful later rotation (issue #18) — the old
+     code deleted it before connecting, and the fix switches to a
+     fresh qemu.log.rot.<pid>.<n> target per attempt instead.
 
 Run: python tools/test_sweet_qemu.py
 """
@@ -284,9 +288,10 @@ class StubSession:
                 # (issue #12), so the stub has to model the creation —
                 # including the fresh qemu.log on the switch back.
                 with open(target, 'ab') as fh:
-                    if target.endswith('qemu.log.rot'):
+                    if 'qemu.log.rot' in target:
                         # QEMU writes a line to the temp file in the
-                        # switch window
+                        # switch window (the temp is a fresh
+                        # qemu.log.rot.<pid>.<n> per attempt, issue #18)
                         fh.write(b'window\n')
             return {'return': ''}
 
@@ -483,9 +488,12 @@ def main():
               ok and rotated == b'old log\nwindow\n'
               and open(os.path.join(logdir, 'qemu.log'), 'rb').read() == b''
               and not os.path.exists(os.path.join(logdir, 'qemu.log.rot'))
-              and stub.commands == [
-                  f'logfile "{logdir}/qemu.log.rot"',
-                  f'logfile "{logdir}/qemu.log"'],
+              and not [f for f in os.listdir(logdir)
+                       if f.startswith('qemu.log.rot')]
+              and len(stub.commands) == 2
+              and stub.commands[0].startswith(
+                  f'logfile "{logdir}/qemu.log.rot.')
+              and stub.commands[1] == f'logfile "{logdir}/qemu.log"',
               f'rotated={rotated!r} commands={stub.commands!r}')
 
         # 16: rotate_log() never raises and never touches the log when
@@ -524,9 +532,10 @@ def main():
               r9.returncode == 0 and result9.get('log_rotations') == 1
               and result9.get('log_max_mb') == 1
               and rotated9_size > 1024 * 1024
-              and cmds9 == [f'logfile "{outdir9}/qemu.log.rot"',
-                            f'logfile "{outdir9}/qemu.log"',
-                            'stop', 'info registers'],
+              and len(cmds9) == 4
+              and cmds9[0].startswith(f'logfile "{outdir9}/qemu.log.rot.')
+              and cmds9[1:] == [f'logfile "{outdir9}/qemu.log"',
+                                'stop', 'info registers'],
               f'rc={r9.returncode} result9={result9!r} '
               f'rotated9={rotated9_size} cmds={cmds9!r}')
 
@@ -551,9 +560,10 @@ def main():
               ok_space and rotated3 == b'spaced\nwindow\n'
               and open(os.path.join(logdir3, 'qemu.log'),
                        'rb').read() == b''
-              and stub_space.commands == [
-                  f'logfile "{logdir3}/qemu.log.rot"',
-                  f'logfile "{logdir3}/qemu.log"'],
+              and len(stub_space.commands) == 2
+              and stub_space.commands[0].startswith(
+                  f'logfile "{logdir3}/qemu.log.rot.')
+              and stub_space.commands[1] == f'logfile "{logdir3}/qemu.log"',
               f'ok={ok_space} rotated={rotated3!r} '
               f'commands={stub_space.commands!r}')
 
@@ -574,10 +584,57 @@ def main():
               'the monitor rejects logfile inside a successful QMP reply',
               ok_hmp is False and kept4 == b'stays\n'
               and not os.path.exists(os.path.join(logdir4, 'qemu.log.1'))
-              and stub_hmp.commands == [
-                  f'logfile "{logdir4}/qemu.log.rot"'],
+              and len(stub_hmp.commands) == 1
+              and stub_hmp.commands[0].startswith(
+                  f'logfile "{logdir4}/qemu.log.rot.'),
               f'ok={ok_hmp} kept={kept4!r} '
               f'commands={stub_hmp.commands!r}')
+
+        # 21: a previous run's retained rotation tail survives a failed
+        # monitor connection and a successful later rotation (issue
+        # #18) — the exact repro: a reused outdir holding qemu.log and
+        # a qemu.log.rot the previous run left behind when its switch
+        # back failed.
+        logdir5 = os.path.join(tmp, 'rotate-reuse')
+        os.makedirs(logdir5)
+        with open(os.path.join(logdir5, 'qemu.log'), 'wb') as fh:
+            fh.write(b'current run\n')
+        with open(os.path.join(logdir5, 'qemu.log.rot'), 'wb') as fh:
+            fh.write(b'previous tail\n')
+
+        def session_down(mon):
+            raise TimeoutError('fake QMP connect timed out')
+
+        def read_or_deleted(path):
+            try:
+                return open(path, 'rb').read()
+            except OSError:
+                return b'<deleted>'
+
+        ok_down5 = mod.rotate_log('unused-mon', logdir5,
+                                  session_fn=session_down)
+        kept5 = read_or_deleted(os.path.join(logdir5, 'qemu.log.rot'))
+        kept_log5 = read_or_deleted(os.path.join(logdir5, 'qemu.log'))
+        stub5 = StubSession()
+        ok5 = mod.rotate_log('unused-mon', logdir5, session_fn=stub5)
+        tail5 = read_or_deleted(os.path.join(logdir5, 'qemu.log.rot'))
+        rotated5 = read_or_deleted(os.path.join(logdir5, 'qemu.log.1'))
+        if rotated5 == b'<deleted>':
+            rotated5 = b''
+        check('a retained qemu.log.rot survives a failed QMP connection '
+              'and a later successful rotation (issue #18)',
+              ok_down5 is False and kept5 == b'previous tail\n'
+              and kept_log5 == b'current run\n'
+              and ok5 and tail5 == b'previous tail\n'
+              and rotated5 == b'current run\nwindow\n'
+              and len(stub5.commands) == 2
+              and stub5.commands[0] != (
+                  f'logfile "{logdir5}/qemu.log.rot"')
+              and stub5.commands[0].startswith(
+                  f'logfile "{logdir5}/qemu.log.rot.')
+              and stub5.commands[1] == f'logfile "{logdir5}/qemu.log"',
+              f'down={ok_down5} kept={kept5!r} ok={ok5} tail={tail5!r} '
+              f'rotated={rotated5!r} commands={stub5.commands!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
