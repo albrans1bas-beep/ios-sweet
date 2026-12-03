@@ -28,12 +28,19 @@ Exit codes, so a job can tell the outcomes apart:
     3  measured, final size above --max-mb
     4  the log does not exist
 
+SIGTERM or SIGINT stops the loop early and the summary is still printed
+from the readings already taken (issue #53): the workflow kills the
+sampler when the smoke step ends, and a short run must still report its
+verdict instead of leaving an empty file behind.
+
 Run: python tools/sweet-log-growth.py --log <path> [--interval S] [--samples N]
 """
 import argparse
 import json
 import os
+import signal
 import sys
+import threading
 import time
 
 if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
@@ -56,12 +63,39 @@ def rate_mb_per_min(start_bytes, end_bytes, seconds):
     return round((end_bytes - start_bytes) / MB / (seconds / 60.0), 3)
 
 
-def sample_loop(path, interval, samples, jsonl=None):
+def install_stop_handlers(stop):
+    """Trap SIGTERM/SIGINT so the sampler stops gracefully (issue #53).
+
+    The workflow kills the sampler mid-run when the smoke step ends; without
+    this the process dies in its sleep with its stdout and jsonl buffers
+    unflushed and no verdict at all. The handler only sets the event -- the
+    sample loop wakes from its wait, breaks out, and the normal summary runs
+    on the readings already taken. A platform without the signal (or a
+    non-main thread) keeps the old behaviour: the loop runs to completion.
+    """
+    def _request_stop(signum, frame):
+        stop.set()
+
+    for name in ('SIGTERM', 'SIGINT'):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _request_stop)
+        except (ValueError, OSError, AttributeError):
+            pass
+
+
+def sample_loop(path, interval, samples, jsonl=None, stop=None):
     """Take up to `samples` readings `interval` seconds apart.
 
     Returns (readings, rotations). Each reading is (t, size) with t in seconds
     from the first sample; a rotation is recorded when the size drops.
+    Stops early when `stop` is set (SIGTERM/SIGINT, issue #53) and returns
+    the readings taken so far -- the caller still prints the summary, so a
+    short run reports a verdict instead of silence.
     """
+    stop = stop or threading.Event()
     readings, rotations = [], 0
     start_bytes = size_of(path)
     if start_bytes is None:
@@ -71,10 +105,15 @@ def sample_loop(path, interval, samples, jsonl=None):
     log = open(jsonl, 'a', encoding='utf-8') if jsonl else None
     try:
         if log:
+            # Flush every row as it is written: on a hard kill the rows
+            # already taken must survive in the file, not sit in a buffer
+            # that dies with the process (issue #53).
             log.write(json.dumps({'t': 0.0, 'size': start_bytes, 'event': 'start'}) + '\n')
+            log.flush()
         last = start_bytes
         for i in range(1, samples):
-            time.sleep(interval)
+            if stop.wait(interval):
+                break
             cur = size_of(path)
             if cur is None:
                 print(f'log-growth: the log disappeared at sample {i}', file=sys.stderr)
@@ -88,6 +127,7 @@ def sample_loop(path, interval, samples, jsonl=None):
             if log:
                 log.write(json.dumps({'t': round(dt, 3), 'size': cur,
                                       'rotation': cur < last}) + '\n')
+                log.flush()
             last = cur
     finally:
         if log:
@@ -124,7 +164,17 @@ def main(argv=None):
         print('LOG_GROWTH=unknown')
         return 2
 
-    readings, rotations = sample_loop(args.log, args.interval, args.samples, args.jsonl)
+    # Line-buffer stdout so a sampler killed mid-run still leaves its
+    # per-sample lines in the file (issue #53: a block-buffered redirect
+    # lost every line when the workflow sent SIGTERM).
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+    stop = threading.Event()
+    install_stop_handlers(stop)
+    readings, rotations = sample_loop(args.log, args.interval, args.samples,
+                                      args.jsonl, stop)
     if len(readings) < 2:
         print('log-growth: fewer than two readings -- growth is unmeasured, not fine',
               file=sys.stderr)
