@@ -44,7 +44,6 @@ import json
 import os
 import signal
 import sys
-import threading
 import time
 
 if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
@@ -67,18 +66,34 @@ def rate_mb_per_min(start_bytes, end_bytes, seconds):
     return round((end_bytes - start_bytes) / MB / (seconds / 60.0), 3)
 
 
+class StopFlag:
+    """Single-threaded signal flag. The handler must never acquire a lock."""
+
+    def __init__(self):
+        self.requested = False
+
+    def wait(self, interval):
+        deadline = time.monotonic() + interval
+        while not self.requested:
+            remaining = deadline - time.monotonic()
+            if not remaining > 0:
+                break
+            time.sleep(min(remaining, 0.1))
+        return self.requested
+
+
 def install_stop_handlers(stop):
     """Trap SIGTERM/SIGINT so the sampler stops gracefully (issue #53).
 
     The workflow kills the sampler mid-run when the smoke step ends; without
     this the process dies in its sleep with its stdout and jsonl buffers
-    unflushed and no verdict at all. The handler only sets the event -- the
-    sample loop wakes from its wait, breaks out, and the normal summary runs
+    unflushed and no verdict at all. The handler only assigns a flag. The sample loop
+    checks it during bounded sleeps, then the normal summary runs
     on the readings already taken. A platform without the signal (or a
     non-main thread) keeps the old behaviour: the loop runs to completion.
     """
     def _request_stop(signum, frame):
-        stop.set()
+        stop.requested = True
 
     for name in ('SIGTERM', 'SIGINT'):
         sig = getattr(signal, name, None)
@@ -99,7 +114,7 @@ def sample_loop(path, interval, samples, jsonl=None, stop=None):
     the readings taken so far -- the caller still prints the summary, so a
     short run reports a verdict instead of silence.
     """
-    stop = stop or threading.Event()
+    stop = stop or StopFlag()
     readings, rotations = [], 0
     start_bytes = size_of(path)
     if start_bytes is None:
@@ -175,7 +190,7 @@ def main(argv=None):
         sys.stdout.reconfigure(line_buffering=True)
     except (AttributeError, ValueError):
         pass
-    stop = threading.Event()
+    stop = StopFlag()
     install_stop_handlers(stop)
     readings, rotations = sample_loop(args.log, args.interval, args.samples,
                                       args.jsonl, stop)
