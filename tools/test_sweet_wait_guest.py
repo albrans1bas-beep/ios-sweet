@@ -61,6 +61,11 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        the budget was spent.
   23   a non-numeric deadline is usage, not a hang or a silent
        default: --deadline 8x exits 2 naming the option.
+  24-25 a fractional readiness bound is accepted (#76): the deadline
+       parser change in 1df5647 applied whole-second validation to
+       --lo/--hi, so --lo 30.5 exited 2 before probing. The issue's
+       fixture -- a 30.5% reading against a 30.5 bound, on each side
+       of the band -- must return ready with one snapshot.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -505,6 +510,22 @@ def main():
           r.returncode == 2 and '--deadline' in (r.stderr or '')
           and 'needs a whole number' in (r.stderr or ''),
           f'rc={r.returncode} err={(r.stderr or "").strip()!r}')
+
+    # 24-25: a fractional readiness bound is accepted (#76). The
+    # issue's fixture, verbatim: a 30.5% reading against a 30.5 bound
+    # on each side of the band. On the first parent both returned
+    # ready with one snapshot; on main both exited 2 with zero
+    # snapshots, because to_decimal's whole-number check rejected
+    # the bound before any probe ran.
+    for flag in ('--lo', '--hi'):
+        tmp = sandbox(['30.5'], '')
+        r, snap_log = run(tmp, '--start', '0', '--deadline', '5',
+                          flag, '30.5')
+        check(f'a fractional {flag} 30.5 accepts a 30.5% reading',
+              r.returncode == 0 and 'WAIT_GUEST=ready lit=30.5%' in r.stdout
+              and snaps(snap_log) == 1,
+              f'rc={r.returncode} snaps={snaps(snap_log)} '
+              f'out={r.stdout.strip().splitlines()[-1:]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
