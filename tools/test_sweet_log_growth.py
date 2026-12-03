@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-log-growth.py (issue #7, the growth half).
+
+The crash half of #7 was verified on a 14.68 GB log; the growth half had no
+number behind it. These checks pin the sampler so the figure means something:
+
+  1-2  a growing file reports a positive rate, and the final size is the last
+       reading, not the first;
+  3    a size that goes down is counted as a rotation, not a negative rate;
+  4    a file that stops growing reports plateau, not "growing" and not "ok";
+  5    a missing log is exit 4, and an explicit message;
+  6    one sample is exit 2 - unmeasured must never read as fine;
+  7    --max-mb over the cap is exit 3; under it is within_cap and exit 0;
+  8    --once prints a size and exits 0;
+  9    --jsonl appends one JSON object per reading, with the rotation flagged;
+ 10    the summary line is ASCII (the product OS is a cp1252 console).
+
+Run: python tools/test_sweet_log_growth.py
+Exit status is 0 when every check passes.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
+import pathlib
+
+HERE = pathlib.Path(__file__).resolve().parent
+TOOL = os.path.join(HERE, 'sweet-log-growth.py')
+
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+
+
+class Grower(threading.Thread):
+    """Appends `chunk` bytes every `interval` seconds until stopped, or shrinks."""
+
+    def __init__(self, path, chunk=1024, interval=0.05, total=6):
+        super().__init__(daemon=True)
+        self.path, self.chunk, self.interval, self.total = path, chunk, interval, total
+        self.stop = threading.Event()
+
+    def run(self):
+        for _ in range(self.total):
+            if self.stop.is_set():
+                return
+            with open(self.path, 'ab') as f:
+                f.write(b'x' * self.chunk)
+            time.sleep(self.interval)
+
+
+def run_tool(*args, timeout=120):
+    env = dict(os.environ)
+    env['PYTHONIOENCODING'] = 'utf-8'
+    r = subprocess.run([sys.executable, TOOL] + list(args), capture_output=True,
+                       text=True, encoding='utf-8', errors='replace', env=env,
+                       timeout=timeout)
+    return r
+
+
+def summary(out):
+    lines = [l for l in out.splitlines() if l.startswith('LOG_GROWTH=')]
+    return lines[-1] if lines else ''
+
+
+def main():
+    # 1-2: a growing file -> positive rate, final size is the last reading
+    tmp = tempfile.mkdtemp(prefix='growth-')
+    log = os.path.join(tmp, 'qemu.log')
+    with open(log, 'wb') as f:
+        f.write(b'0' * 4096)
+    g = Grower(log)
+    g.start()
+    r = run_tool('--log', log, '--interval', '0.1', '--samples', '4')
+    g.stop.set()
+    s = summary(r.stdout)
+    check('a growing log reports a positive rate',
+          'mean_mb_per_min=0.0' not in s and r.returncode == 0, s)
+    check('the final size is the last reading, not the first',
+          f'final_mb={os.path.getsize(log) / 1048576:.1f}' in s, s)
+
+    # 3: size goes down -> rotation, not a negative rate
+    tmp = tempfile.mkdtemp(prefix='growth-rot-')
+    log = os.path.join(tmp, 'qemu.log')
+    with open(log, 'wb') as f:
+        f.write(b'0' * (2 * 1048576))
+
+    def shrink():
+        time.sleep(0.15)
+        with open(log, 'wb') as f:
+            f.write(b'0' * 1024)
+
+    threading.Thread(target=shrink, daemon=True).start()
+    r = run_tool('--log', log, '--interval', '0.3', '--samples', '2')
+    s = summary(r.stdout)
+    check('a shrinking file is counted as a rotation',
+          'rotations=1' in s and '-2' not in s.split('mean_mb_per_min=')[1][:6], s)
+
+    # 4: a file that stops growing -> plateau
+    tmp = tempfile.mkdtemp(prefix='growth-idle-')
+    log = os.path.join(tmp, 'qemu.log')
+    with open(log, 'wb') as f:
+        f.write(b'0' * 8192)
+    r = run_tool('--log', log, '--interval', '0.15', '--samples', '3')
+    check('a file that stopped growing reports plateau',
+          summary(r.stdout).startswith('LOG_GROWTH=plateau'), summary(r.stdout))
+
+    # 5: missing log
+    r = run_tool('--log', os.path.join(tmp, 'absent.log'), '--once')
+    check('a missing log is exit 4 with a clear message',
+          r.returncode == 4 and 'no log at' in r.stderr, f'rc={r.returncode}')
+
+    # 6: one sample is unmeasured, not fine
+    r = run_tool('--log', log, '--samples', '1')
+    check('one sample is exit 2 and says unmeasured',
+          r.returncode == 2 and summary(r.stdout) == 'LOG_GROWTH=unknown',
+          f'rc={r.returncode} {summary(r.stdout)}')
+
+    # 7: cap verdicts
+    r = run_tool('--log', log, '--interval', '0.1', '--samples', '2', '--max-mb', '0.001')
+    check('above --max-mb is exit 3 and over_cap',
+          r.returncode == 3 and summary(r.stdout).startswith('LOG_GROWTH=over_cap'),
+          f'rc={r.returncode} {summary(r.stdout)}')
+    r = run_tool('--log', log, '--interval', '0.1', '--samples', '2', '--max-mb', '1000')
+    check('under --max-mb is exit 0 and within_cap',
+          r.returncode == 0 and summary(r.stdout).startswith('LOG_GROWTH=within_cap'),
+          f'rc={r.returncode} {summary(r.stdout)}')
+
+    # 8: --once
+    r = run_tool('--log', log, '--once')
+    check('--once prints a size and exits 0',
+          r.returncode == 0 and 'LOG_GROWTH=size' in r.stdout, summary(r.stdout))
+
+    # 9: jsonl
+    tmp = tempfile.mkdtemp(prefix='growth-jsonl-')
+    log2 = os.path.join(tmp, 'qemu.log')
+    jsonl = os.path.join(tmp, 'growth.jsonl')
+    with open(log2, 'wb') as f:
+        f.write(b'0' * 2048)
+    r = run_tool('--log', log2, '--interval', '0.1', '--samples', '3',
+                 '--jsonl', jsonl)
+    rows = [json.loads(l) for l in open(jsonl, encoding='utf-8') if l.strip()]
+    check('--jsonl appends one object per reading',
+          len(rows) == 3 and all('t' in r and 'size' in r for r in rows), f'{len(rows)} rows')
+
+    # 10: the summary is ASCII
+    check('the summary line is ASCII',
+          all(ord(c) < 128 for c in summary(r.stdout)), summary(r.stdout))
+
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

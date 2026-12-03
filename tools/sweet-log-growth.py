@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""sweet-log-growth.py - measure whether qemu.log growth is bounded (issue #7).
+
+The crash half of #7 is verified: sweet-boot-report.py streams a 14.68 GB /
+448,207,331-line log in bounded memory instead of dying with MemoryError. The
+other half is a number nobody has taken: how fast the -d log grows during a real
+guest, and whether anything bounds it.
+
+The launcher grew --max-log (the cap) after this issue was filed, but a cap that
+is never measured is the same failure mode as a metric gate that passes on
+"unknown": a log that grows without bound looks exactly like one that rotates
+every 15 minutes until someone prints the figure. This tool prints it.
+
+Sampling is by file size, not by reading: stat() on a 25 GB file costs nothing,
+so the sampler can sit beside a guest for an hour without touching the disk the
+guest is reading from. A size that goes down means the file was rotated or
+truncated by someone else, and it is counted and reported as such rather than
+turning into a negative rate.
+
+Usage:
+    python tools/sweet-log-growth.py --log D:/ios/run/live8/qemu.log --once
+    python tools/sweet-log-growth.py --log qemu-out/qemu.log --interval 60 --samples 60
+    python tools/sweet-log-growth.py --log qemu-out/qemu.log --interval 60 --max-mb 64
+
+Exit codes, so a job can tell the outcomes apart:
+    0  measured: within_cap / rotating / plateau / growing (see LOG_GROWTH)
+    2  fewer than two samples: growth is unmeasured, not fine
+    3  measured, final size above --max-mb
+    4  the log does not exist
+
+Run: python tools/sweet-log-growth.py --log <path> [--interval S] [--samples N]
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
+MB = 1024 * 1024
+
+
+def size_of(path):
+    """Size in bytes, or None when the file is absent."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def rate_mb_per_min(start_bytes, end_bytes, seconds):
+    if seconds <= 0:
+        return 0.0
+    return round((end_bytes - start_bytes) / MB / (seconds / 60.0), 3)
+
+
+def sample_loop(path, interval, samples, jsonl=None):
+    """Take up to `samples` readings `interval` seconds apart.
+
+    Returns (readings, rotations). Each reading is (t, size) with t in seconds
+    from the first sample; a rotation is recorded when the size drops.
+    """
+    readings, rotations = [], 0
+    start_bytes = size_of(path)
+    if start_bytes is None:
+        raise SystemExit(f'sweet-log-growth: no log at {path}')
+    t0 = time.time()
+    readings.append((0.0, start_bytes))
+    log = open(jsonl, 'a', encoding='utf-8') if jsonl else None
+    try:
+        if log:
+            log.write(json.dumps({'t': 0.0, 'size': start_bytes, 'event': 'start'}) + '\n')
+        last = start_bytes
+        for i in range(1, samples):
+            time.sleep(interval)
+            cur = size_of(path)
+            if cur is None:
+                print(f'log-growth: the log disappeared at sample {i}', file=sys.stderr)
+                break
+            dt = time.time() - t0
+            if cur < last:
+                rotations += 1
+                print(f'log-growth: t={dt:.0f}s size={cur / MB:.1f} MB -- size went down '
+                      f'({last / MB:.1f} MB before), counted as a rotation')
+            readings.append((dt, cur))
+            if log:
+                log.write(json.dumps({'t': round(dt, 3), 'size': cur,
+                                      'rotation': cur < last}) + '\n')
+            last = cur
+    finally:
+        if log:
+            log.close()
+    return readings, rotations
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Measure qemu.log growth (issue #7)')
+    ap.add_argument('--log', required=True, help='path to qemu.log')
+    ap.add_argument('--interval', type=float, default=60.0, help='seconds between samples')
+    ap.add_argument('--samples', type=int, default=2, help='how many readings to take')
+    ap.add_argument('--max-mb', type=float, default=None,
+                    help='fail with exit 3 when the final size is above this')
+    ap.add_argument('--jsonl', help='append every reading here as one JSON object per line')
+    ap.add_argument('--once', action='store_true', help='print the current size and stop')
+    args = ap.parse_args(argv)
+
+    cur = size_of(args.log)
+    if cur is None:
+        print(f'sweet-log-growth: no log at {args.log}', file=sys.stderr)
+        return 4
+    if args.once:
+        print(f'log-growth: {args.log} {cur / MB:.1f} MB ({cur} bytes)')
+        print(f'LOG_GROWTH=size size_mb={cur / MB:.1f}')
+        return 0
+
+    if args.samples < 2:
+        # One reading cannot say whether a log is growing. Refuse rather than
+        # clamping to two: a caller asking for one sample wants a size, and
+        # --once is the flag that says so.
+        print(f'log-growth: --samples {args.samples} cannot measure growth; '
+              f'use --once for a size, or --samples 2 or more', file=sys.stderr)
+        print('LOG_GROWTH=unknown')
+        return 2
+
+    readings, rotations = sample_loop(args.log, args.interval, args.samples, args.jsonl)
+    if len(readings) < 2:
+        print('log-growth: fewer than two readings -- growth is unmeasured, not fine',
+              file=sys.stderr)
+        print('LOG_GROWTH=unknown')
+        return 2
+
+    (t_first, first), (t_last, last) = readings[0], readings[-1]
+    rate = rate_mb_per_min(first, last, t_last - t_first)
+    peak = 0.0
+    for (t_a, a), (t_b, b) in zip(readings, readings[1:]):
+        r = rate_mb_per_min(a, b, t_b - t_a)
+        peak = max(peak, r)
+        print(f'log-growth: t={t_b:.0f}s size={b / MB:.1f} MB '
+              f'rate={r:.1f} MB/min')
+    print(f'log-growth: {len(readings)} readings over {t_last:.0f}s, '
+          f'{rotations} rotation(s)')
+    print(f'log-growth: final {last / MB:.1f} MB, mean {rate:.1f} MB/min, '
+          f'peak {peak:.1f} MB/min')
+
+    verdict, rc = 'growing', 0
+    if args.max_mb is not None and last / MB > args.max_mb:
+        verdict, rc = 'over_cap', 3
+    elif args.max_mb is not None:
+        verdict = 'within_cap'
+    elif rotations > 0:
+        verdict = 'rotating'
+    elif rate <= 0.5 and peak <= 0.5:
+        # A log that stopped growing is the answer this issue asks for, and it
+        # must read differently from one that is still climbing - "idle" and
+        # "bounded" are not the same claim.
+        verdict = 'plateau'
+    print(f'LOG_GROWTH={verdict} final_mb={last / MB:.1f} mean_mb_per_min={rate:.1f} '
+          f'peak_mb_per_min={peak:.1f} rotations={rotations} samples={len(readings)}')
+    return rc
+
+
+if __name__ == '__main__':
+    sys.exit(main())
