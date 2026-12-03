@@ -27,7 +27,9 @@ number behind it. These checks pin the sampler so the figure means something:
  13    growth after a reset is measured from the reset, not from the start
        (issue #54): a 2 MiB log truncated to 1024 bytes and then grown by
        1 MiB reports a positive mean of about the post-reset growth, never
-       a negative end-minus-start figure.
+       a negative end-minus-start figure. The mutator waits for the
+       sampler's flushed rows before truncating and before appending
+       (issue #64), so a slow child launch cannot hide the reset.
 
 Run: python tools/test_sweet_log_growth.py
 Exit status is 0 when every check passes.
@@ -89,6 +91,60 @@ def summary(out):
     return lines[-1] if lines else ''
 
 
+def read_rows(path):
+    rows = []
+    try:
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass  # a row caught mid-flush; the next poll sees it whole
+    except OSError:
+        pass
+    return rows
+
+
+def wait_for_rows(jsonl, count, proc, timeout=15):
+    """Poll `jsonl` until it holds `count` complete rows.
+
+    Returns (rows, status) with status 'ready' when the rows are
+    there, 'exited' when the child died first, or 'timeout' when the
+    bound ran out. Never signals a child that is not ready yet.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        rows = read_rows(jsonl)
+        if len(rows) >= count:
+            return rows, 'ready'
+        if proc.poll() is not None:
+            return rows, 'exited'
+        time.sleep(0.05)
+    return read_rows(jsonl), 'timeout'
+
+
+def wait_for_row(jsonl, predicate, timeout=15):
+    """Poll `jsonl` until `predicate(rows)` holds for the rows so far.
+
+    Returns (rows, status) with status 'ready' or 'timeout'. Used by
+    the reset fixtures (issue #64): the mutator must not change the
+    file until the sampler has actually read the state it is about to
+    change -- a fixed sleep after spawn assumes the child is already
+    running, and a slow launch lets the truncation land before the
+    first reading, so the sampler never sees the reset at all.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        rows = read_rows(jsonl)
+        if predicate(rows):
+            return rows, 'ready'
+        time.sleep(0.05)
+    return read_rows(jsonl), 'timeout'
+
+
 def main():
     # 1-2: a growing file -> positive rate, final size is the last reading
     tmp = tempfile.mkdtemp(prefix='growth-')
@@ -109,24 +165,37 @@ def main():
     # 1024 bytes mid-run. The old tool printed mean -299.8 MB/min; a reset
     # interval's growth is unknown, not negative, and with no clean interval
     # both figures read unknown instead of a nonsense number.
+    # The truncation waits for the first flushed reading (issue #64): a
+    # fixed sleep after spawn assumes the sampler is already running, and
+    # a slow launch lets the truncation land before the first reading, so
+    # the sampler never sees the reset at all.
     tmp = tempfile.mkdtemp(prefix='growth-rot-')
     log = os.path.join(tmp, 'qemu.log')
+    jsonl = os.path.join(tmp, 'growth.jsonl')
     with open(log, 'wb') as f:
         f.write(b'0' * (2 * 1048576))
+    sync3 = {'ok': True, 'detail': ''}
 
     def shrink():
-        time.sleep(0.2)
+        rows, status = wait_for_row(jsonl, lambda rs: len(rs) >= 1)
+        if status != 'ready':
+            sync3['ok'] = False
+            sync3['detail'] = (f'no first reading before truncation '
+                                f'(wait={status}, {len(rows)} rows)')
+            return
         with open(log, 'wb') as f:
             f.write(b'0' * 1024)
 
     threading.Thread(target=shrink, daemon=True).start()
-    r = run_tool('--log', log, '--interval', '0.4', '--samples', '2')
+    r = run_tool('--log', log, '--interval', '0.4', '--samples', '2',
+                 '--jsonl', jsonl)
     s = summary(r.stdout)
     check('a reset interval reports unknown growth, not a negative rate',
-          r.returncode == 0 and 'rotations=1' in s
+          sync3['ok'] and r.returncode == 0 and 'rotations=1' in s
           and 'mean_mb_per_min=unknown' in s and 'peak_mb_per_min=unknown' in s
           and 'LOG_GROWTH=rotating' in s
-          and 'rate=-' not in r.stdout, s)
+          and 'rate=-' not in r.stdout,
+          (sync3['detail'] + ' ' if not sync3['ok'] else '') + s)
 
     # 4: a file that stops growing -> plateau
     tmp = tempfile.mkdtemp(prefix='growth-idle-')
@@ -192,39 +261,8 @@ def main():
     # used to kill it before its first reading and fail both checks with
     # zero rows. The wait is bounded, and a child that dies before it
     # flushes is reported as a premature exit, not silently signalled.
-    def read_rows(path):
-        rows = []
-        try:
-            with open(path, encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rows.append(json.loads(line))
-                    except ValueError:
-                        pass  # a row caught mid-flush; the next poll sees it whole
-        except OSError:
-            pass
-        return rows
-
-    def wait_for_rows(jsonl, count, proc, timeout=15):
-        """Poll `jsonl` until it holds `count` complete rows.
-
-        Returns (rows, status) with status 'ready' when the rows are
-        there, 'exited' when the child died first, or 'timeout' when the
-        bound ran out. Never signals a child that is not ready yet.
-        """
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            rows = read_rows(jsonl)
-            if len(rows) >= count:
-                return rows, 'ready'
-            if proc.poll() is not None:
-                return rows, 'exited'
-            time.sleep(0.05)
-        return read_rows(jsonl), 'timeout'
-
+    # read_rows / wait_for_rows live at module level now (issue #64 reuses
+    # them for the reset fixtures below).
     def stop_early(interval, samples, rows_before_kill):
         tmp = tempfile.mkdtemp(prefix='growth-stop-')
         log = os.path.join(tmp, 'qemu.log')
@@ -286,26 +324,51 @@ def main():
     # truncate to 1024 bytes, then append 1 MiB: the only clean interval
     # grows 1 MiB in ~0.5 s, so the mean is ~120 MB/min, never negative.
     # The old tool printed about -60 MB/min here.
+    # The mutator is synchronized to the sampler's flushed rows (issue
+    # #64): it truncates only after a row shows the original 2 MiB log,
+    # and appends only after a row shows the truncated size. The old
+    # fixed 200 ms sleep let a slow launch take the first reading after
+    # the truncation, so the sampler saw no reset at all and the check
+    # failed with rotations=0. Each wait is bounded, and a timeout is
+    # reported with the captured summary instead of silently passing.
     tmp = tempfile.mkdtemp(prefix='growth-reset-grow-')
     log = os.path.join(tmp, 'qemu.log')
+    jsonl = os.path.join(tmp, 'growth.jsonl')
     with open(log, 'wb') as f:
         f.write(b'0' * (2 * 1048576))
+    sync13 = {'ok': True, 'detail': ''}
 
     def reset_then_grow():
-        time.sleep(0.2)
+        rows, status = wait_for_row(jsonl, lambda rs: len(rs) >= 1)
+        if status != 'ready':
+            sync13['ok'] = False
+            sync13['detail'] = (f'no first reading before truncation '
+                                f'(wait={status}, {len(rows)} rows)')
+            return
         with open(log, 'wb') as f:
             f.write(b'0' * 1024)
-        time.sleep(0.5)
+        rows, status = wait_for_row(
+            jsonl, lambda rs: any(r.get('size') == 1024 for r in rs))
+        if status != 'ready':
+            sync13['ok'] = False
+            sync13['detail'] = (f'no truncated-size reading before append '
+                                f'(wait={status}, {len(rows)} rows)')
+            return
         with open(log, 'ab') as f:
             f.write(b'0' * 1048576)
 
     threading.Thread(target=reset_then_grow, daemon=True).start()
-    r = run_tool('--log', log, '--interval', '0.5', '--samples', '3')
+    r = run_tool('--log', log, '--interval', '0.5', '--samples', '3',
+                 '--jsonl', jsonl)
     s = summary(r.stdout)
-    mean = float(s.split('mean_mb_per_min=')[1].split()[0])
+    mean = None
+    if 'mean_mb_per_min=unknown' not in s:
+        mean = float(s.split('mean_mb_per_min=')[1].split()[0])
     check('growth after a reset is measured from the reset, not the start',
-          r.returncode == 0 and 'rotations=1' in s and 60.0 <= mean <= 240.0,
-          f'mean={mean} [{s}]')
+          sync13['ok'] and r.returncode == 0 and 'rotations=1' in s
+          and mean is not None and 60.0 <= mean <= 240.0,
+          (sync13['detail'] + ' ' if not sync13['ok'] else '')
+          + f'mean={mean} [{s}]')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
