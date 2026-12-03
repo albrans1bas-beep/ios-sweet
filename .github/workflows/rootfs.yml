@@ -683,8 +683,14 @@ jobs:
           # as the app-exec check above.
           # Stop the growth sampler and quote its verdict before the timeline:
           # a log that reached the cap is a fact about the run, not a follow-up.
+          # The sampler traps SIGTERM and prints its verdict from the readings
+          # it already took (issue #53), so wait for it to exit before
+          # tailing -- otherwise the tail reads the file before the verdict
+          # lands and the run reports nothing.
           if [ -f qemu-out/growth.pid ]; then
-            kill "$(cat qemu-out/growth.pid)" 2>/dev/null || true
+            GPID="$(cat qemu-out/growth.pid)"
+            kill "$GPID" 2>/dev/null || true
+            for i in $(seq 1 20); do kill -0 "$GPID" 2>/dev/null || break; sleep 0.5; done
             tail -6 qemu-out/log-growth.log 2>/dev/null || echo "log growth: the sampler wrote nothing"
           fi
           if [ "${{ inputs.secs }}" -ge 2400 ]; then
