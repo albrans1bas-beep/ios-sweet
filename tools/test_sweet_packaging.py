@@ -474,6 +474,12 @@ def fstring_backslash_violations(src):
     f-strings — but there a violation would already have failed
     parsing, so the check passing there proves nothing either way
     and the suite just does not run this detector.
+    A replacement field can hold nested braces — a dict or set
+    literal, a nested replacement field in a format spec — so
+    track the brace depth inside the field (issue #56): the first
+    } only closes the field when the depth is back to one, or a
+    backslash after a nested literal is missed and the guard
+    passes source 3.11 rejects.
     """
     if not hasattr(tokenize, 'FSTRING_START'):
         return None
@@ -486,13 +492,18 @@ def fstring_backslash_violations(src):
         elif t == tokenize.FSTRING_END:
             if stack and stack[-1] == 'f':
                 stack.pop()
-        elif t == tokenize.OP and tok.string == '{' \
-                and stack and stack[-1] == 'f':
-            stack.append('expr')
-        elif t == tokenize.OP and tok.string == '}' \
-                and stack and stack[-1] == 'expr':
-            stack.pop()
-        elif t == tokenize.STRING and stack and stack[-1] == 'expr' \
+        elif t == tokenize.OP and tok.string == '{':
+            if stack and stack[-1] == 'f':
+                stack.append(('expr', 1))
+            elif stack and isinstance(stack[-1], tuple):
+                stack[-1] = ('expr', stack[-1][1] + 1)
+        elif t == tokenize.OP and tok.string == '}':
+            if stack and isinstance(stack[-1], tuple):
+                if stack[-1][1] == 1:
+                    stack.pop()
+                else:
+                    stack[-1] = ('expr', stack[-1][1] - 1)
+        elif t == tokenize.STRING and stack and isinstance(stack[-1], tuple) \
                 and '\\' in tok.string:
             bad.append((tok.start[0], tok.string[:60]))
     return bad
@@ -813,6 +824,23 @@ def main():
           f'violations at {fstring_bad}' if fstring_bad else
           ('control not flagged' if control_bad is not None
            and len(control_bad) != 1 else ''))
+    # Issue #56: the detector above stopped scanning a replacement
+    # field at the first }, so a dict literal inside the field ended
+    # the scan and a backslash after it was missed — the exact line
+    # 3.11 rejects at parse time passed the guard. Pin the issue's
+    # line, a backslash inside the dict literal itself, and a clean
+    # dict literal that must stay unflagged.
+    nested_bad = fstring_backslash_violations(
+        "f\"{ {'k': 1}['k'] + len('a\\\\b') }\"\n")
+    inside_bad = fstring_backslash_violations(
+        "f\"{ {'k': 'a\\\\b'} }\"\n")
+    clean_dict = fstring_backslash_violations(
+        "f\"{ {'k': 1}['k'] }\"\n")
+    check('backslash after a nested dict literal is flagged (issue #56)',
+          (nested_bad is None or len(nested_bad) == 1)
+          and (inside_bad is None or len(inside_bad) == 1)
+          and (clean_dict is None or clean_dict == []),
+          f'nested={nested_bad} inside={inside_bad} clean={clean_dict}')
     # Issue #34: FirstLineOfFile passed a String variable to
     # LoadStringFromFile, whose output parameter Inno Setup declares
     # as `var S: AnsiString` — a var parameter must match its
