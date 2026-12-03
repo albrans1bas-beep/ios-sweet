@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Suite-hygiene checks for tools/ (issues #15, #17, #23, #24, #26, #29,
-#66, #67, #78).
+#66, #67, #78, #81).
 
 The rule: every subprocess call in tools/ that produces text passes
 encoding='utf-8', errors='replace'. Without it, text=True decodes the
@@ -28,6 +28,10 @@ import ast
 import io
 import os
 import pathlib
+import shutil
+import stat
+import subprocess
+import sys
 import tempfile
 import tokenize
 
@@ -60,6 +64,24 @@ def text_calls_without_encoding(path):
 
 
 PROBE_MARKER = "# cp1252-probe:"
+
+
+def lstat_sig(path):
+    """Stat signature of a path without opening it (issue #81).
+
+    Opening the legacy probe path is what broke the suite on special
+    files: read_bytes() on a FIFO blocks until a writer appears, and
+    on a directory it raises IsADirectoryError. lstat never opens the
+    entry, so it is safe for a FIFO, a directory, a symlink, a regular
+    file, or a missing entry alike. Mode, inode, size and mtime are
+    enough to tell whether the suite created, removed, replaced or
+    changed whatever was there.
+    """
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return (st.st_mode, st.st_ino, st.st_size, st.st_mtime_ns)
 
 
 def declaration_comments(src):
@@ -181,10 +203,13 @@ def main():
     # with UnicodeDecodeError, and it created the file there, so a
     # read-only checkout died with PermissionError. The sentinel is
     # compared as bytes, so a non-UTF-8 fixture cannot abort the run.
-    # Snapshot the real root first, read-only: the suite must leave
-    # whatever is (or is not) there exactly as it found it.
+    # Snapshot the real root first, read-only, by lstat only: the
+    # snapshot must never open the path (issue #81) - opening a FIFO
+    # there blocks with no writer, and opening a directory raises
+    # IsADirectoryError, both before the third check. The suite must
+    # leave whatever is (or is not) there exactly as it found it.
     real_root = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
-    real_before = real_root.read_bytes() if real_root.exists() else None
+    real_before = lstat_sig(real_root)
     utf8_root = tempfile.TemporaryDirectory(prefix="suite-hygiene-root-")
     nonutf8_root = tempfile.TemporaryDirectory(prefix="suite-hygiene-root-")
     try:
@@ -240,12 +265,69 @@ def main():
     finally:
         utf8_root.cleanup()
         nonutf8_root.cleanup()
-    real_after = real_root.read_bytes() if real_root.exists() else None
+    real_after = lstat_sig(real_root)
     real_untouched = real_after == real_before
     check("the suite leaves the real checkout root untouched",
           real_untouched,
           "real-root sentinel created, removed, or changed"
           if not real_untouched else "")
+
+    # 2c. The suite must also finish when the legacy path holds a
+    # special file, not just a regular one (issue #81): a FIFO there
+    # stalled the old snapshot read and a directory crashed it, both
+    # before the third check. Exercise the real suite in a disposable
+    # checkout with each fixture at the legacy path, and prove the
+    # entry survives. The inner run skips this check (env guard) so
+    # it cannot recurse. The FIFO fixture runs only where os.mkfifo
+    # exists; the product OS has no FIFOs, and the directory fixture
+    # covers the same never-open-the-path rule there.
+    if os.environ.get("SWEET_HYGIENE_SKIP_SELFHOST") != "1":
+        for kind in ("fifo", "directory"):
+            if kind == "fifo" and not hasattr(os, "mkfifo"):
+                continue
+            with tempfile.TemporaryDirectory(
+                    prefix="suite-hygiene-selfhost-") as root:
+                checkout = pathlib.Path(root)
+                tools_dir = checkout / "tools"
+                tools_dir.mkdir()
+                for p in sorted(pathlib.Path(HERE).glob("*.py")):
+                    shutil.copy2(p, tools_dir / p.name)
+                legacy = checkout / "suite-hygiene-probe.py"
+                if kind == "fifo":
+                    os.mkfifo(legacy)
+                else:
+                    legacy.mkdir()
+                before = lstat_sig(legacy)
+                env = dict(os.environ)
+                env["SWEET_HYGIENE_SKIP_SELFHOST"] = "1"
+                proc = None
+                timed_out = False
+                try:
+                    proc = subprocess.run(
+                        [sys.executable, "-u",
+                         str(tools_dir / "test_sweet_suite_hygiene.py")],
+                        capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", timeout=60, env=env)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                after = lstat_sig(legacy)
+                survived = (after is not None and before == after
+                            and (stat.S_ISFIFO(after[0]) if kind == "fifo"
+                                 else stat.S_ISDIR(after[0])))
+                ok_run = proc is not None and proc.returncode == 0
+                if timed_out:
+                    detail = "inner suite timed out after 60 s"
+                elif not ok_run:
+                    tail = proc.stdout.strip().splitlines()
+                    detail = (f"inner suite exited {proc.returncode}: "
+                              f"{tail[-1] if tail else ''}")
+                elif not survived:
+                    detail = "legacy entry missing or changed"
+                else:
+                    detail = ""
+                check(f"a {kind} at the legacy probe path neither stalls "
+                      f"nor crashes the suite, and survives it (issue #81)",
+                      ok_run and survived, detail)
 
     # 3. No text-producing subprocess call without errors='replace'.
     # Skips the exempt file like check 1: test-guest-m0.py is the
@@ -323,5 +405,4 @@ def main():
 
 
 if __name__ == "__main__":
-    import sys
     sys.exit(main())
