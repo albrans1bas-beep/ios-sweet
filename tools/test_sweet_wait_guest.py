@@ -39,6 +39,12 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        is a timeout (3) with no probe attempted, while a probe that was
        attempted but unreadable is still probe_failed (4). The old
        script returned 4 in both cases.
+  17-18 a trailing option with no value is usage, not a hang (#52):
+       `--mon dummy --poll` looped forever because `shift 2` with one
+       argument left fails silently without set -e, so the parser never
+       moved past the flag. Now every option checks a value follows
+       and exits 2 naming the option. The old script had to be killed
+       by timeout (124).
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -336,6 +342,27 @@ def main():
           r.returncode == 4 and 'WAIT_GUEST=probe_failed' in r.stdout
           and os.path.exists(os.path.join(tmp, 'probe-ran')),
           f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
+
+    # 17-18: a trailing option with no value is usage, not a hang (#52).
+    # The issue's repro: `bash tools/sweet-wait-guest.sh --mon dummy
+    # --poll` timed out (124) before any guest access. The guard is
+    # per-option, so a second flag proves it is not a --poll special case.
+    t0 = time.monotonic()
+    r = subprocess.run([BASH, str(SCRIPT), '--mon', 'dummy', '--poll'],
+                       capture_output=True, text=True, encoding='utf-8',
+                       errors='replace', timeout=30)
+    elapsed = time.monotonic() - t0
+    check('a trailing --poll with no value is usage, not a hang',
+          r.returncode == 2 and '--poll' in (r.stderr or '')
+          and 'needs a value' in (r.stderr or '') and elapsed < 5,
+          f'rc={r.returncode} elapsed={elapsed:.2f}s')
+    r = subprocess.run([BASH, str(SCRIPT), '--mon'],
+                       capture_output=True, text=True, encoding='utf-8',
+                       errors='replace', timeout=30)
+    check('a trailing --mon with no value is usage, naming the option',
+          r.returncode == 2 and '--mon' in (r.stderr or '')
+          and 'needs a value' in (r.stderr or ''),
+          f'rc={r.returncode}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
