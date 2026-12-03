@@ -50,6 +50,11 @@ Checks:
     commit);
 30. a --fork-commit with surrounding whitespace stages with the
     stripped value, so the offer names the commit exactly.
+31. a Unicode destination under a cp1252 stdout exits 0 and stages
+    all six (issue #33: the final summary used to raise
+    UnicodeEncodeError after writing everything);
+32. that cp1252 summary still names the destination, escaped, so
+    the path is visible instead of dropped.
 
 Run: python tools/test_sweet_package_licenses.py
 Exit status is 0 when every check passes. Fixture sources and temp
@@ -97,6 +102,17 @@ def run_tool(*argv):
     return subprocess.run(
         [sys.executable, TOOL, *argv],
         encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
+
+
+def run_tool_cp1252(*argv):
+    # A Windows console / redirected cp1252 stdout: the child encodes
+    # its stdout as cp1252, the parent still decodes the pipe as UTF-8
+    # with replacement — the escaped path is ASCII, so it survives.
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    return subprocess.run(
+        [sys.executable, TOOL, *argv],
+        encoding='utf-8', errors='replace', capture_output=True, text=True,
+        timeout=60, env=env)
 
 
 def fixture_src(tmp):
@@ -249,6 +265,23 @@ def main():
               r.returncode == 0
               and overwritten == FIXTURES["GPLv2.txt"],
               f"rc={r.returncode}")
+
+        # Issue #33: the exact repro — redirected cp1252 stdout and a
+        # Unicode destination. Before the fix this raised
+        # UnicodeEncodeError on the summary line after staging all six.
+        uni_out = os.path.join(tmp, "out-\u6f22\u5b57")
+        r = run_tool_cp1252("--fork-commit", FORK_COMMIT, "--version",
+                            VERSION, "--src", src, "--out", uni_out)
+        uni_staged = (sorted(os.listdir(uni_out))
+                      if os.path.isdir(uni_out) else [])
+        check("cp1252 stdout + Unicode destination exits 0, stages six",
+              r.returncode == 0 and uni_staged == sorted(LICENSE_FILES),
+              f"rc={r.returncode} stderr={r.stderr.strip()[:120]}")
+        summary = [line for line in r.stdout.splitlines()
+                   if line.startswith("6 files in ")]
+        check("cp1252 summary still names the destination, escaped",
+              len(summary) == 1 and "\\u6f22\\u5b57" in summary[0],
+              summary[0] if summary else "no summary line")
 
     with open(ISS, encoding="utf-8") as f:
         iss = f.read()
