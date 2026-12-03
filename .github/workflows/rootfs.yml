@@ -1188,6 +1188,10 @@ jobs:
         run: |
           # Same check as the image job: fail here, before the artifact
           # downloads, when the requested display backend is missing (#75).
+          # Check the probe's own exit status before matching (#82): a
+          # missing binary or a loader error can print the backend name
+          # in its error text, and the old grep pipeline read grep's
+          # status, so both passed as available.
           case '${{ inputs.display }}' in
             egl-headless) WANT=egl-headless ;;
             sdl) WANT=sdl ;;
@@ -1195,7 +1199,14 @@ jobs:
             none) echo "display=none: no backend needed"; exit 0 ;;
             *) echo "::error::unknown display '${{ inputs.display }}'"; exit 1 ;;
           esac
-          if qemu-system-aarch64 -display help 2>&1 | grep -q "$WANT"; then
+          probe_rc=0
+          probe_out=$(qemu-system-aarch64 -display help 2>&1) || probe_rc=$?
+          if [ "$probe_rc" -ne 0 ]; then
+            echo "::error::could not list display backends from 'qemu-system-aarch64' (exit $probe_rc)"
+            printf '%s\n' "$probe_out"
+            exit 1
+          fi
+          if printf '%s\n' "$probe_out" | awk -v want="$WANT" '$1 == want { found=1 } END { exit !found }'; then
             echo "display backend '$WANT' available"
           else
             case "$WANT" in
@@ -1203,7 +1214,7 @@ jobs:
               *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
             esac
             echo "::error::QEMU has no '$WANT' display backend - $HINT"
-            qemu-system-aarch64 -display help 2>&1 || true
+            printf '%s\n' "$probe_out"
             exit 1
           fi
 
