@@ -6,7 +6,8 @@ number behind it. These checks pin the sampler so the figure means something:
 
   1-2  a growing file reports a positive rate, and the final size is the last
        reading, not the first;
-  3    a size that goes down is counted as a rotation, not a negative rate;
+  3    a size that goes down is counted as a rotation, and the reset
+       interval's growth reads unknown, not a negative rate (issue #54);
   4    a file that stops growing reports plateau, not "growing" and not "ok";
   5    a missing log is exit 4, and an explicit message;
   6    one sample is exit 2 - unmeasured must never read as fine;
@@ -19,6 +20,10 @@ number behind it. These checks pin the sampler so the figure means something:
        are flushed, not lost with the process;
  12    SIGTERM before the second sample is exit 2 (unmeasured), but the one
        reading taken is still flushed to the jsonl file.
+ 13    growth after a reset is measured from the reset, not from the start
+       (issue #54): a 2 MiB log truncated to 1024 bytes and then grown by
+       1 MiB reports a positive mean of about the post-reset growth, never
+       a negative end-minus-start figure.
 
 Run: python tools/test_sweet_log_growth.py
 Exit status is 0 when every check passes.
@@ -96,22 +101,28 @@ def main():
     check('the final size is the last reading, not the first',
           f'final_mb={os.path.getsize(log) / 1048576:.1f}' in s, s)
 
-    # 3: size goes down -> rotation, not a negative rate
+    # 3: the issue #54 repro, exactly as filed -- a 2 MiB log truncated to
+    # 1024 bytes mid-run. The old tool printed mean -299.8 MB/min; a reset
+    # interval's growth is unknown, not negative, and with no clean interval
+    # both figures read unknown instead of a nonsense number.
     tmp = tempfile.mkdtemp(prefix='growth-rot-')
     log = os.path.join(tmp, 'qemu.log')
     with open(log, 'wb') as f:
         f.write(b'0' * (2 * 1048576))
 
     def shrink():
-        time.sleep(0.15)
+        time.sleep(0.2)
         with open(log, 'wb') as f:
             f.write(b'0' * 1024)
 
     threading.Thread(target=shrink, daemon=True).start()
-    r = run_tool('--log', log, '--interval', '0.3', '--samples', '2')
+    r = run_tool('--log', log, '--interval', '0.4', '--samples', '2')
     s = summary(r.stdout)
-    check('a shrinking file is counted as a rotation',
-          'rotations=1' in s and '-2' not in s.split('mean_mb_per_min=')[1][:6], s)
+    check('a reset interval reports unknown growth, not a negative rate',
+          r.returncode == 0 and 'rotations=1' in s
+          and 'mean_mb_per_min=unknown' in s and 'peak_mb_per_min=unknown' in s
+          and 'LOG_GROWTH=rotating' in s
+          and 'rate=-' not in r.stdout, s)
 
     # 4: a file that stops growing -> plateau
     tmp = tempfile.mkdtemp(prefix='growth-idle-')
@@ -216,6 +227,32 @@ def main():
         check('SIGTERM before the second sample is exit 2, unmeasured',
               rc == 2 and s == 'LOG_GROWTH=unknown' and len(rows) == 1,
               f'rc={rc} {s} {len(rows)} rows')
+
+    # 13: a reset followed by growth (issue #54) -- the mean must be the
+    # growth after the reset, not end-minus-start across it. 2 MiB,
+    # truncate to 1024 bytes, then append 1 MiB: the only clean interval
+    # grows 1 MiB in ~0.5 s, so the mean is ~120 MB/min, never negative.
+    # The old tool printed about -60 MB/min here.
+    tmp = tempfile.mkdtemp(prefix='growth-reset-grow-')
+    log = os.path.join(tmp, 'qemu.log')
+    with open(log, 'wb') as f:
+        f.write(b'0' * (2 * 1048576))
+
+    def reset_then_grow():
+        time.sleep(0.2)
+        with open(log, 'wb') as f:
+            f.write(b'0' * 1024)
+        time.sleep(0.5)
+        with open(log, 'ab') as f:
+            f.write(b'0' * 1048576)
+
+    threading.Thread(target=reset_then_grow, daemon=True).start()
+    r = run_tool('--log', log, '--interval', '0.5', '--samples', '3')
+    s = summary(r.stdout)
+    mean = float(s.split('mean_mb_per_min=')[1].split()[0])
+    check('growth after a reset is measured from the reset, not the start',
+          r.returncode == 0 and 'rotations=1' in s and 60.0 <= mean <= 240.0,
+          f'mean={mean} [{s}]')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
