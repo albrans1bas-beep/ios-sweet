@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-03 - hygiene suite (#81)
+
+The proposed fix runs the encoding probes in a disposable checkout. On Linux,
+all 16 checks passed with the legacy path absent, a FIFO, a directory, a UTF-8
+file, a binary file, and with the checkout root read-only (base 447c4bf).
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

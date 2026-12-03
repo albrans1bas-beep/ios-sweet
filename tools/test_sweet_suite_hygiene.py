@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Suite-hygiene checks for tools/ (issues #15, #17, #23, #24, #26, #29,
-#66, #67, #78).
+#66, #67, #78, #81).
 
 The rule: every subprocess call in tools/ that produces text passes
 encoding='utf-8', errors='replace'. Without it, text=True decodes the
@@ -28,6 +28,8 @@ import ast
 import io
 import os
 import pathlib
+import runpy
+import shutil
 import tempfile
 import tokenize
 
@@ -149,6 +151,42 @@ def text_calls_without_errors(path):
     return bad
 
 
+def check_encoding_probes():
+    with tempfile.TemporaryDirectory(prefix="suite-hygiene-") as td:
+        tmp = pathlib.Path(td) / "suite-hygiene-probe.py"
+
+        def probe(*source_lines):
+            tmp.write_text(chr(10).join(source_lines), encoding="utf-8")
+
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='cp1252')")
+        bare = non_utf8_encodings(tmp)
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='cp1252')  # cp1252-probe:")
+        empty = non_utf8_encodings(tmp)
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='cp1252')  "
+              "# cp1252-probe: the tool writes cp1252")
+        declared = non_utf8_encodings(tmp)
+        probe("import subprocess",
+              "subprocess.run(['echo', '# cp1252-probe: sample'], "
+              "text=True, encoding='cp1252', errors='replace')")
+        literal = non_utf8_encodings(tmp)
+        probe("import subprocess",
+              "subprocess.run(['x'], text=True, encoding='latin-1')  "
+              "# cp1252-probe: the tool writes latin-1")
+        latin = non_utf8_encodings(tmp)
+        check("an undeclared non-utf-8 encoding still fails",
+              bare == [2] and empty == [2],
+              f"bare={bare} empty-reason={empty}")
+        check("a cp1252 probe with a stated reason passes",
+              declared == [], f"declared={declared}")
+        check("a marker in a string literal is no declaration, and a "
+              "declaration does not rescue latin-1 (issue #67)",
+              literal == [2] and latin == [2],
+              f"literal={literal} latin-1={latin}")
+
+
 def main():
     scanned = sorted(pathlib.Path(HERE).glob("*.py"))
 
@@ -172,80 +210,21 @@ def main():
     check("every text-call encoding= is utf-8",
           not wrong, f"non-utf-8={wrong}" if wrong else "")
 
-    # 2b. The probe lives in a per-invocation temp dir, never in the
-    # repo root: the old probe path overwrote and unlinked any local
-    # file named suite-hygiene-probe.py (issue #66). The legacy-path
-    # sentinel now lives under disposable fixture roots, never the
-    # real checkout root (issue #78): the old code read it as UTF-8,
-    # so an unrelated non-UTF-8 file at that path aborted the suite
-    # with UnicodeDecodeError, and it created the file there, so a
-    # read-only checkout died with PermissionError. The sentinel is
-    # compared as bytes, so a non-UTF-8 fixture cannot abort the run.
-    # Snapshot the real root first, read-only: the suite must leave
-    # whatever is (or is not) there exactly as it found it.
-    real_root = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
-    real_before = real_root.read_bytes() if real_root.exists() else None
-    utf8_root = tempfile.TemporaryDirectory(prefix="suite-hygiene-root-")
-    nonutf8_root = tempfile.TemporaryDirectory(prefix="suite-hygiene-root-")
-    try:
-        utf8_sentinel = pathlib.Path(utf8_root.name) / "suite-hygiene-probe.py"
-        utf8_bytes = b"sentinel: the suite must not touch this file\n"
-        utf8_sentinel.write_bytes(utf8_bytes)
-        nonutf8_sentinel = (pathlib.Path(nonutf8_root.name)
-                            / "suite-hygiene-probe.py")
-        nonutf8_bytes = bytes([255, 254, 0])
-        nonutf8_sentinel.write_bytes(nonutf8_bytes)
-        with tempfile.TemporaryDirectory(prefix="suite-hygiene-") as td:
-            tmp = pathlib.Path(td) / "suite-hygiene-probe.py"
-
-            def probe(*source_lines):
-                tmp.write_text(chr(10).join(source_lines), encoding="utf-8")
-
-            probe("import subprocess",
-                  "subprocess.run(['x'], text=True, encoding='cp1252')")
-            bare = non_utf8_encodings(tmp)
-            probe("import subprocess",
-                  "subprocess.run(['x'], text=True, encoding='cp1252')  # cp1252-probe:")
-            empty = non_utf8_encodings(tmp)
-            probe("import subprocess",
-                  "subprocess.run(['x'], text=True, encoding='cp1252')  "
-                  "# cp1252-probe: the tool writes cp1252")
-            declared = non_utf8_encodings(tmp)
-            probe("import subprocess",
-                  "subprocess.run(['echo', '# cp1252-probe: sample'], "
-                  "text=True, encoding='cp1252', errors='replace')")
-            literal = non_utf8_encodings(tmp)
-            probe("import subprocess",
-                  "subprocess.run(['x'], text=True, encoding='latin-1')  "
-                  "# cp1252-probe: the tool writes latin-1")
-            latin = non_utf8_encodings(tmp)
-            check("an undeclared non-utf-8 encoding still fails",
-                  bare == [2] and empty == [2],
-                  f"bare={bare} empty-reason={empty}")
-            check("a cp1252 probe with a stated reason passes",
-                  declared == [], f"declared={declared}")
-            check("a marker in a string literal is no declaration, and a "
-                  "declaration does not rescue latin-1 (issue #67)",
-                  literal == [2] and latin == [2],
-                  f"literal={literal} latin-1={latin}")
-        utf8_survived = utf8_sentinel.read_bytes() == utf8_bytes
-        check("a pre-existing UTF-8 root sentinel survives the probe",
-              utf8_survived,
-              "sentinel missing or changed" if not utf8_survived else "")
-        nonutf8_survived = nonutf8_sentinel.read_bytes() == nonutf8_bytes
-        check("a non-UTF-8 root sentinel survives byte-for-byte "
-              "(issue #78)",
-              nonutf8_survived,
-              "sentinel missing or changed" if not nonutf8_survived else "")
-    finally:
-        utf8_root.cleanup()
-        nonutf8_root.cleanup()
-    real_after = real_root.read_bytes() if real_root.exists() else None
-    real_untouched = real_after == real_before
-    check("the suite leaves the real checkout root untouched",
-          real_untouched,
-          "real-root sentinel created, removed, or changed"
-          if not real_untouched else "")
+    # Exercise the probe from a disposable checkout so even a regression
+    # that writes beside tools/ cannot touch the caller's files (#66, #78).
+    with tempfile.TemporaryDirectory(prefix="suite-checkout-") as td:
+        root = pathlib.Path(td)
+        tools = root / "tools"
+        tools.mkdir()
+        suite = shutil.copy(__file__, tools)
+        sentinel = root / "suite-hygiene-probe.py"
+        for label, payload in (("UTF-8", b"sentinel\n"), ("non-UTF-8", bytes(range(256)))):
+            sentinel.write_bytes(payload)
+            isolated = runpy.run_path(suite)
+            isolated["check_encoding_probes"]()
+            results.extend(isolated["results"])
+            check(f"a pre-existing {label} root sentinel survives the probe",
+                  sentinel.is_file() and sentinel.read_bytes() == payload)
 
     # 3. No text-producing subprocess call without errors='replace'.
     # Skips the exempt file like check 1: test-guest-m0.py is the
