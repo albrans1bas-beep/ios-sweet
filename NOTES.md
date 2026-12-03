@@ -1,5 +1,10 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+The two restricted-stdout launcher checks (#73) now run in
+`tools/test_sweet_qemu_stdout.py` so the Windows sweep can report them
+independently of the #9 launcher fixture failure. Linux passed both cases
+and all 23 remaining launcher checks.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
