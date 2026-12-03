@@ -236,6 +236,25 @@ def qmp(sock_path, *cmds, pmemsaves=()):
     return out
 
 
+def _print_safe(text):
+    """Print a startup diagnostic without ever failing the launch.
+
+    The QEMU version banner or install path can hold characters the
+    stdout stream cannot encode (issue #73: a CP1252 banner decoded
+    with errors='replace' leaves U+FFFD, which a CP1252 stdout
+    rejects; an accented install path does the same under ASCII
+    stdout). The diagnostic is informational — the comment above it
+    says never to fail the launch on it — so on UnicodeEncodeError
+    re-print with backslashreplace against the stream's own encoding:
+    the line always lands, as escapes, and the launch proceeds.
+    """
+    try:
+        print(text, flush=True)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+        print(text.encode(enc, 'backslashreplace').decode(enc), flush=True)
+
+
 def _hmp_quote(path):
     """Quote a path for QEMU's HMP parser (issue #12).
 
@@ -743,8 +762,8 @@ def main():
                   if _ver.stdout else '(no output)')
     except (OSError, subprocess.SubprocessError):
         _first = '(could not run --version)'
-    print(f'qemu: {qemu} ({_first})', flush=True)
-    print(f'display: {" ".join(display_args)}', flush=True)
+    _print_safe(f'qemu: {qemu} ({_first})')
+    _print_safe(f'display: {" ".join(display_args)}')
     cmd += display_args + [
            '-nodefaults', '-serial', f'file:{q_out}/serial.txt', '-qmp', mon_arg,
            # -d int is gone on purpose (issue #7): it logs every IRQ
