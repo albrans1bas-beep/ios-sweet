@@ -98,6 +98,18 @@ def child_text_encoding(env):
     return locale.getpreferredencoding(False) or 'utf-8'
 
 
+def as_stderr_renders(text, env):
+    """How a path appears in the child's text stderr.
+
+    Python writes sys.stderr with errors='backslashreplace', so a path holding
+    characters the console code page cannot represent arrives as \u062a-style
+    escapes rather than the characters themselves. Comparing the raw path against
+    that stream can only fail (issue #24: a non-Western temp directory).
+    """
+    enc = child_text_encoding(env)
+    return text.encode(enc, 'backslashreplace').decode(enc)
+
+
 def run_cli(args, env=None, cwd=None):
     """Run the tool; return a CompletedProcess with str stdout/stderr.
 
@@ -189,7 +201,8 @@ def main():
         check('file output writes the reconstructed text',
               r.returncode == 0 and text == '456789AB', repr(text))
         check('file output reports bytes, offset and total on stderr',
-              r.stderr.strip() == f'{out}: 8 bytes from ring offset 4 (total 12)',
+              r.stderr.strip() == as_stderr_renders(
+                  f'{out}: 8 bytes from ring offset 4 (total 12)', os.environ),
               r.stderr.strip())
 
         # 10: file output overwrites
@@ -307,7 +320,9 @@ def main():
             text = f.read()
         check('file output to a non-ASCII path reports the path under cp1252',
               r.returncode == 0 and text == '456789AB'
-              and r.stderr.strip() == f'{out_rel}: 8 bytes from ring offset 4 (total 12)',
+              and r.stderr.strip() == as_stderr_renders(
+                  f'{out_rel}: 8 bytes from ring offset 4 (total 12)',
+                  {**os.environ, 'PYTHONIOENCODING': 'cp1252'}),
               r.stderr.strip())
 
         # 25: a handler-only PYTHONIOENCODING (':replace', no codec
@@ -325,7 +340,9 @@ def main():
             text = f.read()
         check('a handler-only PYTHONIOENCODING still decodes the status line',
               r.returncode == 0 and text == '456789AB'
-              and r.stderr.strip() == f'{out25}: 8 bytes from ring offset 4 (total 12)',
+              and r.stderr.strip() == as_stderr_renders(
+                  f'{out25}: 8 bytes from ring offset 4 (total 12)',
+                  {**os.environ, 'PYTHONIOENCODING': ':replace'}),
               r.stderr.strip())
 
         # 26: the #24 repro shape, pinned: the child runs under a
