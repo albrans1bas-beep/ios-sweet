@@ -20,6 +20,10 @@ number behind it. These checks pin the sampler so the figure means something:
        are flushed, not lost with the process;
  12    SIGTERM before the second sample is exit 2 (unmeasured), but the one
        reading taken is still flushed to the jsonl file.
+       Both signal checks wait for the rows they need to be flushed before
+       signalling (issue #62): a fixed sleep after spawn assumes the child
+       is already running, and a slow launch fails the suite before the
+       handler is even installed.
  13    growth after a reset is measured from the reset, not from the start
        (issue #54): a 2 MiB log truncated to 1024 bytes and then grown by
        1 MiB reports a positive mean of about the post-reset growth, never
@@ -181,7 +185,47 @@ def main():
     # On Windows SIGTERM cannot be trapped (TerminateProcess), so there the
     # check only pins the flushed jsonl rows; the graceful summary is a
     # POSIX property and is asserted there.
-    def stop_early(interval, samples, wait_before_kill):
+    #
+    # The signal is sent only after the jsonl file holds the rows the
+    # check needs (issue #62). A fixed sleep after spawn assumes the child
+    # is already running; a slow launch -- 450 ms of startup latency --
+    # used to kill it before its first reading and fail both checks with
+    # zero rows. The wait is bounded, and a child that dies before it
+    # flushes is reported as a premature exit, not silently signalled.
+    def read_rows(path):
+        rows = []
+        try:
+            with open(path, encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:
+                        pass  # a row caught mid-flush; the next poll sees it whole
+        except OSError:
+            pass
+        return rows
+
+    def wait_for_rows(jsonl, count, proc, timeout=15):
+        """Poll `jsonl` until it holds `count` complete rows.
+
+        Returns (rows, status) with status 'ready' when the rows are
+        there, 'exited' when the child died first, or 'timeout' when the
+        bound ran out. Never signals a child that is not ready yet.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            rows = read_rows(jsonl)
+            if len(rows) >= count:
+                return rows, 'ready'
+            if proc.poll() is not None:
+                return rows, 'exited'
+            time.sleep(0.05)
+        return read_rows(jsonl), 'timeout'
+
+    def stop_early(interval, samples, rows_before_kill):
         tmp = tempfile.mkdtemp(prefix='growth-stop-')
         log = os.path.join(tmp, 'qemu.log')
         jsonl = os.path.join(tmp, 'growth.jsonl')
@@ -195,38 +239,47 @@ def main():
                 [sys.executable, TOOL, '--log', log, '--interval', str(interval),
                  '--samples', str(samples), '--jsonl', jsonl],
                 stdout=outf, stderr=subprocess.STDOUT, env=env)
-            time.sleep(wait_before_kill)
-            proc.send_signal(signal.SIGTERM)
+            rows, status = wait_for_rows(jsonl, rows_before_kill, proc)
+            if status == 'ready' and proc.poll() is None:
+                try:
+                    proc.send_signal(signal.SIGTERM)
+                except ProcessLookupError:
+                    status = 'exited'
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-        rows = [json.loads(l) for l in open(jsonl, encoding='utf-8')
-                if l.strip()] if os.path.exists(jsonl) else []
-        return proc.returncode, open(out, encoding='utf-8', errors='replace').read(), rows
+        rows = read_rows(jsonl)
+        return (proc.returncode,
+                open(out, encoding='utf-8', errors='replace').read(),
+                rows, status)
 
-    rc, out, rows = stop_early(0.1, 90, 0.35)
+    rc, out, rows, status = stop_early(0.1, 90, 2)
     s = summary(out)
     if sys.platform == 'win32':
         check('SIGTERM mid-run leaves its readings flushed to the jsonl file',
-              len(rows) >= 2, f'{len(rows)} rows, rc={rc}')
+              status == 'ready' and len(rows) >= 2,
+              f'{len(rows)} rows, rc={rc}, wait={status}')
     else:
         check('SIGTERM mid-run still prints a verdict from the readings taken',
-              rc == 0 and s.startswith('LOG_GROWTH=') and 'samples=' in s
+              status == 'ready' and rc == 0 and s.startswith('LOG_GROWTH=')
+              and 'samples=' in s
               and int(s.split('samples=')[1].split()[0]) >= 2
               and len(rows) >= 2,
-              f'rc={rc} {s} {len(rows)} rows')
+              f'rc={rc} {s} {len(rows)} rows, wait={status}')
 
-    rc, out, rows = stop_early(30, 90, 0.2)
+    rc, out, rows, status = stop_early(30, 90, 1)
     s = summary(out)
     if sys.platform == 'win32':
         check('SIGTERM before the second sample still flushes the first reading',
-              len(rows) == 1, f'{len(rows)} rows, rc={rc}')
+              status == 'ready' and len(rows) == 1,
+              f'{len(rows)} rows, rc={rc}, wait={status}')
     else:
         check('SIGTERM before the second sample is exit 2, unmeasured',
-              rc == 2 and s == 'LOG_GROWTH=unknown' and len(rows) == 1,
-              f'rc={rc} {s} {len(rows)} rows')
+              status == 'ready' and rc == 2 and s == 'LOG_GROWTH=unknown'
+              and len(rows) == 1,
+              f'rc={rc} {s} {len(rows)} rows, wait={status}')
 
     # 13: a reset followed by growth (issue #54) -- the mean must be the
     # growth after the reset, not end-minus-start across it. 2 MiB,
