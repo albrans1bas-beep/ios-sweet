@@ -185,14 +185,14 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  FreeMB, TotalMB: Integer;
+  FreeMB, TotalMB: Cardinal;
   DataDrive: String;
 begin
   Result := True;
   { Disk budget first: refuse plainly, naming the number, before any
     file is copied. }
   DataDrive := ExtractFileDrive(ExpandConstant('{localappdata}'));
-  if GetSpaceOnDisk(DataDrive + '\', FreeMB, TotalMB) then
+  if GetSpaceOnDisk(DataDrive + '\', True, FreeMB, TotalMB) then
   begin
     if FreeMB < MinFreeMB then
     begin
