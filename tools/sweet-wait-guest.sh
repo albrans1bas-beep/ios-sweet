@@ -136,15 +136,20 @@ to_decimal() {
   # as octal and errors "value too great for base", so remaining()
   # printed nothing and the post-probe deadline check fell through --
   # the script snapshotted a ready panel after the budget was spent.
-  # The same trap hides in --start/--poll/--settle arithmetic and in
-  # the Python literal in_band() builds from --lo/--hi, so every
-  # numeric option goes through here, at the only place values enter.
+  # All four whole-second options pass through here.
   case "$2" in
     ''|*[!0-9]*)
       echo "sweet-wait-guest: $1 needs a whole number, got '$2'" >&2
       usage ;;
   esac
   DECIMAL=$((10#$2))
+}
+
+validate_percentage() {
+  if ! [[ $2 =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]]; then
+    echo "sweet-wait-guest: $1 needs a decimal percentage, got '$2'" >&2
+    usage
+  fi
 }
 
 while [ $# -gt 0 ]; do
@@ -155,8 +160,8 @@ while [ $# -gt 0 ]; do
     --start) require_value "$1" "$#"; to_decimal "$1" "$2"; START="$DECIMAL"; shift 2 ;;
     --poll) require_value "$1" "$#"; to_decimal "$1" "$2"; POLL="$DECIMAL"; shift 2 ;;
     --settle) require_value "$1" "$#"; to_decimal "$1" "$2"; SETTLE="$DECIMAL"; shift 2 ;;
-    --lo) require_value "$1" "$#"; to_decimal "$1" "$2"; LO="$DECIMAL"; shift 2 ;;
-    --hi) require_value "$1" "$#"; to_decimal "$1" "$2"; HI="$DECIMAL"; shift 2 ;;
+    --lo) require_value "$1" "$#"; validate_percentage "$1" "$2"; LO="$2"; shift 2 ;;
+    --hi) require_value "$1" "$#"; validate_percentage "$1" "$2"; HI="$2"; shift 2 ;;
     --snap-cmd) require_value "$1" "$#"; SNAP_CMD="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "sweet-wait-guest: unknown argument $1" >&2; usage ;;
@@ -173,7 +178,7 @@ probe_lit() {
 
 in_band() {
   # $1 = lit value; 0 when inside [LO, HI].
-  "$PYTHON" -c "import sys; v=float('$1'); sys.exit(0 if $LO <= v <= $HI else 1)" 2>/dev/null
+  "$PYTHON" -c 'import sys; lo, v, hi = map(float, sys.argv[1:]); sys.exit(0 if lo <= v <= hi else 1)' "$LO" "$1" "$HI" 2>/dev/null
 }
 
 save_snapshot() {

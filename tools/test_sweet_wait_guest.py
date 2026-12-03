@@ -506,6 +506,12 @@ def main():
           and 'needs a whole number' in (r.stderr or ''),
           f'rc={r.returncode} err={(r.stderr or "").strip()!r}')
 
+    for flag in ('--lo', '--hi'):
+        tmp = sandbox([30.5], '')
+        r, log = run(tmp, '--deadline', '5', '--start', '0', flag, '030.5')
+        check(f'{flag} accepts a fractional boundary',
+              r.returncode == 0 and snaps(log) == 1, f'rc={r.returncode}')
+
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1
