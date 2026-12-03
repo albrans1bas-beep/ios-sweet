@@ -435,7 +435,7 @@ jobs:
         run: python3 tools/test_sweet_local_build_image.py
       - name: Image builder guard tests (16 checks, fake dmgs, no guest)
         run: python3 tools/test_sweet_mkiosroot.py
-      - name: ADT tool tests (28 checks, fake trees + fake IM4P, no guest)
+      - name: ADT tool tests (29 checks, fake trees + fake IM4P, no guest)
         run: python3 tools/test_sweet_adt.py
       - name: Guest probe tests (23 checks, static checks only, no guest)
         run: python3 tools/test_sweet_mgprobe.py
