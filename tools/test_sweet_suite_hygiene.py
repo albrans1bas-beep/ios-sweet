@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Suite-hygiene checks for tools/ (issues #15, #17, #23, #24, #26, #29).
+"""Suite-hygiene checks for tools/ (issues #15, #17, #23, #24, #26, #29,
+#66, #67, #78).
 
 The rule: every subprocess call in tools/ that produces text passes
 encoding='utf-8', errors='replace'. Without it, text=True decodes the
@@ -27,6 +28,7 @@ import ast
 import io
 import os
 import pathlib
+import tempfile
 import tokenize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -172,18 +174,27 @@ def main():
 
     # 2b. The probe lives in a per-invocation temp dir, never in the
     # repo root: the old probe path overwrote and unlinked any local
-    # file named suite-hygiene-probe.py (issue #66). A sentinel at the
-    # old path must survive the run, whether it was already there or
-    # this check put it there.
-    import tempfile
-    sentinel = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
-    sentinel_existed = sentinel.exists()
-    sentinel_content = (sentinel.read_text(encoding="utf-8")
-                        if sentinel_existed
-                        else "sentinel: the suite must not touch this file\n")
-    if not sentinel_existed:
-        sentinel.write_text(sentinel_content, encoding="utf-8")
+    # file named suite-hygiene-probe.py (issue #66). The legacy-path
+    # sentinel now lives under disposable fixture roots, never the
+    # real checkout root (issue #78): the old code read it as UTF-8,
+    # so an unrelated non-UTF-8 file at that path aborted the suite
+    # with UnicodeDecodeError, and it created the file there, so a
+    # read-only checkout died with PermissionError. The sentinel is
+    # compared as bytes, so a non-UTF-8 fixture cannot abort the run.
+    # Snapshot the real root first, read-only: the suite must leave
+    # whatever is (or is not) there exactly as it found it.
+    real_root = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
+    real_before = real_root.read_bytes() if real_root.exists() else None
+    utf8_root = tempfile.TemporaryDirectory(prefix="suite-hygiene-root-")
+    nonutf8_root = tempfile.TemporaryDirectory(prefix="suite-hygiene-root-")
     try:
+        utf8_sentinel = pathlib.Path(utf8_root.name) / "suite-hygiene-probe.py"
+        utf8_bytes = b"sentinel: the suite must not touch this file\n"
+        utf8_sentinel.write_bytes(utf8_bytes)
+        nonutf8_sentinel = (pathlib.Path(nonutf8_root.name)
+                            / "suite-hygiene-probe.py")
+        nonutf8_bytes = bytes([255, 254, 0])
+        nonutf8_sentinel.write_bytes(nonutf8_bytes)
         with tempfile.TemporaryDirectory(prefix="suite-hygiene-") as td:
             tmp = pathlib.Path(td) / "suite-hygiene-probe.py"
 
@@ -217,13 +228,24 @@ def main():
                   "declaration does not rescue latin-1 (issue #67)",
                   literal == [2] and latin == [2],
                   f"literal={literal} latin-1={latin}")
+        utf8_survived = utf8_sentinel.read_bytes() == utf8_bytes
+        check("a pre-existing UTF-8 root sentinel survives the probe",
+              utf8_survived,
+              "sentinel missing or changed" if not utf8_survived else "")
+        nonutf8_survived = nonutf8_sentinel.read_bytes() == nonutf8_bytes
+        check("a non-UTF-8 root sentinel survives byte-for-byte "
+              "(issue #78)",
+              nonutf8_survived,
+              "sentinel missing or changed" if not nonutf8_survived else "")
     finally:
-        survived = (sentinel.exists()
-                    and sentinel.read_text(encoding="utf-8") == sentinel_content)
-        if not sentinel_existed and sentinel.exists():
-            sentinel.unlink()
-    check("a pre-existing root sentinel survives the probe",
-          survived, "sentinel missing or changed" if not survived else "")
+        utf8_root.cleanup()
+        nonutf8_root.cleanup()
+    real_after = real_root.read_bytes() if real_root.exists() else None
+    real_untouched = real_after == real_before
+    check("the suite leaves the real checkout root untouched",
+          real_untouched,
+          "real-root sentinel created, removed, or changed"
+          if not real_untouched else "")
 
     # 3. No text-producing subprocess call without errors='replace'.
     # Skips the exempt file like check 1: test-guest-m0.py is the
@@ -266,7 +288,6 @@ def main():
 
     # 7. Positive control: the real detector flags the right encoding
     # with the handler omitted (issue #41's fixture).
-    import tempfile
     fixture = ("import subprocess\n"
                "subprocess.run(['x'], capture_output=True, text=True, "
                "encoding='utf-8')\n")
