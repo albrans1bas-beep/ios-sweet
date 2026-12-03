@@ -25,6 +25,13 @@
 # script stops at the deadline plus at most one probe/gesture invocation.
 # date +%s is seconds-granular, which is fine: every duration here is whole
 # seconds, and the regression check allows a second of slack.
+#
+# The caps alone are not enough: a probe or a gesture is a blocking call, and
+# it can return after the deadline has already passed. So the budget is
+# re-checked after every blocking call (check_deadline) -- a late probe is
+# never accepted as ready, never snapshotted, and never triggers gestures.
+# A late first probe exits 3 before any gesture runs; a late second probe
+# exits 3 before its reading is accepted.
 set -u
 
 T0=$(date +%s)
@@ -39,6 +46,17 @@ sleep_capped() {
   if [ "$rem" -le 0 ]; then return 0; fi
   if [ "$secs" -gt "$rem" ]; then secs="$rem"; fi
   if [ "$secs" -gt 0 ]; then sleep "$secs"; fi
+}
+
+check_deadline() {
+  # Exit 3 when the wall-clock budget is spent. Called after every blocking
+  # call (probe, gestures): a call that returns after the deadline must not
+  # be accepted as ready and must not trigger more work (#50 follow-up).
+  if [ "$(remaining)" -le 0 ]; then
+    echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
+    echo "WAIT_GUEST=timeout"
+    exit 3
+  fi
 }
 
 # PYTHON is overridable so the suite can drive this with the interpreter
@@ -113,14 +131,11 @@ save_snapshot() {
 
 echo "wait-guest: starting at ${START}s, polling every ${POLL}s until ${DEADLINE}s (band ${LO}-${HI}%)"
 sleep_capped "$START"
-if [ "$(remaining)" -le 0 ]; then
-  echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
-  echo "WAIT_GUEST=timeout"
-  exit 3
-fi
+check_deadline
 
 while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   LIT=$(probe_lit)
+  check_deadline
   if [ -z "$LIT" ]; then
     echo "wait-guest: $(elapsed)s probe could not read the panel"
     echo "WAIT_GUEST=probe_failed"
@@ -142,11 +157,13 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" tap 562 1218 >/dev/null 2>&1 || true
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" --steps 60 --ms 45 \
       swipe 562 2380 562 400 >/dev/null 2>&1 || true
+  check_deadline
   sleep_capped "$SETTLE"
   if [ "$(remaining)" -le 0 ]; then
     break
   fi
   LIT2=$(probe_lit)
+  check_deadline
   if [ -n "$LIT2" ]; then
     echo "wait-guest: $(elapsed)s after the gesture lit ${LIT2}%"
     if in_band "$LIT2"; then
