@@ -11,7 +11,9 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
   4    it keeps polling, and prints a lit figure at every poll, when out of band;
   5    it gives up at the deadline with exit 3 rather than looping forever;
   6    a probe that cannot read the panel is exit 4, not "out of band" - an
-       unmeasured panel must never look like a slow boot;
+       unmeasured panel must never look like a slow boot. The verdict
+       comes at the deadline, after retries (#51), not on the first
+       failed read, so the check uses a short deadline.
   7    usage without --mon is exit 2 and names the option.
   8-9  a snapshot-save that exits nonzero is exit 5 with
        WAIT_GUEST=snapshot_failed, never "ready" -- in both in-band
@@ -26,6 +28,11 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        snapshot, and a late out-of-band reading starts no gestures.
        The old script snapshotted [30] and exited 0 after 1.26 s,
        and ran both gestures on [1] before exiting 3 after 3.69 s.
+  13-14 a probe that cannot read the panel is an outage, retried
+       within the deadline (#51): a valid reading followed by silence
+       is a timeout at the deadline, not probe_failed after a second,
+       and an outage followed by a readable panel recovers to ready.
+       The old script exited 4 on the first empty probe in both cases.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -56,10 +63,12 @@ def check(name, ok, detail=''):
 
 LATENCY_STUB = '''import sys
 # Prints the next scripted lit value; an empty script means "cannot read".
+# A FAIL value is a transient outage: this probe cannot read the panel,
+# but a later one may (#51).
 values = [l.strip() for l in open('values.txt') if l.strip()]
 v = values.pop(0) if values else ''
 open('values.txt', 'w').write('\\n'.join(values) + ('\\n' if values else ''))
-if not v:
+if not v or v == 'FAIL':
     sys.exit(1)
 print(f'probe: panel 1125x2436 lit {v}%')
 '''
@@ -152,12 +161,20 @@ def main():
     check('nothing is snapshotted out of band', snaps(snap_log) == 0,
           f'runs={snaps(snap_log)}')
 
-    # 6: a probe that cannot read the panel is its own failure
+    # 6: a probe that cannot read the panel is its own failure. The
+    # verdict comes at the deadline, after retries (#51), so this uses
+    # a short deadline and bounds the elapsed time: the old script
+    # exited 4 at once, the new one polls to the deadline first. The
+    # lower bound allows for `date +%s` granularity, which can end a
+    # 3 s deadline after ~2 s of real time.
     tmp = sandbox([], '')
-    r, _ = run(tmp, '--deadline', '60', '--start', '0')
+    t0 = time.monotonic()
+    r, _ = run(tmp, '--deadline', '3', '--start', '0', '--poll', '1')
+    elapsed = time.monotonic() - t0
     check('an unreadable panel is exit 4, not "out of band"',
-          r.returncode == 4 and 'WAIT_GUEST=probe_failed' in r.stdout,
-          f'rc={r.returncode}')
+          r.returncode == 4 and 'WAIT_GUEST=probe_failed' in r.stdout
+          and 1.8 <= elapsed < 6.0,
+          f'rc={r.returncode} elapsed={elapsed:.2f}s')
 
     # 7: usage
     r = subprocess.run([BASH, str(SCRIPT)], capture_output=True, text=True,
@@ -222,6 +239,31 @@ def main():
           and gestures(tmp) == 0 and snaps(snap_log) == 0
           and 2.0 <= elapsed < 4.0,
           f'rc={r.returncode} gestures={gestures(tmp)} elapsed={elapsed:.2f}s')
+
+    # 13-14: a failed probe is an outage, retried within the deadline
+    # (#51). 13 is the issue's repro, shortened: one valid reading
+    # (1%) and then silence, --deadline 3 --poll 1. The old script
+    # exited 4 after ~1 s; the new one keeps polling and times out
+    # at the deadline, because the panel was readable once.
+    tmp = sandbox([1], '')
+    t0 = time.monotonic()
+    r, snap_log = run(tmp, '--deadline', '3', '--start', '0', '--poll', '1')
+    elapsed = time.monotonic() - t0
+    check('a valid reading followed by silence is a timeout, not probe_failed',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+          and 'WAIT_GUEST=probe_failed' not in r.stdout
+          and 'retrying' in r.stdout and snaps(snap_log) == 0
+          and 1.8 <= elapsed < 6.0,
+          f'rc={r.returncode} elapsed={elapsed:.2f}s')
+    # 14: the outage clears and the next reading is in band -- the run
+    # recovers to ready instead of aborting on the failed probe. The
+    # old script exited 4 on the first FAIL without ever seeing the 30.
+    tmp = sandbox(['FAIL', 30], '')
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0')
+    check('an outage followed by a readable panel recovers to ready',
+          r.returncode == 0 and 'WAIT_GUEST=ready lit=30%' in r.stdout
+          and 'retrying' in r.stdout and snaps(snap_log) == 1,
+          f'rc={r.returncode} snaps={snaps(snap_log)}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
