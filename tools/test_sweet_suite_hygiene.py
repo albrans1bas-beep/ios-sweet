@@ -74,7 +74,7 @@ def is_text_call(node):
 
 def text_calls_without_encoding(path):
     """Line numbers of text-producing subprocess calls with no encoding=."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     bad = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -152,12 +152,27 @@ def non_utf8_encodings(path):
     interior line of a multi-line call (the encoding= line of
     test_sweet_package_licenses.py), and that shape still counts.
     """
-    src = path.read_text(encoding="utf-8")
+    src = path.read_text(encoding="utf-8", errors="replace")
     tree = ast.parse(src)
     comments = declaration_comments(src)
-    declarations = [(ln, cc, text) for (ln, cc, text) in comments
-                    if PROBE_MARKER in text
-                    and text.split(PROBE_MARKER, 1)[1].strip()]
+
+    def declared_codec(text):
+        """The codec a real comment declares, or None.
+
+        '# <codec>-probe: <why>' - the codec has to be the one the call
+        actually uses, not the string 'cp1252' (issue #67). The old test was
+        `PROBE_MARKER in text`, so a correctly declared cp932 call was still
+        flagged and a cp1252 marker silently permitted anything.
+        """
+        body = text.lstrip("#").strip()
+        if "-probe:" not in body:
+            return None
+        codec, _, why = body.partition("-probe:")
+        codec, why = codec.strip(), why.strip()
+        return codec if codec and why else None
+
+    declarations = [(ln, cc, declared_codec(text)) for (ln, cc, text) in comments
+                    if declared_codec(text)]
     calls = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -179,13 +194,19 @@ def non_utf8_encodings(path):
         value = kw["encoding"]
         if isinstance(value, ast.Constant) and value.value == "utf-8":
             continue
-        # The probe exception is for the literal cp1252 codec only.
-        if not (isinstance(value, ast.Constant) and value.value == "cp1252"):
+        # The probe exception requires a declaration naming this call's own
+        # codec (issue #67): hardcoding cp1252 here meant a correctly declared
+        # cp932 probe could never pass, and '# cp1252-probe:' silently permitted
+        # the string "cp1252" in an argument.
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
             bad.append(node.lineno)
             continue
+        wanted = value.value
         start, end = span(node)
         declared = False
-        for (ln, cc, _text) in declarations:
+        for (ln, cc, codec) in declarations:
+            if codec != wanted:
+                continue
             pos = (ln, cc)
             inside = start <= pos <= end
             trailing = end <= pos and ln == end[0]
@@ -218,7 +239,7 @@ def text_calls_without_errors(path):
     UnicodeDecodeError on an invalid byte, so the handler is part of
     the rule, not optional polish (issue #41).
     """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     bad = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
