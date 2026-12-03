@@ -339,7 +339,7 @@ jobs:
         run: python3 tools/test_qemu_settings.py
       - name: Runner UI tests (236 checks, window tests under xvfb)
         run: xvfb-run -a python3 tools/test_sweet_runner_ui.py
-      - name: Guest bridge tests (67 checks, incl. real sweetbridge.c build)
+      - name: Guest bridge tests (68 checks, incl. real sweetbridge.c build)
         run: python3 tools/test_sweetctl_bridge.py
       - name: IDL generator tests (73 checks, incl. compile + run of generated stubs)
         run: python3 tools/test_sweet_idl.py
