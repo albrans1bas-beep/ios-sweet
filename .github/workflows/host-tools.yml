@@ -383,7 +383,7 @@ jobs:
         run: python3 tools/test_sweet_crash.py
       - name: Progress tool tests (49 checks, fake PROGRESS.md files, no guest)
         run: python3 tools/test_sweet_progress.py
-      - name: Rollback tests (24 checks, fake qemu-img, no guest)
+      - name: Rollback tests (25 checks, fake qemu-img, no guest)
         run: python3 tools/test_sweet_rollback.py
       - name: Image fetch tests (22 checks, stubbed gh + transfer, no guest)
         run: python3 tools/test_sweet_image.py
