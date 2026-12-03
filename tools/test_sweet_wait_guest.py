@@ -13,6 +13,10 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
   6    a probe that cannot read the panel is exit 4, not "out of band" - an
        unmeasured panel must never look like a slow boot;
   7    usage without --mon is exit 2 and names the option.
+  8-9  a snapshot-save that exits nonzero is exit 5 with
+       WAIT_GUEST=snapshot_failed, never "ready" -- in both in-band
+       branches (#49). rootfs.yml writes SNAPSHOT_TAKEN=1 on exit 0,
+       so a lying ready would publish a snapshot that was never saved.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -133,6 +137,22 @@ def main():
                        encoding='utf-8', errors='replace', timeout=60)
     check('no --mon is exit 2 and names the option',
           r.returncode == 2 and '--mon' in (r.stderr or ''), f'rc={r.returncode}')
+
+    # 8-9: a failing snapshot-save is its own failure, in both branches (#49)
+    tmp = sandbox([30], '')
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0',
+                      '--snap-cmd', 'false', snap=False)
+    check('a failed save on the first in-band reading is exit 5, not ready',
+          r.returncode == 5 and 'WAIT_GUEST=snapshot_failed' in r.stdout
+          and 'WAIT_GUEST=ready' not in r.stdout,
+          f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
+    tmp = sandbox([1, 30], '')
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0',
+                      '--snap-cmd', 'false', snap=False)
+    check('a failed save after the gesture is exit 5, not ready',
+          r.returncode == 5 and 'WAIT_GUEST=snapshot_failed' in r.stdout
+          and 'WAIT_GUEST=ready' not in r.stdout,
+          f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
