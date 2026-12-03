@@ -112,6 +112,19 @@ def fail(message, code):
     return code
 
 
+def printable_path(path):
+    """Render a path so printing it never raises on a narrow stdout.
+
+    A Unicode destination (e.g. .../漢字) under a cp1252 stdout used to
+    crash the final summary with UnicodeEncodeError after all six files
+    were written (issue #33). Escaping to stdout's own encoding keeps
+    the path visible — as \\uXXXX escapes under cp1252, as the real
+    characters under UTF-8 — instead of dropping it.
+    """
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return os.fspath(path).encode(encoding, "backslashreplace").decode(encoding)
+
+
 def main(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
@@ -173,7 +186,7 @@ def main(argv=None):
             f.write(staged[name])
         digest = hashlib.sha256(staged[name]).hexdigest()
         print(f"staged {name} sha256:{digest}")
-    print(f"6 files in {args.out}")
+    print(f"6 files in {printable_path(args.out)}")
     return 0
 
 
