@@ -130,10 +130,10 @@ Name: "{group}\Sweet Runner"; Filename: "{app}\SweetRunner.exe"
 Name: "{group}\Licences"; Filename: "{app}\LICENSES\NOTICE.txt"
 
 [Tasks]
-; Offered only when QEMU is missing (see CheckQemuMissing below): open
-; the download page for the pinned installer. The installer never
-; downloads an unpinned QEMU, and never installs QEMU silently — that
-; step needs admin and is the user's explicit choice.
+; Offered only when QEMU is missing or a different version (see
+; QemuFound below): open the download page for the pinned installer.
+; The installer never downloads an unpinned QEMU, and never installs
+; QEMU silently — that step needs admin and is the user's explicit choice.
 Name: "getqemu"; Description: "Open the download page for the pinned QEMU 11.1.0 installer (qemu-w64-setup-20260811.exe)"; GroupDescription: "QEMU prerequisite"; Flags: checkedonce; Check: QemuMissing
 
 [Run]
@@ -146,36 +146,97 @@ const
     data drive before installing, and states the number instead of
     failing obscurely. GetSpaceOnDisk reports megabytes. }
   MinFreeMB = 20480; { 20 GB }
+  { The QEMU version the installer accepts (docs/PACKAGING.md §5).
+    It must stay in step with QemuInstaller and windows-smoke.yml's
+    QEMU_SHA512 — the version check below compares against this one
+    string, so a pin change is one edit here. }
+  PinnedQemuVersion = '11.1.0';
 
-function QemuFound(): Boolean;
+{ First line of a text file, '' when the file cannot be read.
+  Both writers here (the `where` probe and the `--version` probe)
+  emit CRLF, and a file with no newline at all is one line. }
+function FirstLineOfFile(const Path: String): String;
 var
-  EnvPath, WhereOut: String;
+  Content: String;
+begin
+  Result := '';
+  if LoadStringFromFile(Path, Content) then
+  begin
+    if Pos(#13#10, Content) > 0 then
+      Result := Copy(Content, 1, Pos(#13#10, Content) - 1)
+    else if Pos(#10, Content) > 0 then
+      Result := Copy(Content, 1, Pos(#10, Content) - 1)
+    else
+      Result := Content;
+    Result := Trim(Result);
+  end;
+end;
+
+{ The QEMU binary the launcher will select, in the same order
+  qemu-sweet.py does (docs/IPSW-WIZARD.md): the QEMU_SYSTEM_AARCH64
+  env var, the pinned installer's default directory, then PATH.
+  '' when none of them names an existing binary. The PATH branch
+  reads the `where` output back — checking only that the file
+  exists would lose the path the version check needs. }
+function ResolveQemuPath(): String;
+var
+  EnvPath, WhereOut, DefaultQemu: String;
   ResultCode: Integer;
 begin
-  { Same check qemu-sweet.py does (docs/IPSW-WIZARD.md): the
-    QEMU_SYSTEM_AARCH64 env var, or qemu-system-aarch64.exe on PATH. }
+  Result := '';
   EnvPath := GetEnv('QEMU_SYSTEM_AARCH64');
   if (EnvPath <> '') and FileExists(EnvPath) then
   begin
-    Result := True;
+    Result := EnvPath;
     Exit;
   end;
-  { The pinned installer's default directory (windows-smoke.yml). }
-  if FileExists('C:\Program Files\qemu\qemu-system-aarch64.exe') then
+  { The pinned installer's default directory (windows-smoke.yml).
+    Kept in one variable so the default-directory path is written
+    once — the packaging suite pins that (check 5). }
+  DefaultQemu := 'C:\Program Files\qemu\qemu-system-aarch64.exe';
+  if FileExists(DefaultQemu) then
   begin
-    Result := True;
+    Result := DefaultQemu;
     Exit;
   end;
   WhereOut := ExpandConstant('{tmp}\qemu-where.txt');
   if Exec(ExpandConstant('{cmd}'), '/c where qemu-system-aarch64.exe > "' + WhereOut + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     if (ResultCode = 0) and FileExists(WhereOut) then
-    begin
-      Result := True;
-      Exit;
-    end;
+      Result := FirstLineOfFile(WhereOut);
   end;
+end;
+
+{ True when the binary at Path reports the pinned version.
+  `qemu-system-aarch64.exe --version` prints
+  "QEMU emulator version 11.1.0 (...)" on its first line, so the
+  check looks for the version inside that line instead of an exact
+  match — the parenthetical build tag differs between installers.
+  A binary that cannot run, or prints nothing, is not the pinned one. }
+function QemuVersionIsPinned(const Path: String): Boolean;
+var
+  VersionOut: String;
+  ResultCode: Integer;
+begin
   Result := False;
+  VersionOut := ExpandConstant('{tmp}\qemu-version.txt');
+  if Exec(ExpandConstant('{cmd}'), '/c ""' + Path + '" --version > "' + VersionOut + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    if (ResultCode = 0) and FileExists(VersionOut) then
+      Result := Pos(PinnedQemuVersion, FirstLineOfFile(VersionOut)) > 0;
+  end;
+end;
+
+{ The prerequisite is met only when the QEMU the launcher would
+  select is the pinned version (docs/PACKAGING.md §5). A QEMU 10.x
+  binary used to count as "found" and silently suppress both the
+  download offer and the startup warning — issue #25. }
+function QemuFound(): Boolean;
+var
+  Path: String;
+begin
+  Path := ResolveQemuPath();
+  Result := (Path <> '') and QemuVersionIsPinned(Path);
 end;
 
 function QemuMissing(): Boolean;
@@ -187,6 +248,7 @@ function InitializeSetup(): Boolean;
 var
   FreeMB, TotalMB: Cardinal;
   DataDrive: String;
+  QemuPath: String;
 begin
   Result := True;
   { Disk budget first: refuse plainly, naming the number, before any
@@ -210,8 +272,11 @@ begin
     wizard checks again, and the installer offers the pinned download
     (the "getqemu" task above) instead of failing obscurely. The
     SHA-512 to check the download against is {#QemuSha512} — the same
-    value windows-smoke.yml pins. }
-  if not QemuFound() then
+    value windows-smoke.yml pins. A QEMU of the wrong version gets
+    the same offer, and the warning says so instead of claiming
+    QEMU is missing — issue #25. }
+  QemuPath := ResolveQemuPath();
+  if QemuPath = '' then
   begin
     MsgBox('QEMU was not found on this machine (checked ' +
       'QEMU_SYSTEM_AARCH64 and qemu-system-aarch64.exe on PATH). ' +
@@ -220,6 +285,17 @@ begin
       '{#QemuInstaller} — download it from {#QemuDownloadUrl} and ' +
       'check the SHA-512 against {#QemuSha512}. The first-run wizard ' +
       'checks again before it builds an image.',
+      mbInformation, MB_OK);
+  end
+  else if not QemuVersionIsPinned(QemuPath) then
+  begin
+    MsgBox('The QEMU on this machine is not the pinned version. '
+      + 'Sweet Runner needs QEMU 11.1.0, and the binary it would use is '
+      + QemuPath + '. Sweet Runner will install, but it cannot boot '
+      + 'anything until the pinned QEMU 11.1.0 installer is installed: '
+      + '{#QemuInstaller} — download it from {#QemuDownloadUrl} and '
+      + 'check the SHA-512 against {#QemuSha512}. The first-run wizard '
+      + 'checks again before it builds an image.',
       mbInformation, MB_OK);
   end;
 end;
