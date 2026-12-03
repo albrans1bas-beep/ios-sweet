@@ -35,6 +35,9 @@ import sys
 import tempfile
 import zipfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-log-bundle.py')
 
@@ -76,7 +79,7 @@ def run_tool(rundir, out_name='log-bundle.zip'):
     out_path = os.path.join(tempfile.mkdtemp(), out_name)
     r = subprocess.run([sys.executable, TOOL, '--rundir', rundir,
                         '--out', out_path],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     return r.returncode, r.stdout, r.stderr, out_path
 
 
@@ -295,7 +298,7 @@ def main():
 
     # 20. --help exits 0
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     check('--help exits 0', r.returncode == 0 and 'rundir' in r.stdout,
           f'rc={r.returncode}')
 
@@ -305,11 +308,11 @@ def main():
     out_dir = tempfile.mkdtemp()
     out_path = os.path.join(out_dir, 'log-bundle.zip')
     r1 = subprocess.run([sys.executable, TOOL, '--rundir', rundir,
-                         '--out', out_path], capture_output=True, text=True)
+                         '--out', out_path], capture_output=True, text=True, encoding='utf-8', errors='replace')
     with open(os.path.join(rundir, 'qemu.log'), 'wb') as f:
         f.write(b'second\n')
     r2 = subprocess.run([sys.executable, TOOL, '--rundir', rundir,
-                         '--out', out_path], capture_output=True, text=True)
+                         '--out', out_path], capture_output=True, text=True, encoding='utf-8', errors='replace')
     names, contents = read_zip(out_path)
     check('re-running overwrites the old zip',
           r1.returncode == 0 and r2.returncode == 0

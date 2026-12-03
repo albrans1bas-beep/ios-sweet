@@ -27,6 +27,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRESS = os.path.join(HERE, 'progress.py')
 REPO = os.path.dirname(HERE)
@@ -87,7 +90,7 @@ def write_fake(root, text):
 
 def run_cli(args, cwd):
     return subprocess.run([sys.executable, PROGRESS] + args,
-                          capture_output=True, text=True, cwd=cwd)
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=cwd)
 
 
 def main():

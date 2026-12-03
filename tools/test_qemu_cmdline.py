@@ -25,6 +25,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'qemu-sweet.py')
 
@@ -86,7 +89,7 @@ def main():
         # QEMU keeps running when the arguments are good, so a timeout is the
         # PASS case: the driver name parsed and the machine started.
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=12,
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=12,
                                cwd=tmp, input='')
             out = (r.stdout or '') + (r.stderr or '')
         except subprocess.TimeoutExpired as e:

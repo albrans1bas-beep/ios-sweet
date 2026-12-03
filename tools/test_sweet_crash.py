@@ -46,6 +46,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-crash.py')
 
@@ -139,12 +142,12 @@ def run_tool(fake, report, use_file=False):
         stdin_text = None
         try:
             r = subprocess.run(args, input=stdin_text, capture_output=True,
-                               text=True, env=fake.env)
+                               text=True, encoding='utf-8', errors='replace', env=fake.env)
         finally:
             os.remove(path)
     else:
         r = subprocess.run(args, input=stdin_text, capture_output=True,
-                           text=True, env=fake.env)
+                           text=True, encoding='utf-8', errors='replace', env=fake.env)
     return r.returncode, r.stdout, r.stderr, fake.calls()
 
 
@@ -295,14 +298,14 @@ def main():
 
         # 20. no arguments exits nonzero
         r = subprocess.run([sys.executable, TOOL], capture_output=True,
-                           text=True, env=fake.env)
+                           text=True, encoding='utf-8', errors='replace', env=fake.env)
         check('no arguments exits nonzero', r.returncode != 0,
               f'rc={r.returncode}')
 
         # 21. a missing report file exits nonzero
         r = subprocess.run([sys.executable, TOOL, CACHE, ROOT,
                             '/nonexistent/report.txt'],
-                           capture_output=True, text=True, env=fake.env)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', env=fake.env)
         check('missing report file exits nonzero', r.returncode != 0,
               f'rc={r.returncode}')
 

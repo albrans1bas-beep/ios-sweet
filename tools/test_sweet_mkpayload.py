@@ -54,6 +54,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'mkpayload.py')
 
@@ -332,7 +335,7 @@ def main():
         # 29-32: CLI.
         outpath = os.path.join(d, 'payload.bin')
         r = subprocess.run([sys.executable, TOOL, kpath, apath, outpath],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
         blob_out = open(outpath, 'rb').read() if os.path.exists(outpath) else b''
         check('CLI packs kernel + ADT and prints info',
               r.returncode == 0 and blob_out[:8] == b'SWEETXNU'
@@ -341,15 +344,15 @@ def main():
         outpath2 = os.path.join(d, 'payload-rd.bin')
         r = subprocess.run([sys.executable, TOOL, kpath, apath, outpath2,
                             '--ramdisk', rdpath, '--cmdline', 'rd=md0'],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
         check('CLI packs with --ramdisk and reports it',
               r.returncode == 0 and 'ramdisk:' in r.stdout,
               f'rc={r.returncode}, stderr={r.stderr[:120]}')
         r = subprocess.run([sys.executable, TOOL, os.path.join(d, 'nope'),
-                            apath, outpath], capture_output=True, text=True)
+                            apath, outpath], capture_output=True, text=True, encoding='utf-8', errors='replace')
         check('CLI fails on a missing kernel', r.returncode != 0)
         r = subprocess.run([sys.executable, TOOL, '--help'],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
         check('--help exits 0', r.returncode == 0)
 
     passed = sum(1 for _, ok in results if ok)

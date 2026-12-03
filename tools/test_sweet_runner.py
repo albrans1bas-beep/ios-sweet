@@ -48,6 +48,9 @@ import tempfile
 import threading
 import zipfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-runner.py')
 
@@ -119,7 +122,7 @@ def run_cli(args, fake=None):
     if fake is not None:
         cmd += ['--mon', f'tcp:127.0.0.1:{fake.port}']
     cmd += args
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
 
 
 def main():
@@ -224,7 +227,7 @@ def main():
     # 13: no --mon and no mon.txt fails before any QMP traffic
     with tempfile.TemporaryDirectory() as empty:
         r = subprocess.run([sys.executable, TOOL, '--outdir', empty, 'status'],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     check('a missing mon.txt fails without QMP traffic',
           r.returncode != 0, f'rc={r.returncode} err={r.stderr.strip()[:80]!r}')
 

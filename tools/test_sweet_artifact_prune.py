@@ -13,6 +13,9 @@ import subprocess
 import sys
 import urllib.parse
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "sweet-artifact-prune.py")
 
@@ -202,7 +205,7 @@ def test_repo_flag(prune):
 
 def test_help_subprocess():
     r = subprocess.run([sys.executable, TOOL, "--help"],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     check("help exit 0", r.returncode == 0, r.stderr)
     check("help names --delete", "--delete" in r.stdout, r.stdout)
 

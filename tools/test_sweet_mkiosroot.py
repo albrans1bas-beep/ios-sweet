@@ -45,6 +45,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'mkiosroot.sh')
 
@@ -125,7 +128,7 @@ def run_script(script, args, cwd):
         proc = subprocess.run(
             [bash, os.path.basename(script)] + args, cwd=cwd,
             stdin=subprocess.DEVNULL, capture_output=True,
-            text=True, timeout=30)
+            text=True, encoding='utf-8', errors='replace', timeout=30)
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
         return 'TIMEOUT', '', 'timed out after 30s'

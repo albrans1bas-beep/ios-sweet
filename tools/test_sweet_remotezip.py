@@ -65,6 +65,9 @@ TOOL = os.path.join(HERE, 'remotezip.py')
 sys.path.insert(0, HERE)
 import remotezip
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 # main() monkeypatches remotezip.curl with a FakeServer for checks 1-20
 # and never restores it; keep the real one so check 34 can call it.
 REAL_CURL = remotezip.curl
@@ -203,7 +206,7 @@ def install_fake_curl(tmp):
 
 def run_cli(args, env):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=60,
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60,
                           env=env)
 
 

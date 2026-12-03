@@ -18,6 +18,9 @@ import sys
 import tempfile
 import time
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 CHECKS = 0
@@ -344,7 +347,7 @@ def test_panel(mod):
 def test_help(mod):
     r = subprocess.run([sys.executable,
                         os.path.join(HERE, "sweet-osk.py"), "--help"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     check("--help exits 0 without opening a window", r.returncode == 0,
           r.stderr[:200])
     check("--help names the on-screen keyboard",

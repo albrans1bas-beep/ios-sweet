@@ -19,7 +19,7 @@ STALL_SECS = 60		# a read blocking this long means the transfer died
 
 
 def gh(*args):
-    return subprocess.run(['gh'] + list(args), capture_output=True, text=True)
+    return subprocess.run(['gh'] + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace')
 
 
 def default_repo():

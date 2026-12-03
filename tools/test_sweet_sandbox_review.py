@@ -31,6 +31,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-sandbox-review.py')
 
@@ -54,7 +57,7 @@ def run_tool(log_texts=None, extra_args=None, stdin_text=None):
     args = [sys.executable, TOOL] + paths
     if extra_args:
         args += extra_args
-    r = subprocess.run(args, input=stdin_text, capture_output=True, text=True)
+    r = subprocess.run(args, input=stdin_text, capture_output=True, text=True, encoding='utf-8', errors='replace')
     return r.returncode, r.stdout + r.stderr
 
 
@@ -168,7 +171,7 @@ def main():
 
     # 12. a missing log file exits 2
     r = subprocess.run([sys.executable, TOOL, '/nonexistent/ring.txt'],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     check('a missing log file exits 2', r.returncode == 2,
           f'rc={r.returncode}')
 

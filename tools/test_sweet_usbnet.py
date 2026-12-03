@@ -54,6 +54,9 @@ import sys
 import tempfile
 import time
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-usbnet.sh')
 
@@ -210,7 +213,7 @@ class FakeNet:
         self._write('nc', _log_and_exit(self.nc_log, self.nc_lines, '0'))
         r = subprocess.run(['sh', self.launcher] + args,
                            capture_output=True,
-                           text=True, env=self.env, timeout=30)
+                           text=True, encoding='utf-8', errors='replace', env=self.env, timeout=30)
         return (r.returncode, r.stdout, r.stderr,
                 {'ip': self._calls(self.ip_log),
                  'nmcli': self._calls(self.nmcli_log),

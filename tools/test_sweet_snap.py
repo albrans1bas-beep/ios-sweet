@@ -25,6 +25,9 @@ import subprocess
 import sys
 import threading
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-snap.py')
 
@@ -84,7 +87,7 @@ def run(action, name=None, fake=None):
     cmd = [sys.executable, TOOL, '--mon', f'tcp:127.0.0.1:{fake.port}', action]
     if name is not None:
         cmd.append(name)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
 
 
 def main():

@@ -33,6 +33,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'check-exports.py')
 
@@ -55,7 +58,7 @@ def run_tool(src=None, allsyms=None, extra=None, allsyms_text=None,
     tmp = tempfile.mkdtemp()
     if raw_args is not None:
         r = subprocess.run([sys.executable, TOOL] + raw_args,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
         return r.returncode, r.stdout, r.stderr
     src = os.path.join(tmp, 'xnu')
     os.makedirs(os.path.join(src, 'config'))
@@ -68,7 +71,7 @@ def run_tool(src=None, allsyms=None, extra=None, allsyms_text=None,
     args = [sys.executable, TOOL, src, allsyms]
     if extra:
         args += extra
-    r = subprocess.run(args, capture_output=True, text=True)
+    r = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace')
     return r.returncode, r.stdout, r.stderr
 
 
@@ -194,7 +197,7 @@ def main():
         f.write('_mach_msg\n')
     r = subprocess.run([sys.executable, TOOL, src,
                         os.path.join(tmp, 'no-such-allsyms.txt')],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     check('a missing ALLSYMBOLS file exits nonzero',
           r.returncode != 0, f'rc={r.returncode}')
 

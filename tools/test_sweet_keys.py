@@ -26,6 +26,9 @@ import tempfile
 import threading
 from contextlib import redirect_stdout
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 CHECKS = 0
@@ -285,7 +288,7 @@ class FakeQMP:
 def run_cli(stage, args, cwd, stdin=None):
     return subprocess.run([sys.executable,
                            os.path.join(stage, "sweet-keys.py")] + args,
-                          cwd=cwd, capture_output=True, text=True,
+                          cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
                           timeout=60, input=stdin)
 
 

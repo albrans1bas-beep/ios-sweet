@@ -117,7 +117,7 @@ def run(item, bt, cdirs):
     cwd = cdirs.get(comp)
     if not cwd:
         return src, 1, f'no build dir for component {comp}'
-    p = subprocess.run(new, cwd=cwd, capture_output=True, text=True)
+    p = subprocess.run(new, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
     return src, p.returncode, p.stderr
 
 

@@ -55,6 +55,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MKADT = os.path.join(HERE, 'mkadt.py')
 ADT = os.path.join(HERE, 'adt.py')
@@ -279,7 +282,7 @@ def main():
         # 26-30: CLI end to end.
         out1 = os.path.join(d, 'out.adt')
         r = subprocess.run([sys.executable, MKADT, out1],
-                           capture_output=True, text=True, cwd=d)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=d)
         ok = r.returncode == 0 and os.path.exists(out1)
         if ok:
             t1, _ = adt.parse(open(out1, 'rb').read())
@@ -288,7 +291,7 @@ def main():
               ok, f'rc={r.returncode}, stderr={r.stderr[:120]}')
         out2 = os.path.join(d, 'out-qemu.adt')
         r = subprocess.run([sys.executable, MKADT, out2, '--qemu'],
-                           capture_output=True, text=True, cwd=d)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=d)
         ok = r.returncode == 0 and os.path.exists(out2)
         if ok:
             t2, _ = adt.parse(open(out2, 'rb').read())
@@ -298,7 +301,7 @@ def main():
               ok, f'rc={r.returncode}, stderr={r.stderr[:120]}')
         out3 = os.path.join(d, 'out-panel.adt')
         r = subprocess.run([sys.executable, MKADT, out3, '--panel=750x1334'],
-                           capture_output=True, text=True, cwd=d)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=d)
         ok = r.returncode == 0 and os.path.exists(out3)
         if ok:
             t3, _ = adt.parse(open(out3, 'rb').read())
@@ -310,13 +313,13 @@ def main():
         check('CLI --panel=750x1334 sets the canvas and fbcon stride',
               ok, f'rc={r.returncode}, stderr={r.stderr[:120]}')
         r = subprocess.run([sys.executable, MKADT, out1, '--dump'],
-                           capture_output=True, text=True, cwd=d)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=d)
         check('CLI --dump prints the tree',
               r.returncode == 0 and 'device-tree {' in r.stdout
               and 'chosen {' in r.stdout,
               f'rc={r.returncode}, stderr={r.stderr[:120]}')
         r = subprocess.run([sys.executable, MKADT],
-                           capture_output=True, text=True, cwd=d)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=d)
         check('CLI with no output argument fails', r.returncode != 0)
 
     passed = sum(1 for _, ok in results if ok)

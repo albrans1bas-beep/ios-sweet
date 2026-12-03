@@ -19,6 +19,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 GATE = os.path.join(HERE, 'sweet-metric-gate.py')
 BASELINE = os.path.join(HERE, '..', 'docs', 'metrics-baseline.json')
@@ -37,7 +40,7 @@ def run_gate(payload):
     with open(cur, 'w', encoding='utf-8') as f:
         json.dump(payload, f)
     r = subprocess.run([sys.executable, GATE, '--current', cur, '--baseline', BASELINE],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     return r.returncode, r.stdout + r.stderr
 
 

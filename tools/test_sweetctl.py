@@ -36,6 +36,9 @@ Run: python3 test_sweetctl.py
 import hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, types, zipfile
 import sweetctl
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SWEETCTL = os.path.join(HERE, 'sweetctl.py')
 
@@ -85,7 +88,7 @@ def run_ctl(ctl, tmp, *args, mon=None, bridge=None, env_extra=None):
     env['SWEET_FAKE_EXIT'] = '0'
     if env_extra:
         env.update(env_extra)
-    return subprocess.run(cmd, capture_output=True, text=True,
+    return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace',
                           timeout=30, env=env)
 
 

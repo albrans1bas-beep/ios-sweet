@@ -27,6 +27,9 @@ import sys
 import tempfile
 import threading
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 CHECKS = 0
@@ -297,7 +300,7 @@ def test_grab_qmp_closed(tmp):
 def run_cli(stage, args, cwd):
     return subprocess.run([sys.executable,
                            os.path.join(stage, "sweet-shot.py")] + args,
-                          cwd=cwd, capture_output=True, text=True,
+                          cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
                           timeout=60)
 
 

@@ -34,6 +34,9 @@ import sys
 import tempfile
 import threading
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, '_ringprobe.py')
 
@@ -47,7 +50,7 @@ def check(name, ok, detail=''):
 
 def run_cli(args):
     return subprocess.run([sys.executable, TOOL] + args,
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
 
 
 class FakeQmp(threading.Thread):

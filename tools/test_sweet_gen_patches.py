@@ -39,6 +39,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 GEN0096 = os.path.join(HERE, '_gen0096.py')
 GEN0097 = os.path.join(HERE, '_gen0097.py')
@@ -124,7 +127,7 @@ def run_gen(spec, fake_text=None, precreate_patches=True):
     if precreate_patches:
         os.makedirs(os.path.join(tmp, 'xnu', 'patches'))
     r = subprocess.run([sys.executable, gen_copy], cwd=tmp,
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
     patch_path = os.path.join(tmp, 'xnu', 'patches', patch_name)
     patch_text = None
     if os.path.exists(patch_path):
@@ -194,7 +197,7 @@ def main():
         f.write(gen_text.replace(
             "'D:/ios/buildtree/xnu/osfmk/ipc/ipc_kmsg.c'", repr(missing)))
     r = subprocess.run([sys.executable, gen_copy], cwd=tmp,
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
     check('0096 missing source file exits 1 with one line, no traceback',
           r.returncode == 1 and 'Traceback' not in r.stderr
           and r.stderr.strip().count('\n') == 0,
@@ -270,7 +273,7 @@ def main():
         f.write(gen_text.replace(
             "'D:/ios/buildtree/xnu/bsd/dev/sweet_virtio.c'", repr(missing)))
     r = subprocess.run([sys.executable, gen_copy], cwd=tmp,
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
     check('0097 missing source file exits 1 with one line, no traceback',
           r.returncode == 1 and 'Traceback' not in r.stderr
           and r.stderr.strip().count('\n') == 0,

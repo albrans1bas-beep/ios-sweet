@@ -41,6 +41,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'local-build-image.sh')
 
@@ -143,7 +146,7 @@ class FakeImage:
 
     def run(self, args, cwd=None):
         p = subprocess.run([self.script] + args, env=self.env,
-                           capture_output=True, text=True, timeout=30,
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
                            cwd=cwd or self.dir)
         return p.returncode, p.stdout, p.stderr
 

@@ -34,6 +34,9 @@ import sys
 import tempfile
 import threading
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-metrics.py')
 
@@ -238,7 +241,7 @@ def main():
 
     # 23: --help exits 0 before any QMP connection is attempted
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     check('--help exits 0 without a guest', r.returncode == 0)
 
     # 24: CLI end to end — `watch` against a fake QMP server over TCP
@@ -248,7 +251,7 @@ def main():
     try:
         r = subprocess.run([sys.executable, TOOL, '--mon', f'tcp:127.0.0.1:{fake.port}',
                             '--outdir', outdir, '--poll', '0.01', '--timeout', '5',
-                            'watch'], capture_output=True, text=True, timeout=60)
+                            'watch'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
         data = json.load(open(os.path.join(outdir, 'metrics.json'))) if r.returncode == 0 else {}
         check('CLI watch against a fake QMP server records home_s',
               r.returncode == 0 and 'home_s' in data,

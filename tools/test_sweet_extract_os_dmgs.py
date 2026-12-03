@@ -9,6 +9,9 @@ import sys
 import tempfile
 import zipfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "extract-os-dmgs.py")
 
@@ -25,7 +28,7 @@ def check(name, cond, extra=""):
 
 def run(args, cwd):
     return subprocess.run([sys.executable, TOOL] + args, cwd=cwd,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
 
 
 def make_ipsw(path, manifest, members, identity_manifests=None):

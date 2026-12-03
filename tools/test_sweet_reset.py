@@ -38,6 +38,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-reset.py')
 
@@ -67,7 +70,7 @@ def make_rundir(files):
 def run_tool(rundir, *extra):
     """Run the tool on a rundir; return (rc, stdout, stderr)."""
     r = subprocess.run([sys.executable, TOOL, '--rundir', rundir, *extra],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     return r.returncode, r.stdout, r.stderr
 
 
@@ -289,7 +292,7 @@ def main():
 
     # 21. --help exits 0
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     check('--help exits 0', r.returncode == 0 and 'rundir' in r.stdout,
           f'rc={r.returncode}')
 

@@ -36,6 +36,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'patch-launchd-plist.py')
 
@@ -73,7 +76,7 @@ def make_plist(path, jobs=None, extra=None):
 
 def run_tool(args):
     r = subprocess.run([sys.executable, TOOL] + args,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     return r.returncode, r.stdout, r.stderr
 
 

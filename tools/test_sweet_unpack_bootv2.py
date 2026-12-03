@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "unpack_bootv2.py")
 
@@ -24,7 +27,7 @@ def check(name, cond, extra=""):
 
 def run(args, cwd):
     return subprocess.run([sys.executable, TOOL] + args, cwd=cwd,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
 
 
 def make_boot(path, ver=0, page_size=2048, kernel=b"K" * 100,

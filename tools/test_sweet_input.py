@@ -14,6 +14,9 @@ import os
 import subprocess
 import sys
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 CHECKS = 0
@@ -144,7 +147,7 @@ def test_tap_events(mod):
 def test_help(mod):
     r = subprocess.run([sys.executable,
                         os.path.join(HERE, "sweet-input.py"), "--help"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace')
     check("--help exits 0 without a QMP connection", r.returncode == 0,
           r.stderr[:200])
     check("--help names the silent-ignore failure mode",

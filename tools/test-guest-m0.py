@@ -47,7 +47,7 @@ def run_input(ep, panel, *args):
     pass on a code path nobody uses."""
     cmd = [sys.executable, os.path.join(HERE, 'sweet-input.py'),
            '--mon', ep, '--panel', panel] + [str(a) for a in args]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
     if r.returncode != 0:
         raise SystemExit(f'sweet-input.py {" ".join(map(str, args))} failed: '
                          f'{(r.stderr or r.stdout).strip()}')

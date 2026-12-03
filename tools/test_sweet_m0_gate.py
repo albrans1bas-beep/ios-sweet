@@ -57,6 +57,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WORKFLOW = os.path.join(ROOT, '.github', 'workflows', 'rootfs.yml')
@@ -234,7 +237,7 @@ def _probe_runs(exe, env):
     """
     try:
         r = subprocess.run([exe], stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, env=env,
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
                            timeout=10)
     except OSError:
         return False
@@ -262,7 +265,7 @@ def run_resume(tmp, fake, snapshots='resume1'):
     r = subprocess.run(
         [sys.executable, LAUNCHER, payload, outdir, '--secs', '1',
          '--disk', base, '--overlay', '--resume'],
-        capture_output=True, text=True, env=fake.env, timeout=60)
+        capture_output=True, text=True, encoding='utf-8', errors='replace', env=fake.env, timeout=60)
     with open(overlay, 'rb') as fh:
         after = fh.read()
     qemu_argv = fake.argv(fake.qemu_log)[-1] if os.path.exists(fake.qemu_log) \

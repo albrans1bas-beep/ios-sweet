@@ -12,6 +12,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAUNCHER = os.path.join(HERE, 'qemu-sweet.py')
 FAKE_QEMU = os.path.join(HERE, 'fake-qemu')
@@ -41,7 +44,7 @@ def run(payload, outdir, argv, env_extra=None):
     if env_extra:
         env.update(env_extra)
     r = subprocess.run([sys.executable, LAUNCHER, payload, outdir] + argv,
-                       capture_output=True, text=True, env=env)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
     argv_file = os.path.join(os.path.dirname(FAKE_QEMU), 'fake-qemu.argv')
     recorded = open(argv_file).read() if os.path.exists(argv_file) else ''
     if os.path.exists(argv_file):

@@ -36,6 +36,9 @@ import sys
 import tempfile
 import threading
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-latency.py')
 
@@ -174,7 +177,7 @@ def run_cli(fake, *extra):
     outdir = tempfile.mkdtemp()
     r = subprocess.run([sys.executable, TOOL, '--mon', f'tcp:127.0.0.1:{fake.port}',
                         '--panel', f'{W}x{H}', '--outdir', outdir, *extra],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     return r, outdir
 
 
@@ -278,7 +281,7 @@ def main():
 
     # 22: --help exits 0 before any QMP connection is attempted
     r = subprocess.run([sys.executable, TOOL, '--help'],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     check('--help exits 0 without a guest', r.returncode == 0)
 
     # 23: --probe prints the lit fraction and an ASCII map
@@ -353,7 +356,7 @@ def main():
     # --tap is required unless --probe is given
     r = subprocess.run([sys.executable, TOOL, '--mon', 'tcp:127.0.0.1:1',
                         '--panel', f'{W}x{H}', '--outdir', tempfile.mkdtemp()],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     check('no --tap and no --probe exits non-zero without a guest',
           r.returncode != 0, f'rc={r.returncode}')
 

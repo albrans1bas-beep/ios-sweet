@@ -49,6 +49,9 @@ import os
 import re
 import sys
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 MGPROBE = os.path.join(HERE, 'mgprobe.c')

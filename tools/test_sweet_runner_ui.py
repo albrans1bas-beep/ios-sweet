@@ -996,6 +996,9 @@ check('wizard CI image check with non-JSON output says so',
 # and renamed into place, the .gz is removed, and the kernel comes
 # from kernel-latest; a missing .gz is reported, not hidden.
 import gzip as _gzip
+
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
 _idir = tempfile.mkdtemp()
 _gzpath = os.path.join(_idir, 'rootfs.img.gz')
 with _gzip.open(_gzpath, 'wb') as f:

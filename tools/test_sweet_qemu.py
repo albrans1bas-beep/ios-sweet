@@ -73,6 +73,9 @@ import subprocess
 import sys
 import tempfile
 
+if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
+    sys.stdout.reconfigure(errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'qemu-sweet.py')
 
@@ -148,7 +151,7 @@ def run_launcher(tmp, fake, extra, outname='out', secs='1'):
         fh.write(fake_payload())
     outdir = os.path.join(tmp, outname)
     r = subprocess.run([sys.executable, TOOL, payload, outdir, '--secs', secs] + extra,
-                       capture_output=True, text=True, env=fake.env, timeout=120)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', env=fake.env, timeout=120)
     return r, outdir
 
 
