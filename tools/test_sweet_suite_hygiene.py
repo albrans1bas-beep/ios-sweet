@@ -544,10 +544,19 @@ def main():
     # This pins the Python semantics the selector relies on, so a
     # future interpreter change fails loudly instead of silently
     # passing the guard.
+    #
+    # The read must happen in the main thread. subprocess.run (and
+    # communicate) reads stdout on a reader thread on Windows, so a
+    # decode error there dies in that thread and the call returns
+    # empty output with returncode 0 instead of raising — that is
+    # why this check passed on Linux and failed on Windows at
+    # eee1222 (issue #41). Reading p.stdout in the main thread
+    # raises on every platform.
     fixture = ("import subprocess, sys\n"
-               "subprocess.run([sys.executable, '-c', "
+               "p = subprocess.Popen([sys.executable, '-c', "
                "'import os; os.write(1, bytes([255]))'], "
-               "capture_output=True, encoding='utf-8')\n")
+               "stdout=subprocess.PIPE, encoding='utf-8')\n"
+               "p.stdout.read()\n")
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
                                      encoding="utf-8") as f:
         f.write(fixture)
@@ -562,10 +571,12 @@ def main():
     finally:
         os.unlink(fixture_path)
     fixture = ("import subprocess, sys\n"
-               "subprocess.run([sys.executable, '-c', "
+               "p = subprocess.Popen([sys.executable, '-c', "
                "'import os; os.write(1, bytes([255]))'], "
-               "capture_output=True, encoding='utf-8', "
-               "errors='replace')\n")
+               "stdout=subprocess.PIPE, encoding='utf-8', "
+               "errors='replace')\n"
+               "p.stdout.read()\n"
+               "p.wait()\n")
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
                                      encoding="utf-8") as f:
         f.write(fixture)
