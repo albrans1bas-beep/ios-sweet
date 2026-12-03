@@ -136,15 +136,36 @@ to_decimal() {
   # as octal and errors "value too great for base", so remaining()
   # printed nothing and the post-probe deadline check fell through --
   # the script snapshotted a ready panel after the budget was spent.
-  # The same trap hides in --start/--poll/--settle arithmetic and in
-  # the Python literal in_band() builds from --lo/--hi, so every
-  # numeric option goes through here, at the only place values enter.
+  # Durations only: percentages go through to_percent below (#76),
+  # because a readiness band like 30.5% is a fraction, not a whole
+  # number of seconds.
   case "$2" in
     ''|*[!0-9]*)
       echo "sweet-wait-guest: $1 needs a whole number, got '$2'" >&2
       usage ;;
   esac
   DECIMAL=$((10#$2))
+}
+
+to_percent() {
+  # $1 = option name, $2 = value. Validates a percentage bound and
+  # keeps it as written in PERCENT. Unlike durations (#61), a band
+  # bound may be fractional (#76): --lo 30.5 was rejected by
+  # to_decimal's whole-number check, so a caller using a fractional
+  # readiness band exited with usage before ever probing the guest.
+  # A leading zero is fine here -- the value is only ever read by
+  # Python's float(), never by Bash arithmetic, so 030.5 means 30.5.
+  case "$2" in
+    ''|*[!0-9.]*|*.*.*)
+      echo "sweet-wait-guest: $1 needs a number, got '$2'" >&2
+      usage ;;
+  esac
+  case "$2" in
+    .|*.)  # a lone dot, or digits with nothing after the point
+      echo "sweet-wait-guest: $1 needs a number, got '$2'" >&2
+      usage ;;
+  esac
+  PERCENT="$2"
 }
 
 while [ $# -gt 0 ]; do
@@ -155,8 +176,8 @@ while [ $# -gt 0 ]; do
     --start) require_value "$1" "$#"; to_decimal "$1" "$2"; START="$DECIMAL"; shift 2 ;;
     --poll) require_value "$1" "$#"; to_decimal "$1" "$2"; POLL="$DECIMAL"; shift 2 ;;
     --settle) require_value "$1" "$#"; to_decimal "$1" "$2"; SETTLE="$DECIMAL"; shift 2 ;;
-    --lo) require_value "$1" "$#"; to_decimal "$1" "$2"; LO="$DECIMAL"; shift 2 ;;
-    --hi) require_value "$1" "$#"; to_decimal "$1" "$2"; HI="$DECIMAL"; shift 2 ;;
+    --lo) require_value "$1" "$#"; to_percent "$1" "$2"; LO="$PERCENT"; shift 2 ;;
+    --hi) require_value "$1" "$#"; to_percent "$1" "$2"; HI="$PERCENT"; shift 2 ;;
     --snap-cmd) require_value "$1" "$#"; SNAP_CMD="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "sweet-wait-guest: unknown argument $1" >&2; usage ;;
@@ -172,8 +193,12 @@ probe_lit() {
 }
 
 in_band() {
-  # $1 = lit value; 0 when inside [LO, HI].
-  "$PYTHON" -c "import sys; v=float('$1'); sys.exit(0 if $LO <= v <= $HI else 1)" 2>/dev/null
+  # $1 = lit value; 0 when inside [LO, HI]. The bounds travel as
+  # arguments, not as text interpolated into the Python source (#76):
+  # a fractional bound is a float either way, but a value pasted into
+  # source is a code-injection surface, and argv keeps the comparison
+  # honest about what it was given.
+  "$PYTHON" -c "import sys; v=float(sys.argv[1]); lo=float(sys.argv[2]); hi=float(sys.argv[3]); sys.exit(0 if lo <= v <= hi else 1)" "$1" "$LO" "$HI" 2>/dev/null
 }
 
 save_snapshot() {
