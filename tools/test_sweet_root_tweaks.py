@@ -62,6 +62,7 @@ the whole root_tweaks baseline (issue #9).
 import contextlib
 import importlib.util
 import io
+import ntpath
 import os
 import plistlib
 import shutil
@@ -104,6 +105,35 @@ def mode(path):
     return os.stat(path).st_mode & 0o777
 
 
+def canon(path):
+    """One spelling for a path, however it was built.
+
+    The tool builds some paths through glob (find_container) and the
+    checks build the same file with os.path.join, and on Windows the
+    two spellings differ in separator placement ('containers\\Data/System'
+    from the glob pattern's join vs 'containers/Data/System' from a
+    single join component) while naming the same file - run
+    47210763348 failed the activation check on exactly that. Folding
+    backslashes to slashes before normpath makes the comparison name
+    the file, not the builder; on POSIX it is a no-op for the paths
+    this suite ever sees.
+    """
+    return os.path.normpath(path.replace('\\', '/'))
+
+
+def chowned(path, uid, gid):
+    """The tool asked os.chown for path with uid/gid (canonically)."""
+    return (canon(path), uid, gid) in CHOWN_CALLS
+
+
+def record_chown(path, uid, gid):
+    CHOWN_CALLS.append((canon(path), uid, gid))
+
+
+def note_chmod(path, want):
+    CHMOD_CALLS.append((canon(path), want))
+
+
 def mode_ok(path, want):
     """The mode the tool set on path is want.
 
@@ -113,7 +143,7 @@ def mode_ok(path, want):
     asked for want, and the disk cannot show otherwise.
     """
     if sys.platform == 'win32':
-        return (path, want) in CHMOD_CALLS
+        return (canon(path), want) in CHMOD_CALLS
     return mode(path) == want
 
 
@@ -190,13 +220,13 @@ def run_main(mod, *argv):
 
 def main():
     mod = load_tool()
-    record_chown = mock.patch('os.chown', create=True,
-                              side_effect=lambda p, u, g: CHOWN_CALLS.append((p, u, g)))
-    record_chown.start()
+    record_chown_patch = mock.patch('os.chown', create=True,
+                                    side_effect=record_chown)
+    record_chown_patch.start()
     real_chmod = os.chmod
 
     def record_chmod(path, want):
-        CHMOD_CALLS.append((path, want))
+        note_chmod(path, want)
         return real_chmod(path, want)
 
     record_chmod_patch = mock.patch('os.chmod', side_effect=record_chmod)
@@ -227,10 +257,9 @@ def main():
           f'jobs={sorted(jobs)}')
     check('launchd keeps the file mode and chowns it to its own owner',
           mode_ok(cache_path, before_mode)
-          and (cache_path,
-               os.stat(cache_path).st_uid,
-               os.stat(cache_path).st_gid)
-          in CHOWN_CALLS)
+          and chowned(cache_path,
+                      os.stat(cache_path).st_uid,
+                      os.stat(cache_path).st_gid))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         mod.launchd(root)
@@ -268,7 +297,7 @@ def main():
           and data.get('-ProductVersion') == '16.7.16'
           and data.get('-DataMigrationCompleted') is True
           and mode_ok(ark, 0o600)
-          and (ark, 501, 501) in CHOWN_CALLS,
+          and chowned(ark, 501, 501),
           f'{data}')
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -285,6 +314,37 @@ def main():
           and not os.path.exists(os.path.join(
               root, 'private/var/containers/Data/System')),
           out.getvalue().strip())
+
+    # Pin for run 47210763348: the ark path the tool records comes back
+    # through glob (find_container) while the check builds it with
+    # os.path.join, and on Windows the two spell the same file with
+    # different separators - 'containers\Data/System' from the glob
+    # pattern's join vs 'containers/Data/System' from one join
+    # component. A raw string comparison misses, so the recorded mode
+    # and owner are compared canonically (canon / chowned / mode_ok).
+    win_root = 'C:\\fakeroot'
+    win_test = ntpath.join(win_root, 'private/var/containers/Data/System',
+                           'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+                           'Library/internal/data_ark.plist')
+    win_meta = ntpath.join(win_root, 'private/var/containers', 'Data/System',
+                           '*', '.com.apple.mobile_container_manager.metadata.plist')
+    win_tool = ntpath.join(
+        ntpath.dirname(win_meta.replace(
+            '*', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')),
+        'Library/internal', 'data_ark.plist')
+    check('a glob-built ark path and a join-built one differ as raw strings',
+          win_tool != win_test)
+    record_chown(win_tool, 501, 501)
+    note_chmod(win_tool, 0o600)
+    saved_platform = sys.platform
+    sys.platform = 'win32'
+    try:
+        check('a glob-built ark path matches a join-built one on Windows',
+              mode_ok(win_test, 0o600) and chowned(win_test, 501, 501))
+    finally:
+        sys.platform = saved_platform
+        CHOWN_CALLS.pop()
+        CHMOD_CALLS.pop()
 
     # 10-12. audio: plug-in moved, recorder off, missing pieces fine.
     root = fresh_root(mod)
@@ -359,8 +419,8 @@ def main():
     check('reduce-motion merges instead of replacing the pref file',
           acc.get('VoiceOverEnabled') is False
           and mode_ok(os.path.join(prefs, 'com.apple.Accessibility.plist'), 0o600)
-          and (os.path.join(prefs, 'com.apple.Accessibility.plist'), 501, 501)
-          in CHOWN_CALLS)
+          and chowned(os.path.join(prefs, 'com.apple.Accessibility.plist'),
+                      501, 501))
 
     # 18-22. ls-preseed: four containers, Info.plist id wins, fallbacks, skips.
     root = fresh_root(mod)
@@ -451,7 +511,7 @@ def main():
     job = read_plist(plist_dst)
     check('install-bridge copies the binary 0755 root-owned, byte-identical',
           open(bin_dst, 'rb').read() == open(binary, 'rb').read()
-          and mode_ok(bin_dst, 0o755) and (bin_dst, 0, 0) in CHOWN_CALLS)
+          and mode_ok(bin_dst, 0o755) and chowned(bin_dst, 0, 0))
     check('install-bridge writes the RunAtLoad plist with no KeepAlive',
           job.get('Label') == 'com.sweet.bridge'
           and job.get('ProgramArguments') == ['/usr/local/bin/sweetbridge']
@@ -579,7 +639,7 @@ def main():
           open(os.path.join(root, 'usr/local/bin/sweetbridge'), 'rb').read()
           == b'fake staged helper\n')
 
-    record_chown.stop()
+    record_chown_patch.stop()
     record_chmod_patch.stop()
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
