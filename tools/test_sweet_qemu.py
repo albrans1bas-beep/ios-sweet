@@ -62,6 +62,12 @@ Checks:
      connection and a successful later rotation (issue #18) — the old
      code deleted it before connecting, and the fix switches to a
      fresh qemu.log.rot.<pid>.<n> target per attempt instead.
+ 22. the startup diagnostic survives a CP1252 stdout when the version
+     banner holds a CP1252 byte (issue #73) — the launch still reaches
+     QEMU and writes result.json, and the banner lands backslash-escaped;
+ 23. the same diagnostic survives an ASCII stdout when the QEMU path
+     holds an accented directory (issue #73) — the path lands
+     backslash-escaped instead of aborting the launch.
 
 Run: python tools/test_sweet_qemu.py
 """
@@ -150,6 +156,61 @@ def run_launcher(tmp, fake, extra, outname='out', secs='1'):
     r = subprocess.run([sys.executable, TOOL, payload, outdir, '--secs', secs] + extra,
                        encoding='utf-8', errors='replace', capture_output=True, text=True, env=fake.env, timeout=120)
     return r, outdir
+
+
+def run_launcher_encoded(tmp, fake, outname, encoding):
+    """Run the launcher with stdout/stderr to files under a restricted
+    stdout encoding (issue #73: PYTHONIOENCODING=cp1252 or ascii).
+
+    Capturing through the parent would decode the child's bytes as
+    UTF-8, so the streams go to files, exactly like the issue's
+    reproduction. Returns (returncode, outdir, stdout bytes).
+    """
+    payload = os.path.join(tmp, 'payload.bin')
+    with open(payload, 'wb') as fh:
+        fh.write(fake_payload())
+    outdir = os.path.join(tmp, outname)
+    env = dict(fake.env)
+    env['PYTHONIOENCODING'] = encoding
+    env.pop('QEMU_SYSTEM_AARCH64', None)
+    stdout_path = os.path.join(tmp, outname + '.stdout')
+    stderr_path = os.path.join(tmp, outname + '.stderr')
+    with open(stdout_path, 'wb') as so, open(stderr_path, 'wb') as se:
+        r = subprocess.run([sys.executable, TOOL, payload, outdir,
+                            '--secs', '1'],
+                           stdout=so, stderr=se, env=env, timeout=120)
+    with open(stdout_path, 'rb') as fh:
+        stdout_bytes = fh.read()
+    return r.returncode, outdir, stdout_bytes
+
+
+FAKE_QEMU_VERSIONED = '''#!/usr/bin/env python3
+"""Like FAKE_QEMU, but answers --version with a CP1252 banner byte.
+
+The launcher decodes that byte with errors='replace' (U+FFFD), which a
+CP1252 stdout then rejects — issue #73: the diagnostic print aborted
+the launch before QEMU was ever invoked.
+"""
+import json, os, sys
+if '--version' in sys.argv:
+    sys.stdout.buffer.write(b'QEMU emulator version 11.1.0 (caf\\xe9 build)\\n')
+    sys.exit(0)
+log = os.environ['FAKE_QEMU_ARGV_LOG']
+with open(log, 'a') as fh:
+    fh.write(json.dumps(sys.argv) + '\\n')
+sys.exit(0)
+'''
+
+
+class FakeQemuVersioned(FakeQemu):
+    """A qemu-system-aarch64 with a non-ASCII version banner (issue #73)."""
+
+    def __init__(self, tmp):
+        super().__init__(tmp)
+        path = os.path.join(self.bindir, 'qemu-system-aarch64')
+        with open(path, 'w') as fh:
+            fh.write(FAKE_QEMU_VERSIONED)
+        os.chmod(path, 0o755)
 
 
 FAKE_QEMU_SLEEPING = '''#!/usr/bin/env python3
@@ -635,6 +696,52 @@ def main():
               and stub5.commands[1] == f'logfile "{logdir5}/qemu.log"',
               f'down={ok_down5} kept={kept5!r} ok={ok5} tail={tail5!r} '
               f'rotated={rotated5!r} commands={stub5.commands!r}')
+
+        # 22: the startup diagnostic survives a CP1252 stdout when the
+        # version banner holds a CP1252 byte (issue #73) — the old code
+        # died with UnicodeEncodeError on the U+FFFD the launcher's
+        # errors='replace' decode left behind, before QEMU was invoked.
+        fake_ver = FakeQemuVersioned(tmp)
+        rc22, outdir22, stdout22 = run_launcher_encoded(
+            tmp, fake_ver, 'out-cp1252', 'cp1252')
+        argv22 = fake_ver.argv()
+        result22 = {}
+        try:
+            result22 = json.load(open(os.path.join(outdir22,
+                                                   'result.json')))
+        except (OSError, ValueError):
+            pass
+        check('CP1252 stdout + CP1252 version banner still reaches QEMU '
+              'and writes result.json, banner backslash-escaped',
+              rc22 == 1 and result22.get('status') == 'qemu_exited'
+              and len(argv22) > 1 and argv22[0].endswith(
+                  'qemu-system-aarch64')
+              and b'\\ufffd' in stdout22,
+              f'rc={rc22} result={result22!r} argv={argv22!r} '
+              f'stdout={stdout22[-160:]!r}')
+
+        # 23: the same diagnostic survives an ASCII stdout when the
+        # QEMU path holds an accented directory (issue #73) — the path
+        # lands backslash-escaped instead of aborting the launch.
+        accented = os.path.join(tmp, 'caf\u00e9')
+        os.makedirs(accented, exist_ok=True)
+        fake_acc = FakeQemu(accented)
+        rc23, outdir23, stdout23 = run_launcher_encoded(
+            tmp, fake_acc, 'out-ascii', 'ascii')
+        argv23 = fake_acc.argv()
+        result23 = {}
+        try:
+            result23 = json.load(open(os.path.join(outdir23,
+                                                   'result.json')))
+        except (OSError, ValueError):
+            pass
+        check('ASCII stdout + accented QEMU path still reaches QEMU and '
+              'writes result.json, path backslash-escaped',
+              rc23 == 1 and result23.get('status') == 'qemu_exited'
+              and len(argv23) > 1
+              and b'\\xe9' in stdout23,
+              f'rc={rc23} result={result23!r} argv={argv23!r} '
+              f'stdout={stdout23[-160:]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
