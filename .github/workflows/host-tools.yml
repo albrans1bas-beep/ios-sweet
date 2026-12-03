@@ -447,5 +447,9 @@ jobs:
         run: python3 tools/test_sweet_packaging.py
       - name: Licence staging tests (28 checks, fake sources, no guest)
         run: python3 tools/test_sweet_package_licenses.py
+
+      - name: log rotation
+        shell: bash
+        run: python3 tools/test_sweet_log_rotation.py
       - name: Suite hygiene tests (5 checks, static scan, no guest)
         run: python3 tools/test_sweet_suite_hygiene.py
