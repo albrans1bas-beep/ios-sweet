@@ -30,6 +30,15 @@ number behind it. These checks pin the sampler so the figure means something:
        a negative end-minus-start figure. The mutator waits for the
        sampler's flushed rows before truncating and before appending
        (issue #64), so a slow child launch cannot hide the reset.
+ 14    SIGTERM delivered while the sampler is setting up its wait still
+       exits promptly (issue #70): the old code waited on a
+       threading.Event and its handler called Event.set(), so a signal
+       landing while the main thread held the event's condition lock
+       inside Event.wait() deadlocked the process, which then needed
+       SIGKILL and left one row with no verdict. The hook delivers
+       SIGTERM at exactly that point -- inside Event.wait on the old
+       code, inside the bounded sleep on the new code -- and the run
+       must exit promptly with the flushed row and LOG_GROWTH=unknown.
 
 Run: python tools/test_sweet_log_growth.py
 Exit status is 0 when every check passes.
@@ -369,6 +378,69 @@ def main():
           and mean is not None and 60.0 <= mean <= 240.0,
           (sync13['detail'] + ' ' if not sync13['ok'] else '')
           + f'mean={mean} [{s}]')
+
+    # 14: SIGTERM during wait setup exits promptly (issue #70). The old
+    # code waited on a threading.Event and its handler called Event.set();
+    # a signal landing while the main thread held the event's condition
+    # lock inside Event.wait() deadlocked the process, which then needed
+    # SIGKILL and left one row with no verdict. The hook below delivers
+    # SIGTERM at exactly that point -- inside Event.wait on the old code,
+    # inside the bounded sleep on the new code -- and the run must exit
+    # promptly with the flushed row and LOG_GROWTH=unknown. POSIX-only:
+    # on Windows SIGTERM cannot be trapped, so the deadlock cannot occur
+    # there and the handler never runs.
+    if sys.platform == 'win32':
+        check('SIGTERM during wait setup exits promptly (POSIX-only check)',
+              True, 'SIGTERM cannot be trapped on Windows; no deadlock possible')
+    else:
+        tmp = tempfile.mkdtemp(prefix='growth-sigwait-')
+        log = os.path.join(tmp, 'qemu.log')
+        jsonl = os.path.join(tmp, 'growth.jsonl')
+        hookdir = os.path.join(tmp, 'hook')
+        os.mkdir(hookdir)
+        with open(log, 'wb') as f:
+            f.write(b'0' * 2048)
+        with open(os.path.join(hookdir, 'sitecustomize.py'), 'w', encoding='utf-8') as f:
+            f.write(
+                'import os\n'
+                'import signal\n'
+                'import sys\n'
+                'import threading\n'
+                '\n'
+                '\n'
+                'def trace(frame, event, arg):\n'
+                '    if event == "line" and (\n'
+                '            (frame.f_code is threading.Event.wait.__code__\n'
+                '             and frame.f_locals["self"]._cond._is_owned())\n'
+                '            or frame.f_code.co_name == "_sleep_interval"):\n'
+                '        sys.settrace(None)\n'
+                '        print("SIGTERM during wait setup", file=sys.stderr, flush=True)\n'
+                '        os.kill(os.getpid(), signal.SIGTERM)\n'
+                '    return trace\n'
+                '\n'
+                '\n'
+                'sys.settrace(trace)\n')
+        env = dict(os.environ)
+        env['PYTHONIOENCODING'] = 'utf-8'
+        env['PYTHONPATH'] = hookdir + os.pathsep + env.get('PYTHONPATH', '')
+        proc = subprocess.Popen(
+            [sys.executable, TOOL, '--log', log, '--interval', '0.1',
+             '--samples', '2', '--jsonl', jsonl],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding='utf-8', errors='replace', env=env)
+        try:
+            out, err = proc.communicate(timeout=10)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
+            timed_out = True
+        rows = read_rows(jsonl)
+        check('SIGTERM during wait setup exits promptly with a verdict',
+              not timed_out and proc.returncode == 2
+              and 'LOG_GROWTH=unknown' in out and len(rows) == 1,
+              f'rc={proc.returncode} timeout={timed_out} rows={len(rows)} '
+              f'out={out.strip()!r} err={err.strip()!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
