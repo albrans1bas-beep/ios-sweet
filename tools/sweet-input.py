@@ -45,6 +45,13 @@ AXIS_MAX = 0x7fff
 SWIPE_MS_DEFAULT = 45
 SWIPE_STEPS_MIN = 12
 SWIPE_STEPS_DIVISOR = 25
+# issue #30 item 4: QEMU's usb-kbd polls at 10 ms and holds a 16-entry queue, so
+# injection faster than that is dropped or coalesced - the guest sees one jump
+# instead of a drag and SpringBoard rejects the gesture (#4: 16- and 30-step
+# swipes were ignored, the 60-step 45 ms drag worked). A floor is a refusal, not
+# a clamp: a caller asking for 5 ms wants the number they asked for, and silently
+# producing 12 ms would make a fast swipe look tested when it was never run.
+SWIPE_MS_MIN = 12
 HOME_GESTURE = (562, 2380, 562, 400, 60, 45)
 
 
@@ -59,9 +66,20 @@ def default_steps(x1, y1, x2, y2):
 def resolve_swipe(steps, ms, x1, y1, x2, y2):
     """Effective (steps, ms) for a swipe: explicit flags win, otherwise
     the slow defaults. Kept as a function so the test suite can assert
-    the defaults match the documented constants."""
-    return (steps if steps is not None else default_steps(x1, y1, x2, y2),
-            ms if ms is not None else SWIPE_MS_DEFAULT)
+    the defaults match the documented constants.
+
+    A --ms below SWIPE_MS_MIN exits with the reason (issue #30 item 4):
+    usb-kbd's 10 ms HID poll and 16-entry queue drop or coalesce faster
+    injection, so the gesture is rejected and the run looks like a
+    rendering bug instead of an input one.
+    """
+    effective_ms = ms if ms is not None else SWIPE_MS_DEFAULT
+    if effective_ms < SWIPE_MS_MIN:
+        sys.exit(f'sweet-input: --ms {effective_ms} is below the {SWIPE_MS_MIN} ms floor; '
+                 f'usb-kbd polls at 10 ms with a 16-entry queue, so faster injection is '
+                 f'dropped or coalesced and the guest sees one jump instead of a drag '
+                 f'(see issue #4)')
+    return (steps if steps is not None else default_steps(x1, y1, x2, y2), effective_ms)
 
 
 def load_qemu_sweet():
