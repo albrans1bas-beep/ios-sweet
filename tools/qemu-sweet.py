@@ -743,7 +743,9 @@ def main():
                   if _ver.stdout else '(no output)')
     except (OSError, subprocess.SubprocessError):
         _first = '(could not run --version)'
-    print(f'qemu: {qemu} ({_first})', flush=True)
+    diagnostic = f'qemu: {qemu} ({_first})'
+    codec = sys.stdout.encoding or 'utf-8'
+    print(diagnostic.encode(codec, errors='backslashreplace').decode(codec), flush=True)
     print(f'display: {" ".join(display_args)}', flush=True)
     cmd += display_args + [
            '-nodefaults', '-serial', f'file:{q_out}/serial.txt', '-qmp', mon_arg,

@@ -7,6 +7,7 @@ what we check is the command line it built, not a boot.
 """
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -60,7 +61,9 @@ def main():
     # so the suite never writes into the tools/ checkout.
     FAKE_QEMU = os.path.join(tmp, 'fake-qemu')
     with open(FAKE_QEMU, 'w') as f:
-        f.write('#!/bin/sh\necho "$@" > "$(dirname "$0")/fake-qemu.argv"\nexit 0\n')
+        f.write('#!/bin/sh\n'
+                'if [ "$1" = "--version" ]; then printf "caf\\351 build\\n"; exit 0; fi\n'
+                'echo "$@" > "$(dirname "$0")/fake-qemu.argv"\nexit 0\n')
     os.chmod(FAKE_QEMU, 0o755)
 
     payload = os.path.join(tmp, 'payload.bin')
@@ -77,6 +80,16 @@ def main():
     check('defaults: tablet+keyboard attached', 'virtio-tablet-device' in argv and 'virtio-keyboard-device' in argv, argv)
     check('defaults: no virtio-gpu', 'virtio-gpu-pci' not in argv, argv)
     check('defaults: no settings block in result.json', 'settings' not in result, json.dumps(result))
+
+    accented_qemu = os.path.join(tmp, 'qemu-caf\u00e9')
+    shutil.copy2(FAKE_QEMU, accented_qemu)
+    for codec in ('ascii', 'cp1252'):
+        r, argv, result = run(payload, os.path.join(tmp, codec), ['--secs', '1'],
+                              {'QEMU_SYSTEM_AARCH64': accented_qemu,
+                               'PYTHONIOENCODING': codec})
+        check(f'{codec} diagnostic reaches QEMU and records its exit',
+              '-nographic' in argv and result.get('status') == 'qemu_exited',
+              r.stderr[-200:])
 
     # 2. --settings: every mapped key lands in the QEMU command line.
     settings = {'smp': 2, 'panel': '750x1334', 'tb_size': 1024,
