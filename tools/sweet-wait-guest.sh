@@ -118,17 +118,28 @@ EOF
   exit 2
 }
 
+require_value() {
+  # $1 = option, $2 = arguments left. Every option takes a value; when the
+  # value is missing, `shift 2` with one argument left fails silently
+  # (no set -e), so $1 never moved and the parser looped on the same flag
+  # forever (#52). Exit 2 with usage instead.
+  if [ "$2" -lt 2 ]; then
+    echo "sweet-wait-guest: $1 needs a value" >&2
+    usage
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --mon) MON="${2:-}"; shift 2 ;;
-    --outdir) OUTDIR="${2:-}"; shift 2 ;;
-    --deadline) DEADLINE="${2:-}"; shift 2 ;;
-    --start) START="${2:-}"; shift 2 ;;
-    --poll) POLL="${2:-}"; shift 2 ;;
-    --settle) SETTLE="${2:-}"; shift 2 ;;
-    --lo) LO="${2:-}"; shift 2 ;;
-    --hi) HI="${2:-}"; shift 2 ;;
-    --snap-cmd) SNAP_CMD="${2:-}"; shift 2 ;;
+    --mon) require_value "$1" "$#"; MON="${2:-}"; shift 2 ;;
+    --outdir) require_value "$1" "$#"; OUTDIR="${2:-}"; shift 2 ;;
+    --deadline) require_value "$1" "$#"; DEADLINE="${2:-}"; shift 2 ;;
+    --start) require_value "$1" "$#"; START="${2:-}"; shift 2 ;;
+    --poll) require_value "$1" "$#"; POLL="${2:-}"; shift 2 ;;
+    --settle) require_value "$1" "$#"; SETTLE="${2:-}"; shift 2 ;;
+    --lo) require_value "$1" "$#"; LO="${2:-}"; shift 2 ;;
+    --hi) require_value "$1" "$#"; HI="${2:-}"; shift 2 ;;
+    --snap-cmd) require_value "$1" "$#"; SNAP_CMD="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "sweet-wait-guest: unknown argument $1" >&2; usage ;;
   esac
