@@ -15,7 +15,7 @@
 #
 # Every poll prints a line, so a failed run shows the boot curve instead of going
 # silent. Exit codes: 0 ready (and snapshotted), 3 deadline, 4 probe could not
-# read the panel, 2 usage.
+# read the panel, 5 snapshot-save failed, 2 usage.
 set -u
 
 # PYTHON is overridable so the suite can drive this with the interpreter
@@ -71,6 +71,23 @@ in_band() {
   "$PYTHON" -c "import sys; v=float('$1'); sys.exit(0 if $LO <= v <= $HI else 1)" 2>/dev/null
 }
 
+save_snapshot() {
+  # $1 = lit value. Runs $SNAP_CMD when set; 0 when there is nothing to save
+  # or the save worked, 1 when the save failed. Both in-band branches share
+  # this one check (#49): a failed save must never look like a ready guest,
+  # because rootfs.yml writes SNAPSHOT_TAKEN=1 on exit 0 and publishes the
+  # snapshot artifact from it.
+  if [ -z "$SNAP_CMD" ]; then
+    return 0
+  fi
+  if eval "$SNAP_CMD"; then
+    echo "wait-guest: snapshot taken at ${t}s (lit $1%)"
+    return 0
+  fi
+  echo "wait-guest: snapshot-save failed at ${t}s (lit $1%)"
+  return 1
+}
+
 echo "wait-guest: starting at ${START}s, polling every ${POLL}s until ${DEADLINE}s (band ${LO}-${HI}%)"
 sleep "$START"
 t=$START
@@ -84,15 +101,12 @@ while [ "$t" -lt "$DEADLINE" ]; do
   fi
   echo "wait-guest: ${t}s lit ${LIT}%"
   if in_band "$LIT"; then
-    if [ -n "$SNAP_CMD" ]; then
-      if eval "$SNAP_CMD"; then
-        echo "wait-guest: snapshot taken at ${t}s (lit ${LIT}%)"
-      else
-        echo "wait-guest: snapshot-save failed at ${t}s -- continuing to poll"
-      fi
+    if save_snapshot "$LIT"; then
+      echo "WAIT_GUEST=ready lit=${LIT}% at=${t}s"
+      exit 0
     fi
-    echo "WAIT_GUEST=ready lit=${LIT}% at=${t}s"
-    exit 0
+    echo "WAIT_GUEST=snapshot_failed"
+    exit 5
   fi
 
   # Not there yet. Wake the display and try the unlock gesture, which the guest
@@ -106,11 +120,12 @@ while [ "$t" -lt "$DEADLINE" ]; do
   if [ -n "$LIT2" ]; then
     echo "wait-guest: ${t}s after the gesture lit ${LIT2}%"
     if in_band "$LIT2"; then
-      if [ -n "$SNAP_CMD" ]; then
-        eval "$SNAP_CMD" && echo "wait-guest: snapshot taken at ${t}s (lit ${LIT2}%)"
+      if save_snapshot "$LIT2"; then
+        echo "WAIT_GUEST=ready lit=${LIT2}% at=${t}s"
+        exit 0
       fi
-      echo "WAIT_GUEST=ready lit=${LIT2}% at=${t}s"
-      exit 0
+      echo "WAIT_GUEST=snapshot_failed"
+      exit 5
     fi
   fi
 
