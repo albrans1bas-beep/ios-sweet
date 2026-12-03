@@ -218,13 +218,6 @@ def main():
                   "subprocess.run(['x'], text=True, encoding='latin-1')  "
                   "# cp1252-probe: the tool writes latin-1")
             latin = non_utf8_encodings(tmp)
-            probe("import subprocess",
-                  "subprocess.run(['é'], text=True, encoding='cp1252'); "
-                  "subprocess.run([], text=True, encoding='cp1252') "
-                  "# cp1252-probe: only the second call")
-            adjacent = non_utf8_encodings(tmp)
-            check("a trailing declaration only covers its own call",
-                  adjacent == [2], f"adjacent={adjacent}")
             check("an undeclared non-utf-8 encoding still fails",
                   bare == [2] and empty == [2],
                   f"bare={bare} empty-reason={empty}")
@@ -312,6 +305,16 @@ def main():
         os.unlink(fixture_path)
     check("detector passes encoding='utf-8' with errors='replace'",
           flagged == [], f"flagged={flagged}")
+
+    with tempfile.TemporaryDirectory() as td:
+        pair = pathlib.Path(td) / "adjacent.py"
+        pair.write_text("import subprocess\n"
+                        "subprocess.run(['é'], text=True, encoding='cp1252'); "
+                        "subprocess.run([], text=True, encoding='cp1252') "
+                        "# cp1252-probe: only the second call\n", encoding="utf-8")
+        adjacent = non_utf8_encodings(pair)
+        check("a trailing declaration only covers its own call",
+              adjacent == [2], f"adjacent={adjacent}")
 
     ok = sum(1 for _, p in results if p)
     print(f"\n{ok}/{len(results)} checks passed")
