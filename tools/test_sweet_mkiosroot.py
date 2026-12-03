@@ -68,8 +68,11 @@ def find_bash(path=None):
     output at all, whether the script was named by absolute path or
     by bare name (runs 46969104436, 46971060100, 46971790701). The
     sweep puts Git's bin first on PATH, so scanning PATH in order and
-    skipping any System32 directory lands on Git's bash. Returns the
-    full path, or None when no usable bash is on PATH.
+    skipping any System32 directory lands on Git's bash. On POSIX a
+    candidate must also be executable: a stray non-executable file named
+    bash earlier on PATH used to win and then died with PermissionError
+    before any guard check ran (issue #19). Returns the full path, or
+    None when no usable bash is on PATH.
     """
     if path is None:
         path = os.environ.get('PATH', '')
@@ -84,8 +87,14 @@ def find_bash(path=None):
             continue
         for name in names:
             candidate = os.path.join(directory, name)
-            if os.path.isfile(candidate):
-                return candidate
+            if not os.path.isfile(candidate):
+                continue
+            # POSIX only: skip a candidate that cannot be executed.
+            # On Windows executability is by extension, so isfile is
+            # enough there and a chmod-style check would be meaningless.
+            if os.name != 'nt' and not os.access(candidate, os.X_OK):
+                continue
+            return candidate
     return None
 
 
@@ -147,14 +156,34 @@ def main():
         for d in (sys32, gitbin):
             os.makedirs(d)
             for name in ('bash', 'bash.exe'):
-                with open(os.path.join(d, name), 'w') as f:
+                fake = os.path.join(d, name)
+                with open(fake, 'w') as f:
                     f.write('fake bash')
+                # The resolver requires an executable candidate on
+                # POSIX (issue #19), so the fakes must be executable
+                # or they would be skipped and these checks would fail.
+                os.chmod(fake, 0o755)
         want = os.path.join(gitbin,
                             'bash.exe' if os.name == 'nt' else 'bash')
         check('bash resolution skips a System32 bash for a later one',
               find_bash(os.pathsep.join([sys32, gitbin])) == want)
         check('bash resolution says None with only a System32 bash',
               find_bash(sys32) is None)
+        if os.name != 'nt':
+            # A non-executable bash earlier on PATH must lose to a
+            # working one later on PATH (issue #19): a stray chmod
+            # 644 file named bash used to win and then died with
+            # PermissionError before any guard check ran.
+            deadbin = os.path.join(fakebin, 'dead')
+            os.makedirs(deadbin)
+            dead = os.path.join(deadbin, 'bash')
+            with open(dead, 'w') as f:
+                f.write('not executable')
+            os.chmod(dead, 0o644)
+            check('bash resolution skips a non-executable bash for a later one',
+                  find_bash(os.pathsep.join([deadbin, gitbin])) == want)
+            check('bash resolution says None with only a non-executable bash',
+                  find_bash(deadbin) is None)
         check('bash resolution finds a real bash on this host',
               find_bash() is not None
               and os.path.basename(find_bash()).startswith('bash'))
