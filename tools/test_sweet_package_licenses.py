@@ -121,7 +121,7 @@ def run_tool_cp1252(*argv):
     env = dict(os.environ, PYTHONIOENCODING="cp1252")
     return subprocess.run(
         [sys.executable, TOOL, *argv],
-        encoding='cp1252', errors='replace', capture_output=True, text=True,
+        encoding='cp1252', errors='replace', capture_output=True, text=True,  # cp1252-probe: this suite pins the Windows console decode, so cp1252 is the thing under test
         timeout=60, env=env)
 
 
