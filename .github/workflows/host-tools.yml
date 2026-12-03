@@ -29,7 +29,7 @@ name: host-tools
 # test_sweet_usbnet.py, test_sweet_log_pull.py,
 # test_sweet_local_build_image.py, test_sweet_mkiosroot.py,
 # test_sweet_adt.py, test_sweet_mgprobe.py, test_sweet_m0_gate.py,
-# test_qemu_cmdline.py, test_sweet_package_licenses.py) only ever ran on the
+# test_qemu_cmdline.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -443,7 +443,5 @@ jobs:
         run: python3 tools/test_sweet_m0_gate.py
       - name: QEMU cmdline tests (2 checks, real QEMU, no guest)
         run: python3 tools/test_qemu_cmdline.py
-      - name: Installer script tests (29 checks, static checks only, no guest)
+      - name: Installer script tests (38 checks, static checks only, no guest)
         run: python3 tools/test_sweet_packaging.py
-      - name: Licence staging tests (28 checks, fake sources, no guest)
-        run: python3 tools/test_sweet_package_licenses.py
