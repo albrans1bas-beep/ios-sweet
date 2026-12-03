@@ -16,6 +16,14 @@ encoding= and errors=. A call with the right encoding but no
 errors='replace' still aborts on an invalid byte (issue #41), so
 the guard must flag it, not just the missing-encoding case.
 
+Text mode is not just text=True: passing encoding= or errors= alone
+also switches a subprocess call to text mode (issue #41 follow-up),
+so a call with encoding='utf-8' and no text=True still raises
+UnicodeDecodeError on an invalid byte, and a call with only
+errors='replace' still decodes with the machine locale. All three
+detectors below treat text, universal_newlines, encoding and errors
+as text-mode selectors.
+
 One file is exempt by design: tools/test-guest-m0.py is the user's
 file under the work split on issue #1, and it still has one bare
 text=True call (line 50). The exemption is pinned by a check below,
@@ -47,6 +55,23 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'} - {name}" + (f"  [{detail}]" if detail else ""))
 
 
+def is_text_call(node):
+    """True for a subprocess call that decodes its child's output.
+
+    text= and universal_newlines= are the obvious selectors, but
+    encoding= or errors= alone also switch the call to text mode
+    (issue #41 follow-up): CPython enters text mode when any of the
+    four is given. A detector that only looks for text= passes an
+    encoding-only call that still raises UnicodeDecodeError on an
+    invalid byte.
+    """
+    name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+    if name not in CALLS:
+        return False
+    kw = {k.arg for k in node.keywords if k.arg}
+    return bool(kw & {"text", "universal_newlines", "encoding", "errors"})
+
+
 def text_calls_without_encoding(path):
     """Line numbers of text-producing subprocess calls with no encoding=."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -54,11 +79,10 @@ def text_calls_without_encoding(path):
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-        if name not in CALLS:
+        if not is_text_call(node):
             continue
         kw = {k.arg for k in node.keywords if k.arg}
-        if ("text" in kw or "universal_newlines" in kw) and "encoding" not in kw:
+        if "encoding" not in kw:
             bad.append(node.lineno)
     return bad
 
@@ -138,12 +162,10 @@ def non_utf8_encodings(path):
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-        if name not in CALLS:
+        if not is_text_call(node):
             continue
         kw = {k.arg: k.value for k in node.keywords if k.arg}
-        if (("text" in kw or "universal_newlines" in kw)
-                and "encoding" in kw):
+        if "encoding" in kw:
             calls.append(node)
 
     def span(node):
@@ -201,14 +223,12 @@ def text_calls_without_errors(path):
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-        if name not in CALLS:
+        if not is_text_call(node):
             continue
         kw = {k.arg: k.value for k in node.keywords if k.arg}
-        if "text" in kw or "universal_newlines" in kw:
-            value = kw.get("errors")
-            if not (isinstance(value, ast.Constant) and value.value == "replace"):
-                bad.append(node.lineno)
+        value = kw.get("errors")
+        if not (isinstance(value, ast.Constant) and value.value == "replace"):
+            bad.append(node.lineno)
     return bad
 
 
@@ -420,25 +440,32 @@ def main():
     check("the only exempt file is test-guest-m0.py",
           EXEMPT == {"test-guest-m0.py"}, f"exempt={sorted(EXEMPT)}")
 
-    # 5. Positive control: the detector flags a bare text=True call.
-    snippet = "import subprocess\nsubprocess.run(['x'], text=True)\n"
-    tree = ast.parse(snippet)
-    flagged = [n.lineno for n in ast.walk(tree)
-               if isinstance(n, ast.Call)
-               and "text" in {k.arg for k in n.keywords if k.arg}
-               and "encoding" not in {k.arg for k in n.keywords if k.arg}]
+    # 5. Positive control: the real detector flags a bare text=True
+    # call. The controls below run the real detectors on temp files,
+    # not a re-implementation of the selector, so a selector gap in
+    # the detector fails the control too (issue #41 follow-up).
+    def run_detector(detector, source):
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
+                                         encoding="utf-8") as f:
+            f.write(source)
+            fixture_path = f.name
+        try:
+            return detector(pathlib.Path(fixture_path))
+        finally:
+            os.unlink(fixture_path)
+
+    flagged = run_detector(
+        text_calls_without_encoding,
+        "import subprocess\nsubprocess.run(['x'], text=True)\n")
     check("detector flags a bare text=True call (not vacuous)",
           flagged == [2], f"flagged={flagged}")
 
     # 6. Negative control: the detector passes an encoded call.
-    snippet = ("import subprocess\n"
-               "subprocess.run(['x'], encoding='utf-8', "
-               "errors='replace', text=True)\n")
-    tree = ast.parse(snippet)
-    flagged = [n.lineno for n in ast.walk(tree)
-               if isinstance(n, ast.Call)
-               and "text" in {k.arg for k in n.keywords if k.arg}
-               and "encoding" not in {k.arg for k in n.keywords if k.arg}]
+    flagged = run_detector(
+        text_calls_without_encoding,
+        "import subprocess\n"
+        "subprocess.run(['x'], encoding='utf-8', "
+        "errors='replace', text=True)\n")
     check("detector passes an encoded text=True call",
           flagged == [], f"flagged={flagged}")
 
@@ -472,6 +499,89 @@ def main():
         os.unlink(fixture_path)
     check("detector passes encoding='utf-8' with errors='replace'",
           flagged == [], f"flagged={flagged}")
+
+    # 9. Positive control: the real detector flags an encoding-only
+    # call (no text=True) with the handler omitted (issue #41
+    # follow-up). encoding= alone switches the call to text mode,
+    # so the old text-only selector passed this fixture 8/8 while
+    # the fixture itself raised UnicodeDecodeError on a 0xff byte.
+    flagged = run_detector(
+        text_calls_without_errors,
+        "import subprocess\n"
+        "subprocess.run(['x'], capture_output=True, "
+        "encoding='utf-8')\n")
+    check("detector flags an encoding-only call without "
+          "errors='replace'",
+          flagged == [2], f"flagged={flagged}")
+
+    # 10. Positive control: the real detector flags an errors-only
+    # call (no encoding). errors= alone also switches the call to
+    # text mode, so it decodes with the machine locale unless an
+    # explicit encoding is present.
+    flagged = run_detector(
+        text_calls_without_encoding,
+        "import subprocess\n"
+        "subprocess.run(['x'], capture_output=True, "
+        "errors='replace')\n")
+    check("detector flags an errors-only call without encoding=",
+          flagged == [2], f"flagged={flagged}")
+
+    # 11. Negative control: an encoding-only call with the handler
+    # passes both detectors.
+    fixture = ("import subprocess\n"
+               "subprocess.run(['x'], capture_output=True, "
+               "encoding='utf-8', errors='replace')\n")
+    flagged_enc = run_detector(text_calls_without_encoding, fixture)
+    flagged_err = run_detector(text_calls_without_errors, fixture)
+    check("detector passes an encoding-only call with "
+          "errors='replace'",
+          flagged_enc == [] and flagged_err == [],
+          f"encoding={flagged_enc} errors={flagged_err}")
+
+    # 12. Runtime proof, not just detector proof: the encoding-only
+    # fixture really does raise UnicodeDecodeError on a 0xff byte,
+    # and the same fixture with errors='replace' really does finish.
+    # This pins the Python semantics the selector relies on, so a
+    # future interpreter change fails loudly instead of silently
+    # passing the guard.
+    fixture = ("import subprocess, sys\n"
+               "subprocess.run([sys.executable, '-c', "
+               "'import os; os.write(1, bytes([255]))'], "
+               "capture_output=True, encoding='utf-8')\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
+                                     encoding="utf-8") as f:
+        f.write(fixture)
+        fixture_path = f.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, fixture_path],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=60)
+        aborts = (proc.returncode != 0
+                  and "UnicodeDecodeError" in proc.stderr)
+    finally:
+        os.unlink(fixture_path)
+    fixture = ("import subprocess, sys\n"
+               "subprocess.run([sys.executable, '-c', "
+               "'import os; os.write(1, bytes([255]))'], "
+               "capture_output=True, encoding='utf-8', "
+               "errors='replace')\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
+                                     encoding="utf-8") as f:
+        f.write(fixture)
+        fixture_path = f.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, fixture_path],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=60)
+        finishes = proc.returncode == 0
+    finally:
+        os.unlink(fixture_path)
+    check("an encoding-only call really aborts on 0xff, and finishes "
+          "with errors='replace'",
+          aborts and finishes,
+          f"aborts={aborts} finishes={finishes}")
 
     ok = sum(1 for _, p in results if p)
     print(f"\n{ok}/{len(results)} checks passed")
