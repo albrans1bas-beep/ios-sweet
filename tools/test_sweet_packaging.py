@@ -54,7 +54,7 @@ Checks:
  25. no active SignTool line — signing happens only on the owner's
      machine, never in CI;
  26. the ForkCommit guard fails the build when it is empty;
- 27. ArchitecturesAllowed=x64compatible (ARM64 Windows waits on
+ 27. ArchitecturesAllowed=x64os (ARM64 Windows waits on
      track B);
  28. host-tools.yml runs this suite;
  29. host-tools.yml triggers on packaging/** so a script change runs it.
@@ -268,8 +268,16 @@ def main():
           not active_sign, ', '.join(active_sign))
     check('ForkCommit guard fails the build when empty',
           '#if ForkCommit == ""' in iss and '#error' in iss)
-    check('x64 only until track B (ArchitecturesAllowed=x64compatible)',
-          re.search(r'(?m)^ArchitecturesAllowed=x64compatible\s*$', setup) is not None)
+    # Issue #22: x64compatible matches ARM64 Windows 11 too, because
+    # it can run x64 binaries via emulation (jrsoftware.org/ishelp/
+    # topic_archidentifiers.htm). Only native x64 Windows is in scope
+    # for this release, so the value must be x64os, which matches x64
+    # Windows only. Pin both halves: native x64 accepted, ARM64
+    # excluded.
+    check('native x64 accepted (ArchitecturesAllowed=x64os, issue #22)',
+          re.search(r'(?m)^ArchitecturesAllowed=x64os\s*$', setup) is not None)
+    check('ARM64 excluded (no x64compatible, issue #22)',
+          'x64compatible' not in setup)
     ht = open(HOST_TOOLS, encoding='utf-8').read() if os.path.isfile(HOST_TOOLS) else ''
     check('host-tools.yml runs this suite',
           'run: python3 tools/test_sweet_packaging.py' in ht)
