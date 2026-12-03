@@ -396,6 +396,10 @@ def main():
         env = dict(fake.env)
         env.pop('QEMU_IMG', None)
         env['PATH'] = tempfile.mkdtemp()  # empty dir: nothing to find
+        # #85: emptying PATH is not enough - find_qemu_img also probes the
+        # install directories, so 'no qemu-img anywhere' is unprovable from
+        # inside a check on a host that has one. State the world instead.
+        env['SWEET_QEMU_IMG_DIRS'] = ''
         fake.reset('ok')
         r = subprocess.run([sys.executable, TOOL, '--rundir', rundir, 'list'],
                            encoding='utf-8', errors='replace', capture_output=True, text=True, env=env)

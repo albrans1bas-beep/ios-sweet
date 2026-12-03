@@ -62,9 +62,21 @@ def find_qemu_img(explicit=None):
         if found:
             return found
     if os.name == "nt":
-        for directory in ("C:/Program Files/QEMU",
-                          "C:/Program Files/qemu",
-                          "C:/Program Files (x86)/QEMU"):
+        # SWEET_QEMU_IMG_DIRS states the install directories to probe
+        # (os.pathsep separated; empty string = none). A check that has to
+        # prove "no qemu-img anywhere" cannot do it while the host's real
+        # install answers the question: emptying PATH still found
+        # C:/Program Files/QEMU here and the tool proceeded to the snapshot
+        # branch, so the check saw rc=2 instead of 1 (issue #85). The same
+        # call is useful to a caller who wants PATH only.
+        override = os.environ.get("SWEET_QEMU_IMG_DIRS")
+        if override is None:
+            directories = ("C:/Program Files/QEMU",
+                           "C:/Program Files/qemu",
+                           "C:/Program Files (x86)/QEMU")
+        else:
+            directories = tuple(d for d in override.split(os.pathsep) if d)
+        for directory in directories:
             candidate = os.path.join(directory, "qemu-img.exe")
             if os.path.isfile(candidate):
                 return candidate
@@ -88,6 +100,46 @@ def resolve_overlay(args):
     return overlay
 
 
+def port_listening(port, host='127.0.0.1'):
+    """True when the OS says something is LISTENING on host:port.
+
+    Needed because a connect timeout is ambiguous, and on Windows it is not
+    even rare: a closed loopback port reports TimeoutError, not
+    ConnectionRefusedError (measured 3x: 0.52 s timeouts, and
+    `socket.timeout is TimeoutError`), so the old shape read a *stopped* QEMU
+    as "wedged, assuming it is still running" and told the user to stop a
+    process that was not there (#85).
+
+    A listening socket accepts in milliseconds. So a timeout together with
+    "nothing is LISTENING" means no QEMU, while a timeout with a LISTENING
+    socket means a wedged accept queue - the case the fail-closed branch was
+    written for, and the one the qemu-img lock is the backstop for.
+
+    No new dependency: `netstat -ano -p TCP` on Windows, /proc/net/tcp on Linux
+    (state 0A is LISTEN). When neither can answer, say False and let the caller
+    keep its fail-closed default - an unmeasured port must not read as wedged.
+    """
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["netstat", "-ano", "-p", "TCP"],
+                               encoding="utf-8", errors="replace",
+                               capture_output=True, timeout=10)
+            for line in (r.stdout or "").splitlines():
+                f = line.split()
+                if len(f) >= 4 and f[3].upper() == "LISTENING" \
+                        and f[1].endswith(":%d" % port):
+                    return True
+            return False
+        want = "%04X" % port
+        for line in open("/proc/net/tcp", encoding="utf-8", errors="replace"):
+            f = line.split()
+            if len(f) >= 4 and f[3] == "0A" and f[1].rsplit(":", 1)[-1].upper() == want:
+                return True
+        return False
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
 def qemu_running(rundir):
     """True when the QMP monitor in <rundir>/mon.txt answers.
 
@@ -107,6 +159,7 @@ def qemu_running(rundir):
         print("sweet-rollback: cannot read %s: %s" % (mon_file, e),
               file=sys.stderr)
         return False
+    host = port = None
     try:
         if endpoint.startswith("tcp:"):
             host, port = endpoint[4:].rsplit(":", 1)
@@ -122,6 +175,12 @@ def qemu_running(rundir):
         # outlives the run that wrote it).
         return False
     except socket.timeout:
+        # Something holds the socket but may never accept. Before failing
+        # closed on that, ask the OS: on Windows a closed loopback port times
+        # out rather than refusing, so this branch used to report a stopped
+        # QEMU as still running and rollback never reached qemu-img (#85).
+        if port is not None and not port_listening(int(port), host):
+            return False
         # Something holds the socket but never accepts: a wedged QEMU
         # rather than a dead one. Fail closed.
         print("sweet-rollback: QMP endpoint %s answers too slowly to "
