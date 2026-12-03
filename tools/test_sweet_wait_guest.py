@@ -17,6 +17,10 @@ fixed-fraction passes that missed the window twice (run 46942612833: 0.8 % lit a
        WAIT_GUEST=snapshot_failed, never "ready" -- in both in-band
        branches (#49). rootfs.yml writes SNAPSHOT_TAKEN=1 on exit 0,
        so a lying ready would publish a snapshot that was never saved.
+  10   the wall-clock deadline holds with a nonzero settle (#50): an
+       out-of-band guest with --deadline 1 --settle 2 finishes in ~1 s,
+       not ~3 s. The old loop counted only POLL, so the settle and the
+       probe/gesture time ran past the deadline it printed.
 
 Run: python tools/test_sweet_wait_guest.py
 Exit status is 0 when every check passes.
@@ -25,6 +29,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 if hasattr(sys.stdout, 'reconfigure'):   # cp1252 console: a replacement char must not crash the run
     sys.stdout.reconfigure(errors='replace')
@@ -113,9 +118,8 @@ def main():
           f'runs={snaps(snap_log)}')
 
     # 4-5: never in band -> deadline, with a lit figure at every poll.
-    # A nonzero --poll is required here: the deadline is measured by the clock
-    # the loop advances, so poll 0 would never reach it (and the script would
-    # then only stop when the probe runs dry, which is a different exit).
+    # A nonzero --poll is required here so the loop sleeps between polls
+    # instead of busy-probing until the (wall-clock) deadline.
     tmp = sandbox([1] * 10, '')
     r, snap_log = run(tmp, '--deadline', '2', '--start', '0', '--poll', '1')
     polls = [ln for ln in r.stdout.splitlines() if 'lit ' in ln]
@@ -153,6 +157,23 @@ def main():
           r.returncode == 5 and 'WAIT_GUEST=snapshot_failed' in r.stdout
           and 'WAIT_GUEST=ready' not in r.stdout,
           f'rc={r.returncode} out={r.stdout.strip().splitlines()[-1:]!r}')
+
+    # 10: the deadline is wall-clock, even with a nonzero settle (#50).
+    # The issue's repro: --start 0 --poll 1 --settle 2 --deadline 1 took
+    # 3.08 s. The settle is capped by the time left, so this must finish
+    # in about a second; 2.5 s of slack covers a loaded runner and the
+    # one-second granularity of `date +%s`.
+    tmp = sandbox([1] * 10, '')
+    t0 = time.monotonic()
+    r, snap_log = run(tmp, '--deadline', '1', '--start', '0',
+                      '--poll', '1', '--settle', '2')
+    elapsed = time.monotonic() - t0
+    check('the wall-clock deadline holds with a nonzero settle',
+          r.returncode == 3 and 'WAIT_GUEST=timeout' in r.stdout
+          and elapsed < 2.5,
+          f'rc={r.returncode} elapsed={elapsed:.2f}s')
+    check('nothing is snapshotted on a wall-clock timeout', snaps(snap_log) == 0,
+          f'runs={snaps(snap_log)}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
