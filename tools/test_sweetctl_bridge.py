@@ -35,6 +35,12 @@ Covers GUEST-BRIDGE.md checklist item 2 (length-prefixed frames):
  22. clip-get on an empty pasteboard prints nothing, exit 0
  23. helper error on clip-set / clip-get: exit 1
  24. clip-set / clip-get with no listener: exit 2
+ 25. the suite's own verdict lines print on a cp1252 console:
+     check() escapes non-ASCII in its evidence, so the unicode
+     clip-set check no longer aborts the run the way it did on
+     Windows (issue #9); the file-put success line in sweetctl.py
+     is ASCII-only too (the U+2026 it ended with came back as byte
+     0x85 under cp1252, which the suite's UTF-8 decode choked on)
 Run: python3 test_sweetctl_bridge.py
 """
 import hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zipfile
@@ -46,8 +52,21 @@ SWEETCTL = os.path.join(HERE, 'sweetctl.py')
 FAILURES = []
 
 
+def _ascii(line):
+    # A verdict line can carry non-ASCII — the clip-set unicode check
+    # prints repr('مرحبا 🌍') — and on Windows this suite's own stdout
+    # is cp1252, which cannot encode it: printing the raw line aborted
+    # the whole run at that check (issue #9). Escape non-ASCII so every
+    # verdict prints, on any code page, with the evidence still readable
+    # as \u0645\u0631\u062d\u0628\u0627.
+    return line.encode('ascii', 'backslashreplace').decode('ascii')
+
+
 def check(name, cond, extra=''):
-    print(('PASS' if cond else 'FAIL'), name, extra)
+    line = ('PASS' if cond else 'FAIL') + ' ' + name
+    if extra:
+        line += ' ' + extra
+    print(_ascii(line))
     if not cond:
         FAILURES.append(name)
 
@@ -234,6 +253,17 @@ def main():
         check('no AF_UNIX in sweetctl.py', 'AF_UNIX' not in ctl_src)
         check('sweetctl.py takes a tcp endpoint',
               'tcp:host:port' in ctl_src and 'bridge.txt' in ctl_src)
+
+        # Verdict lines print on a cp1252 console too: the clip-set
+        # unicode check prints repr('مرحبا 🌍') as its evidence, and
+        # the raw print aborted the whole run at that check on Windows
+        # (issue #9). Pins the escape, and fails on the old check()
+        # which has no _ascii helper at all.
+        check('verdict lines escape non-ASCII (cp1252 console)',
+              _ascii('مرحبا 🌍').isascii()
+              and '\\u0645' in _ascii('مرحبا')
+              and '\\U0001f30d' in _ascii('🌍'),
+              _ascii("clip 'مرحبا 🌍'"))
 
         r = run_ctl(tmp, 'ping', bridge=fake.endpoint)
         check('ping exit 0 + version', r.returncode == 0 and 'version 1' in r.stdout, r.stdout.strip())
