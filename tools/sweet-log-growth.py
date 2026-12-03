@@ -28,7 +28,8 @@ Usage:
 
 Exit codes, so a job can tell the outcomes apart:
     0  measured: within_cap / rotating / plateau / growing (see LOG_GROWTH)
-    2  fewer than two samples: growth is unmeasured, not fine
+    2  fewer than two samples: growth is unmeasured, not fine; or the
+       interval is not a usable sampling interval (issue #71)
     3  measured, final size above --max-mb
     4  the log does not exist
 
@@ -44,6 +45,7 @@ Run: python tools/sweet-log-growth.py --log <path> [--interval S] [--samples N]
 """
 import argparse
 import json
+import math
 import os
 import signal
 import sys
@@ -208,6 +210,18 @@ def main(argv=None):
         print(f'log-growth: {args.log} {cur / MB:.1f} MB ({cur} bytes)')
         print(f'LOG_GROWTH=size size_mb={cur / MB:.1f}')
         return 0
+
+    if args.interval < 0 or not math.isfinite(args.interval):
+        # Issue #71: a negative or non-finite interval is not a sampling
+        # interval at all. The old code slept through it -- Event.wait
+        # returns at once for a negative or NaN delay -- and then
+        # reported a successful cap measurement over samples taken 0 s
+        # apart; inf hung the sampler forever in its bounded sleeps.
+        # Refuse before taking any sample, with a clear argument error
+        # and no LOG_GROWTH line: there is no measurement here. Zero is
+        # still allowed -- callers use it for a back-to-back pair.
+        ap.error(f'--interval {args.interval} is not a usable sampling '
+                 f'interval; give a finite number of seconds, 0 or more')
 
     if args.samples < 2:
         # One reading cannot say whether a log is growing. Refuse rather than
