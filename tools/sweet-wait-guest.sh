@@ -15,7 +15,9 @@
 #
 # Every poll prints a line, so a failed run shows the boot curve instead of going
 # silent. Exit codes: 0 ready (and snapshotted), 3 deadline, 4 probe could not
-# read the panel, 5 snapshot-save failed, 2 usage.
+# read the panel, 5 snapshot-save failed, 2 usage. The 3/4 split is the
+# diagnosis rootfs.yml prints: 3 means the panel was readable but the guest
+# never reached the home band, 4 means no probe ever read the panel at all.
 #
 # The deadline is a wall-clock budget from the moment this script starts
 # (issue #50): the old loop advanced a logical clock by POLL per cycle, so a
@@ -32,6 +34,15 @@
 # never accepted as ready, never snapshotted, and never triggers gestures.
 # A late first probe exits 3 before any gesture runs; a late second probe
 # exits 3 before its reading is accepted.
+#
+# A probe that cannot read the panel is not a verdict, it is an outage
+# (issue #51): the old script exited 4 on the first empty probe, so one
+# transient failure -- a monitor hiccup after a readable panel -- reported
+# "could not read the panel at all" and never retried. Now a failed read
+# is retried within the deadline, and the exit code is decided at the
+# deadline from whether any probe ever succeeded (EVER_READ): never
+# readable is 4, readable but never in band is 3. A probe that fails after
+# a successful read is the same outage, not a new failure mode.
 set -u
 
 T0=$(date +%s)
@@ -49,15 +60,26 @@ sleep_capped() {
 }
 
 check_deadline() {
-  # Exit 3 when the wall-clock budget is spent. Called after every blocking
+  # Exit when the wall-clock budget is spent. Called after every blocking
   # call (probe, gestures): a call that returns after the deadline must not
   # be accepted as ready and must not trigger more work (#50 follow-up).
+  # The code is the verdict (#51): 4 when no probe ever read the panel,
+  # 3 when the panel was readable but never reached the home band.
   if [ "$(remaining)" -le 0 ]; then
+    if [ "$EVER_READ" -eq 0 ]; then
+      echo "wait-guest: deadline reached at ${DEADLINE}s without ever reading the panel"
+      echo "WAIT_GUEST=probe_failed"
+      exit 4
+    fi
     echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
     echo "WAIT_GUEST=timeout"
     exit 3
   fi
 }
+
+# Set to 1 by the first probe that returns a reading. Decides the
+# deadline verdict (see check_deadline) and the loop-end exit below.
+EVER_READ=0
 
 # PYTHON is overridable so the suite can drive this with the interpreter
 # that is actually installed (Windows has python, not always python3).
@@ -131,15 +153,27 @@ save_snapshot() {
 
 echo "wait-guest: starting at ${START}s, polling every ${POLL}s until ${DEADLINE}s (band ${LO}-${HI}%)"
 sleep_capped "$START"
-check_deadline
+# Not check_deadline: if the start sleep ate the whole budget no probe was
+# ever attempted, so the honest verdict is a timeout, not probe_failed.
+if [ "$(remaining)" -le 0 ]; then
+  echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
+  echo "WAIT_GUEST=timeout"
+  exit 3
+fi
 
 while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   LIT=$(probe_lit)
+  if [ -n "$LIT" ]; then
+    EVER_READ=1
+  fi
   check_deadline
   if [ -z "$LIT" ]; then
-    echo "wait-guest: $(elapsed)s probe could not read the panel"
-    echo "WAIT_GUEST=probe_failed"
-    exit 4
+    # A failed read is an outage, not a verdict (#51): keep polling inside
+    # the deadline. Only the deadline decides, from EVER_READ, whether the
+    # panel was never readable (4) or readable but out of band (3).
+    echo "wait-guest: $(elapsed)s probe could not read the panel, retrying"
+    sleep_capped "$POLL"
+    continue
   fi
   echo "wait-guest: $(elapsed)s lit ${LIT}%"
   if in_band "$LIT"; then
@@ -163,6 +197,9 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
     break
   fi
   LIT2=$(probe_lit)
+  if [ -n "$LIT2" ]; then
+    EVER_READ=1
+  fi
   check_deadline
   if [ -n "$LIT2" ]; then
     echo "wait-guest: $(elapsed)s after the gesture lit ${LIT2}%"
@@ -174,11 +211,20 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
       echo "WAIT_GUEST=snapshot_failed"
       exit 5
     fi
+  else
+    # Same outage as the first probe (#51): the gesture may have landed
+    # the panel in band, so a failed read here must not end the run.
+    echo "wait-guest: $(elapsed)s probe could not read the panel after the gesture, retrying"
   fi
 
   sleep_capped "$POLL"
 done
 
+if [ "$EVER_READ" -eq 0 ]; then
+  echo "wait-guest: deadline reached at ${DEADLINE}s without ever reading the panel"
+  echo "WAIT_GUEST=probe_failed"
+  exit 4
+fi
 echo "wait-guest: deadline reached at ${DEADLINE}s without the home band"
 echo "WAIT_GUEST=timeout"
 exit 3
