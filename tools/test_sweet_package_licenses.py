@@ -60,6 +60,9 @@ Checks:
     path intact (issue #48: decoding the child's cp1252 output as
     UTF-8 turned é into U+FFFD, and printing that to a cp1252 stdout
     raised UnicodeEncodeError after staging all six).
+34. the suite itself under a redirected ASCII stdout finishes all
+    33 of its own checks (issue #57: the result printer used to raise
+    UnicodeEncodeError on the café label and die at 29/33).
 
 Run: python tools/test_sweet_package_licenses.py
 Exit status is 0 when every check passes. Fixture sources and temp
@@ -98,9 +101,23 @@ VERSION = "0.2.1"
 results = []
 
 
+def _renderable(line):
+    """Escape what the parent stream cannot represent (issue #57).
+
+    The checks themselves compare exact Unicode — issue #48's café
+    path assertion stays byte-for-byte — but printing a result line
+    with a literal é to a redirected ASCII stdout raised
+    UnicodeEncodeError and killed the suite before it finished.
+    backslashreplace keeps the path visible (as \\xe9) instead of
+    dropping it, and leaves representable characters untouched.
+    """
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return line.encode(enc, "backslashreplace").decode(enc)
+
+
 def check(name, ok, detail=""):
     results.append((name, ok))
-    print(f"{'PASS' if ok else 'FAIL'} - {name}" + (f"  [{detail}]" if detail else ""))
+    print(_renderable(f"{'PASS' if ok else 'FAIL'} - {name}" + (f"  [{detail}]" if detail else "")))
 
 
 def run_tool(*argv):
@@ -141,7 +158,7 @@ def main():
         compiles = True
     except py_compile.PyCompileError as e:
         compiles = False
-        print("   ", e)
+        print(_renderable(f"    {e}"))
     check("tool compiles", compiles)
 
     r = run_tool("--help")
@@ -341,10 +358,31 @@ def main():
     check("host-tools.yml runs this suite",
           "tools/test_sweet_package_licenses.py" in host_tools)
 
+    # Issue #57: the exact repro — the suite itself under a redirected
+    # ASCII stdout. Before the fix the result printer raised
+    # UnicodeEncodeError on the café label and the suite died at 29/33
+    # instead of finishing. The child runs with the guard set so it
+    # does not spawn a grandchild; the parent only asserts the child
+    # finished all 33 of its own checks.
+    if os.environ.get("SWEET_LICENSE_SUITE_ASCII_SELFTEST") != "1":
+        env = dict(os.environ, PYTHONIOENCODING="ascii",
+                   SWEET_LICENSE_SUITE_ASCII_SELFTEST="1",
+                   TMPDIR=tempfile.gettempdir())
+        r = subprocess.run(
+            [sys.executable,
+             os.path.join(HERE, "test_sweet_package_licenses.py")],
+            encoding="utf-8", errors="replace",
+            capture_output=True, text=True, timeout=120, env=env)
+        tail = (r.stdout.strip().splitlines()[-1]
+                if r.stdout.strip() else r.stderr.strip()[:120])
+        check("ASCII stdout renders every result, suite finishes 33/33",
+              r.returncode == 0 and "33/33 checks passed" in r.stdout,
+              f"rc={r.returncode} tail={tail}")
+
     failed = [name for name, ok in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")
     if failed:
-        print("FAILED:", ", ".join(failed))
+        print(_renderable("FAILED: " + ", ".join(failed)))
         return 1
     return 0
 
