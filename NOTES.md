@@ -46,6 +46,14 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### 2026-12-03: Input pacing validation (issue #77)
+
+Swipe and back reject intervals below 12 ms before reading the QEMU monitor
+endpoint. The new CLI check failed on baseline b269303 with a missing
+mon.txt traceback. With the fix, the input suite passes 30/30 and the suite
+hygiene checks pass 11/11 on Linux. No guest boot or CI run was needed for
+the offline validation check.
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container

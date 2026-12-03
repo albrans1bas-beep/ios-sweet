@@ -73,13 +73,19 @@ def resolve_swipe(steps, ms, x1, y1, x2, y2):
     injection, so the gesture is rejected and the run looks like a
     rendering bug instead of an input one.
     """
+    return (steps if steps is not None else default_steps(x1, y1, x2, y2),
+            validate_swipe_ms(ms))
+
+
+def validate_swipe_ms(ms):
+    """Return the effective delay, or reject it before attempting input."""
     effective_ms = ms if ms is not None else SWIPE_MS_DEFAULT
     if effective_ms < SWIPE_MS_MIN:
         sys.exit(f'sweet-input: --ms {effective_ms} is below the {SWIPE_MS_MIN} ms floor; '
                  f'usb-kbd polls at 10 ms with a 16-entry queue, so faster injection is '
                  f'dropped or coalesced and the guest sees one jump instead of a drag '
                  f'(see issue #4)')
-    return (steps if steps is not None else default_steps(x1, y1, x2, y2), effective_ms)
+    return effective_ms
 
 
 def load_qemu_sweet():
@@ -209,6 +215,8 @@ def main():
     k = sub.add_parser('key')
     k.add_argument('qcode')
     a = ap.parse_args()
+    if a.cmd in ('swipe', 'back'):
+        validate_swipe_ms(a.ms)
 
     ep = parse_endpoint(a.mon) if a.mon else parse_endpoint(
         open(os.path.join(a.outdir, 'mon.txt')).read())

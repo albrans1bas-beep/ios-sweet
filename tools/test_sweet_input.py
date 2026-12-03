@@ -12,6 +12,7 @@ python3 test_sweet_input.py"""
 import importlib.util
 import os
 import subprocess
+import tempfile
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -175,6 +176,18 @@ def test_help(mod):
           "--ms 45" in r.stdout and "max(12, distance // 25)" in r.stdout)
 
 
+def test_invalid_pacing_without_monitor():
+    with tempfile.TemporaryDirectory() as outdir:
+        for args in (["swipe", "0", "0", "100", "0"], ["back"]):
+            r = subprocess.run(
+                [sys.executable, os.path.join(HERE, "sweet-input.py"),
+                 "--outdir", outdir, "--ms", "5", *args],
+                encoding="utf-8", errors="replace", capture_output=True, timeout=5)
+            check(f"{args[0]} reports invalid pacing without mon.txt",
+                  r.returncode != 0 and "--ms 5 is below the 12 ms floor" in r.stderr
+                  and "Traceback" not in r.stderr, r.stderr[:600])
+
+
 def main():
     mod = load_input()
     test_defaults(mod)
@@ -182,6 +195,7 @@ def main():
     test_swipe_events(mod)
     test_tap_events(mod)
     test_help(mod)
+    test_invalid_pacing_without_monitor()
     print("test_sweet_input: %d checks passed" % CHECKS)
     return 0
 
