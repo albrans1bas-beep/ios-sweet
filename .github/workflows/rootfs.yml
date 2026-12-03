@@ -373,68 +373,40 @@ jobs:
             else
             echo "mon.txt had no endpoint: $(cat qemu-out/mon.txt 2>/dev/null | head -1)"
             fi
-            # Two passes: the UI can still be stalled at 60%, and taps sent
-            # before the display is on are dropped by the guest.
-            elapsed=0
-            for frac in 75 92; do
-              target=$(( ${{ inputs.secs }} * frac / 100 ))
-              sleep $(( target - elapsed ))
-              elapsed=$target
-              if [ -n "$MON" ]; then
-                echo "tap pass at ${target}s"
-                # Local proof (2026-12-01): only a long slow drag counts as the Home
-                # gesture, and a tap on Settings then produces `exec Preferences`.
-                # Each pass prints the panel first: otherwise the log cannot say
-                # which screen the guest was on.
-                python3 tools/sweet-latency.py --mon "$MON" --probe || true
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 1218 || true   # wake the display
-                sleep 5
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out --steps 60 --ms 45 swipe 562 2380 562 400 || true
-                sleep 25
-                # #1: snapshot point. The gate resumes from a snapshot
-                # taken after unlock, on the home screen, with Settings
-                # never launched -- the state test-guest-m0.py enforces
-                # with its 20:45 home band. Save it here, before the
-                # Settings tap below, and only when the probe says we
-                # are in that band; a snapshot taken at any other moment
-                # makes the cold-launch assertion meaningless
-                # (FAIL-warm). One attempt per pass: pass 1 usually runs
-                # before the guest reaches the home screen, so pass 2
-                # gets the second chance. sweet-runner.py snapshot-save
-                # pauses the guest first and resumes it after, so the
-                # tap drive below is unaffected.
-                if [ -z "$SNAPSHOT_TAKEN" ]; then
-                  # #1: a probe that cannot see the screen and a guest
-                  # out of band are different failures -- the log must
-                  # say which. Run 46860894597 printed "lit ?%" for a
-                  # guest that never booted, which reads the same as a
-                  # late guest. Keep the probe output so the FAILED line
-                  # can name the reason.
-                  PROBE_OUT=$(python3 tools/sweet-latency.py --mon "$MON" --probe 2>&1)
-                  LIT=$(printf '%s\n' "$PROBE_OUT" | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1)
-                  if [ -z "$LIT" ]; then
-                    REASON=$(printf '%s\n' "$PROBE_OUT" | tail -1)
-                    echo "snapshot-point probe FAILED: ${REASON:-no output from sweet-latency.py --probe}"
-                    PROBE_FAILED=1
-                  elif python3 -c "import sys; sys.exit(0 if 20 <= float('$LIT') <= 45 else 1)"; then
-                    echo "snapshot-point probe: lit ${LIT}% (home band 20-45%)"
-                    if python3 tools/sweet-runner.py --mon "$MON" snapshot-save resume1; then
-                      echo "SNAPSHOT_TAKEN=1" >> "$GITHUB_ENV"
-                      SNAPSHOT_TAKEN=1
-                      echo "snapshot resume1 saved -- the gate can resume from this run"
-                    else
-                      echo "snapshot-save failed -- continuing the smoke without a snapshot"
-                    fi
-                  else
-                    echo "snapshot-point probe: lit ${LIT}% (home band 20-45%)"
-                    echo "not in the home band -- no snapshot this pass"
-                  fi
-                fi
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true   # Settings
-                sleep 25
-                python3 tools/sweet-latency.py --mon "$MON" --probe || true
-              fi
-            done
+            # Wait for the guest instead of scheduling two passes (issue #1,
+            # item 3 of #30). Run 46942612833 read 0.8 % lit at both fixed
+            # fractions (33.75 and 41.4 min) -- the guest was still on the Apple
+            # logo, both attempts missed, and no snapshot was published. A guest
+            # that boots in ~33 min on a workstation is slower on a shared
+            # runner, so the window has to be polled for, and a failed run has
+            # to show the boot curve rather than silence.
+            SNAPSHOT_TAKEN=""
+            PROBE_FAILED=""
+            if [ -n "$MON" ]; then
+              set +e
+              bash tools/sweet-wait-guest.sh \
+                --mon "$MON" --outdir qemu-out \
+                --deadline "${{ inputs.secs }}" \
+                --start $(( ${{ inputs.secs }} * 35 / 100 )) \
+                --poll 120 --lo 20 --hi 45 \
+                --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
+              WAIT_RC=$?
+              set -e
+              case $WAIT_RC in
+                0) SNAPSHOT_TAKEN=1
+                   echo "SNAPSHOT_TAKEN=1" >> "$GITHUB_ENV"
+                   echo "snapshot resume1 saved -- the gate can resume from this run" ;;
+                3) echo "the guest never reached the home band before --secs" ;;
+                4) PROBE_FAILED=1
+                   echo "the probe could not read the panel at all" ;;
+                *) echo "wait-guest exited $WAIT_RC" ;;
+              esac
+              # The app-launch evidence (M0) is still wanted whether or not the
+              # snapshot landed: tap Settings and show the screen after it.
+              python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
+              sleep 25
+              python3 tools/sweet-latency.py --mon "$MON" --probe || true
+            fi
             # #1: a probe that could not see the screen is a different
             # failure from a late guest -- say so once at the end, so a
             # run where the guest never appeared is not mistaken for
