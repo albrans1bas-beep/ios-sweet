@@ -15,7 +15,11 @@ Sampling is by file size, not by reading: stat() on a 25 GB file costs nothing,
 so the sampler can sit beside a guest for an hour without touching the disk the
 guest is reading from. A size that goes down means the file was rotated or
 truncated by someone else, and it is counted and reported as such rather than
-turning into a negative rate.
+turning into a negative rate: a reset interval's growth is unknown, not
+negative -- the bytes written before the reset are gone from the measurement,
+so end-minus-start across a reset undercounts output (issue #54: the filed
+repro printed -299.8 MB/min). Only clean intervals feed the mean and peak; a
+run whose every interval reset reports both as unknown.
 
 Usage:
     python tools/sweet-log-growth.py --log D:/ios/run/live8/qemu.log --once
@@ -182,17 +186,34 @@ def main(argv=None):
         return 2
 
     (t_first, first), (t_last, last) = readings[0], readings[-1]
-    rate = rate_mb_per_min(first, last, t_last - t_first)
-    peak = 0.0
+    # Issue #54: a reset interval's growth is unknown, not negative. The
+    # file was truncated mid-interval, so the bytes written before the reset
+    # are gone from the measurement -- end-minus-start across a reset
+    # undercounts output and prints a nonsense negative rate (-299.8 MB/min
+    # on the filed repro). Only clean intervals feed the mean and peak;
+    # reset intervals are reported as unknown.
+    clean_bytes, clean_seconds, peak = 0, 0.0, None
     for (t_a, a), (t_b, b) in zip(readings, readings[1:]):
+        if b < a:
+            print(f'log-growth: t={t_b:.0f}s size={b / MB:.1f} MB '
+                  f'reset -- growth unknown for this interval')
+            continue
         r = rate_mb_per_min(a, b, t_b - t_a)
-        peak = max(peak, r)
+        peak = r if peak is None else max(peak, r)
+        clean_bytes += b - a
+        clean_seconds += t_b - t_a
         print(f'log-growth: t={t_b:.0f}s size={b / MB:.1f} MB '
               f'rate={r:.1f} MB/min')
+    if clean_seconds > 0:
+        rate = round(clean_bytes / MB / (clean_seconds / 60.0), 3)
+    else:
+        rate = None
+    mean_s = f'{rate:.1f}' if rate is not None else 'unknown'
+    peak_s = f'{peak:.1f}' if peak is not None else 'unknown'
     print(f'log-growth: {len(readings)} readings over {t_last:.0f}s, '
           f'{rotations} rotation(s)')
-    print(f'log-growth: final {last / MB:.1f} MB, mean {rate:.1f} MB/min, '
-          f'peak {peak:.1f} MB/min')
+    print(f'log-growth: final {last / MB:.1f} MB, mean {mean_s} MB/min, '
+          f'peak {peak_s} MB/min')
 
     verdict, rc = 'growing', 0
     if args.max_mb is not None and last / MB > args.max_mb:
@@ -201,13 +222,13 @@ def main(argv=None):
         verdict = 'within_cap'
     elif rotations > 0:
         verdict = 'rotating'
-    elif rate <= 0.5 and peak <= 0.5:
+    elif rate is not None and rate <= 0.5 and peak <= 0.5:
         # A log that stopped growing is the answer this issue asks for, and it
         # must read differently from one that is still climbing - "idle" and
         # "bounded" are not the same claim.
         verdict = 'plateau'
-    print(f'LOG_GROWTH={verdict} final_mb={last / MB:.1f} mean_mb_per_min={rate:.1f} '
-          f'peak_mb_per_min={peak:.1f} rotations={rotations} samples={len(readings)}')
+    print(f'LOG_GROWTH={verdict} final_mb={last / MB:.1f} mean_mb_per_min={mean_s} '
+          f'peak_mb_per_min={peak_s} rotations={rotations} samples={len(readings)}')
     return rc
 
 
