@@ -132,7 +132,11 @@ def main(argv=None):
                         help="overwrite an existing staged file")
     args = parser.parse_args(argv)
 
-    if not args.fork_commit:
+    # A reference that is only whitespace names nothing: strip it before
+    # the check and before embedding it, or the offer would stage with
+    # a blank commit line (issue #32).
+    fork_commit = args.fork_commit.strip()
+    if not fork_commit:
         return fail("refusing: --fork-commit names the exact ios-sweet-qemu "
                     "tag/commit the QEMU binary was built from, and a "
                     "binary whose source commit cannot be named is not "
@@ -157,10 +161,10 @@ def main(argv=None):
     for source, name in COPIES:
         staged[name] = texts[source]
     staged["NOTICE.txt"] = NOTICE_TEMPLATE.format(
-        version=args.version, fork_commit=args.fork_commit,
+        version=args.version, fork_commit=fork_commit,
         fork_repo=FORK_REPO).encode()
     staged["GPLv2-OFFER.txt"] = OFFER_TEMPLATE.format(
-        version=args.version, fork_commit=args.fork_commit,
+        version=args.version, fork_commit=fork_commit,
         fork_repo=FORK_REPO, project_repo=PROJECT_REPO).encode()
 
     for name in sorted(staged):
