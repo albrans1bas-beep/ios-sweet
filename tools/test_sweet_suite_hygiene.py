@@ -139,30 +139,48 @@ def main():
     check("every text-call encoding= is utf-8",
           not wrong, f"non-utf-8={wrong}" if wrong else "")
 
-    tmp = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
-
-    def probe(*source_lines):
-        tmp.write_text(chr(10).join(source_lines), encoding="utf-8")
-
+    # 2b. The probe lives in a per-invocation temp dir, never in the
+    # repo root: the old probe path overwrote and unlinked any local
+    # file named suite-hygiene-probe.py (issue #66). A sentinel at the
+    # old path must survive the run, whether it was already there or
+    # this check put it there.
+    import tempfile
+    sentinel = pathlib.Path(HERE).parent / "suite-hygiene-probe.py"
+    sentinel_existed = sentinel.exists()
+    sentinel_content = (sentinel.read_text(encoding="utf-8")
+                        if sentinel_existed
+                        else "sentinel: the suite must not touch this file\n")
+    if not sentinel_existed:
+        sentinel.write_text(sentinel_content, encoding="utf-8")
     try:
-        probe("import subprocess",
-              "subprocess.run(['x'], text=True, encoding='cp1252')")
-        bare = non_utf8_encodings(tmp)
-        probe("import subprocess",
-              "subprocess.run(['x'], text=True, encoding='cp1252')  # cp1252-probe:")
-        empty = non_utf8_encodings(tmp)
-        probe("import subprocess",
-              "subprocess.run(['x'], text=True, encoding='cp1252')  "
-              "# cp1252-probe: the tool writes cp1252")
-        declared = non_utf8_encodings(tmp)
-        check("an undeclared non-utf-8 encoding still fails",
-              bare == [2] and empty == [2],
-              f"bare={bare} empty-reason={empty}")
-        check("a cp1252 probe with a stated reason passes",
-              declared == [], f"declared={declared}")
+        with tempfile.TemporaryDirectory(prefix="suite-hygiene-") as td:
+            tmp = pathlib.Path(td) / "suite-hygiene-probe.py"
+
+            def probe(*source_lines):
+                tmp.write_text(chr(10).join(source_lines), encoding="utf-8")
+
+            probe("import subprocess",
+                  "subprocess.run(['x'], text=True, encoding='cp1252')")
+            bare = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "subprocess.run(['x'], text=True, encoding='cp1252')  # cp1252-probe:")
+            empty = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "subprocess.run(['x'], text=True, encoding='cp1252')  "
+                  "# cp1252-probe: the tool writes cp1252")
+            declared = non_utf8_encodings(tmp)
+            check("an undeclared non-utf-8 encoding still fails",
+                  bare == [2] and empty == [2],
+                  f"bare={bare} empty-reason={empty}")
+            check("a cp1252 probe with a stated reason passes",
+                  declared == [], f"declared={declared}")
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        survived = (sentinel.exists()
+                    and sentinel.read_text(encoding="utf-8") == sentinel_content)
+        if not sentinel_existed and sentinel.exists():
+            sentinel.unlink()
+    check("a pre-existing root sentinel survives the probe",
+          survived, "sentinel missing or changed" if not survived else "")
 
     # 3. No text-producing subprocess call without errors='replace'.
     # Skips the exempt file like check 1: test-guest-m0.py is the
