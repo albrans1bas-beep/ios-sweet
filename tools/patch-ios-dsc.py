@@ -10,6 +10,7 @@ Patches in place; prints the file and offsets; fails unless the target
 starts with a standard arm64 prologue.
 """
 import glob
+import os
 import struct
 import sys
 
@@ -33,6 +34,13 @@ def main():
     cdir = sys.argv[1]
     hit = None
     for path in sorted(glob.glob(cdir + '/dyld_shared_cache_arm64*')):
+        # A directory named like a subcache (the suite plants one) must
+        # be skipped, not opened: on Windows open() on a directory
+        # raises PermissionError, not IsADirectoryError, so the catch
+        # below never fires there. Check first; the catch stays for
+        # the race where the path changes between the check and open.
+        if os.path.isdir(path):
+            continue
         try:
             f = open(path, 'r+b')
         except IsADirectoryError:
