@@ -506,6 +506,14 @@ def main():
           and 'needs a whole number' in (r.stderr or ''),
           f'rc={r.returncode} err={(r.stderr or "").strip()!r}')
 
+    tmp = sandbox([1, 30], '')
+    with open(os.path.join(tmp, 'tools', 'sweet-input.py'), 'w', encoding='utf-8') as f:
+        f.write("import sys, time\nif 'tap' in sys.argv: time.sleep(2.2)\n" + INPUT_STUB)
+    r, log = run(tmp, '--deadline', '2', '--start', '0')
+    check('a tap that spends the deadline prevents the swipe',
+          r.returncode == 3 and gestures(tmp) == 1 and snaps(log) == 0,
+          f'rc={r.returncode} gestures={gestures(tmp)}')
+
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1

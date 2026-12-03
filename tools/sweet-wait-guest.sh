@@ -232,6 +232,7 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   # drops before the screen is on -- then look again, because the gesture can
   # take the panel from "logo" to "home" between two polls.
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" tap 562 1218 >/dev/null 2>&1 || true
+  check_deadline
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" --steps 60 --ms 45 \
       swipe 562 2380 562 400 >/dev/null 2>&1 || true
   check_deadline
