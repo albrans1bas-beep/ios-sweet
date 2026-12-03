@@ -34,6 +34,8 @@ Checks:
          comes back instead of dying with UnicodeEncodeError.
   24.    file output to a non-ASCII path under a cp1252 child
          reports the path exactly on stderr (issue #17).
+  25.    a handler-only PYTHONIOENCODING (':replace', no codec
+         named) still decodes the file-output status line (issue #23).
 
 Run: python tools/test_sweetlog_extract.py
 """
@@ -65,11 +67,16 @@ def child_text_encoding(env):
 
     PYTHONIOENCODING wins when set (it may carry an error handler
     after a colon, e.g. 'cp1252:replace'); otherwise the child
-    inherits this process's console encoding.
+    inherits this process's console encoding. A handler-only setting
+    like ':replace' names no codec at all, so only use the explicit
+    name when it is nonempty — splitting it and decoding with ''
+    dies with LookupError (issue #23).
     """
     override = env.get('PYTHONIOENCODING')
     if override:
-        return override.split(':')[0]
+        codec = override.split(':')[0]
+        if codec:
+            return codec
     return sys.stderr.encoding or locale.getpreferredencoding(False) or 'utf-8'
 
 
@@ -278,6 +285,21 @@ def main():
         check('file output to a non-ASCII path reports the path under cp1252',
               r.returncode == 0 and text == '456789AB'
               and r.stderr.strip() == f'{out_accented}: 8 bytes from ring offset 4 (total 12)',
+              r.stderr.strip())
+
+        # 25: a handler-only PYTHONIOENCODING (':replace', no codec
+        # named) must not kill the suite: the child falls back to the
+        # default encoding and the file-output status line still
+        # decodes exactly (issue #23).
+        out25 = os.path.join(tmp, 'out25.txt')
+        ring, total = build_ring(tmp, b'0123456789AB', 8)
+        r = run_cli([ring, total, out25],
+                    env={'PYTHONIOENCODING': ':replace'})
+        with open(out25, encoding='utf-8') as f:
+            text = f.read()
+        check('a handler-only PYTHONIOENCODING still decodes the status line',
+              r.returncode == 0 and text == '456789AB'
+              and r.stderr.strip() == f'{out25}: 8 bytes from ring offset 4 (total 12)',
               r.stderr.strip())
 
     ok = sum(1 for _, p in results if p)
