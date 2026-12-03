@@ -21,22 +21,37 @@ checks pin the rules that matter:
   * the QEMU-alive guard: a QMP endpoint in mon.txt that answers
     exits 4 before any qemu-img call, while a refused connection,
     a missing mon.txt, or an unparseable mon.txt all let the tool
-    proceed (the qemu-img lock is the backstop there). The refused
-    port lives on 127.0.0.1 below the dynamic range (18200+): the
-    prober's socket gets its local port from the OS, so a target
-    inside that range can come back as the local port and TCP then
-    connects the socket to itself, which the probe reads as a live
-    QEMU. Three fixtures failed before this one, each in a
-    different way: bind-then-close on 127.0.0.1 (self-connect),
-    holding the port bound (the connect times out on Windows),
-    and 127.0.0.2 (not a loopback the Windows runner answers -
-    the connect times out there too, run 47201959784);
+    proceed (the qemu-img lock is the backstop there). A connect
+    that times out is ambiguous on its own: on Windows a closed
+    loopback port reports TimeoutError, not ConnectionRefusedError,
+    so a stopped QEMU looks exactly like a wedged one (issue #85).
+    The tool asks the OS whether anything is LISTENING on the port
+    before deciding - nothing there means QEMU is gone, LISTENING
+    means wedged, and an answer the OS cannot give fails closed.
+    The refused port lives on 127.0.0.1 below the dynamic range
+    (18200+): the prober's socket gets its local port from the OS,
+    so a target inside that range can come back as the local port
+    and TCP then connects the socket to itself, which the probe
+    reads as a live QEMU. The fixture verifies the refusal itself
+    before the tool ever sees the port, and accepts a candidate
+    that times out when the OS says nothing is LISTENING on it -
+    that is the same closed-port behaviour the tool disambiguates,
+    so the fixture verifies what the tool depends on. Three
+    fixtures failed before this one, each in a different way:
+    bind-then-close on 127.0.0.1 (self-connect), holding the port
+    bound (the connect times out on Windows), and 127.0.0.2 (not
+    a loopback the Windows runner answers - the connect times out
+    there too, run 47201959784);
   * the exit codes: 0 done or dry-run, 1 usage / missing overlay
     or qemu-img, 2 no snapshots or unknown name, 3 qemu-img
     failed (with the "image is locked" hint when the lock is the
     cause), 4 QEMU still running;
   * the qemu-img lookup order: explicit --qemu-img wins over
-    QEMU_IMG, which wins over PATH; no qemu-img anywhere exits 1.
+    QEMU_IMG, which wins over PATH; SWEET_QEMU_IMG_DIRS overrides
+    the Windows install-directory fallback, and an empty string
+    disables it, so "no qemu-img anywhere" is provable on a host
+    that has QEMU installed (issue #85); no qemu-img anywhere
+    exits 1.
 
 Run: python tools/test_sweet_rollback.py
 Exit status is 0 when every check passes. No guest, no real QEMU -
@@ -45,7 +60,9 @@ ipsw) and fake run dirs only, plus a fake QMP listener over TCP
 loopback, so it runs on Windows too.
 """
 import ast
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import socket
@@ -204,6 +221,31 @@ def run_tool(fake, argv, mode='ok', env_extra=None):
     return r.returncode, r.stdout, r.stderr, fake.calls()
 
 
+_tool_module = None
+
+
+def load_tool_module():
+    """Import the tool in-process (no side effects past its imports),
+    so checks can call qemu_running / find_qemu_img / port_listening
+    directly and monkeypatch what the probe sees."""
+    global _tool_module
+    if _tool_module is None:
+        spec = importlib.util.spec_from_file_location(
+            'sweet_rollback_tool', TOOL)
+        _tool_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_tool_module)
+    return _tool_module
+
+
+def tool_port_listening(port):
+    """The tool's own answer for a port on 127.0.0.1, or None when the
+    tool cannot be loaded or the OS cannot tell."""
+    try:
+        return load_tool_module().port_listening('127.0.0.1', port)
+    except Exception:
+        return None
+
+
 # The dynamic (ephemeral) port range starts at 49152 on Windows by
 # default, and no lower on Linux; the OS never assigns a port below
 # it as a socket's local port. Candidates here sit well below it.
@@ -253,6 +295,15 @@ def refused_port():
             return port, ('port=%d refused in %.3fs local=%d'
                           % (port, elapsed, local))
         except socket.timeout:
+            # Windows reports a closed loopback port as a timeout,
+            # not a refusal (issue #85): a candidate that times out
+            # is still usable when the OS says nothing is LISTENING
+            # on it - the tool's probe sees the same timeout and
+            # disambiguates the same way, so the fixture verifies
+            # what the tool depends on. Anything else is skipped.
+            if tool_port_listening(port) is False:
+                return port, ('port=%d timed out, nothing LISTENING '
+                              '(Windows closed-port behaviour)' % port)
             last = 'port %d timed out instead of refusing' % port
         except OSError as e:
             last = 'port %d: %s' % (port, e)
@@ -485,9 +536,16 @@ def main():
               f'rc={rc} out={out.strip()!r}')
 
         # 21. no qemu-img anywhere exits 1
+        #
+        # SWEET_QEMU_IMG_DIRS='' disables the install-directory
+        # fallback (issue #85): without it the check empties PATH
+        # but the resolver still probes C:/Program Files/QEMU, so
+        # on a host that has QEMU installed the tool proceeds to
+        # the snapshot branch and the check sees rc=2, not 1.
         env = dict(fake.env)
         env.pop('QEMU_IMG', None)
         env['PATH'] = tempfile.mkdtemp()  # empty dir: nothing to find
+        env['SWEET_QEMU_IMG_DIRS'] = ''
         fake.reset('ok')
         r = subprocess.run([sys.executable, TOOL, '--rundir', rundir, 'list'],
                            encoding='utf-8', errors='replace', capture_output=True, text=True, env=env)
@@ -559,13 +617,18 @@ def main():
         # 26. the property check 14 now relies on, pinned at the socket
         # level: a port below the dynamic range on 127.0.0.1 is refused
         # fast, and the socket that probes it is never assigned that
-        # port as its local port, so no self-connect is possible. The
-        # previous pin said the same port on 127.0.0.2 is refused -
-        # that is false on the Windows runner, where the connect
-        # times out instead (run 47201959784), so the pin now says
-        # what the fixture actually depends on.
+        # port as its local port, so no self-connect is possible. On a
+        # stack that reports a closed loopback port as a timeout
+        # instead of a refusal (issue #85), the same property holds
+        # when the OS says nothing is LISTENING on the port - that is
+        # the disambiguation the tool itself performs. The previous
+        # pin said the same port on 127.0.0.2 is refused - that is
+        # false on the Windows runner, where the connect times out
+        # instead (run 47201959784), so the pin now says what the
+        # fixture actually depends on.
         low_port, low_detail = refused_port()
         refused = False
+        timed_out = False
         local_port = None
         elapsed = None
         detail = low_detail
@@ -578,6 +641,8 @@ def main():
                 detail = 'connected instead of refusing'
             except ConnectionRefusedError:
                 refused = True
+            except socket.timeout:
+                timed_out = True
             except OSError as e:
                 detail = 'connect failed: %s' % e
             finally:
@@ -587,12 +652,185 @@ def main():
                 except OSError:
                     local_port = -1
                 s3.close()
-        check('a port below the dynamic range is refused fast, never self-connected',
-              refused and local_port is not None
+        listening = (tool_port_listening(low_port)
+                     if timed_out and low_port is not None else None)
+        check('a port below the dynamic range is refused fast (or times '
+              'out with nothing LISTENING), never self-connected',
+              low_port is not None and local_port is not None
               and local_port != low_port
-              and elapsed is not None and elapsed < 1.0,
+              and ((refused and elapsed is not None and elapsed < 1.0)
+                   or (timed_out and listening is False)),
               f'port={low_port} local={local_port} '
-              f'elapsed={elapsed} {detail}')
+              f'elapsed={elapsed} listening={listening} {detail}')
+
+        # 27. the timeout disambiguation (issue #85), pinned
+        # in-process: a stopped QEMU whose closed port raises
+        # TimeoutError - the way Windows reports it - must read as
+        # gone when the OS says nothing is LISTENING, and must still
+        # fail closed when something is listening or the OS cannot
+        # tell. The tool's socket module is swapped for a stand-in
+        # whose create_connection always times out; only the
+        # port_listening answer varies.
+        tool = load_tool_module()
+        rundir_timeout = make_rundir({
+            'rootfs-overlay.qcow2': b'qcow2\n',
+            'mon.txt': 'tcp:127.0.0.1:18200\n'})
+
+        class TimeoutSocketModule:
+            """Stand-in for the tool's socket module: every connect
+            times out, the way a closed loopback port behaves on
+            Windows."""
+            AF_INET = socket.AF_INET
+            SOCK_STREAM = socket.SOCK_STREAM
+            AF_UNIX = getattr(socket, 'AF_UNIX', None)
+            timeout = socket.timeout
+
+            @staticmethod
+            def create_connection(address, timeout=None, *args, **kwargs):
+                raise socket.timeout('timed out')
+
+            @staticmethod
+            def socket(*args, **kwargs):
+                return socket.socket(*args, **kwargs)
+
+        real_tool_socket = tool.socket
+        real_port_listening = getattr(tool, 'port_listening', None)
+
+        def timeout_name(answer, want):
+            return ('timeout with %s LISTENING reads QEMU as %s'
+                    % ('nothing' if answer is False else
+                       'something' if answer is True else 'unknown',
+                       'gone' if want is False else 'running'))
+
+        try:
+            if real_port_listening is None:
+                # A tool without the disambiguation cannot pass any
+                # of these - report that as failed checks, not a
+                # traceback, so the suite still gives a verdict.
+                for answer, want in ((False, False), (True, True),
+                                     (None, True)):
+                    check(timeout_name(answer, want), False,
+                          'tool has no port_listening')
+            else:
+                tool.socket = TimeoutSocketModule
+                for answer, want in ((False, False), (True, True),
+                                     (None, True)):
+                    tool.port_listening = (
+                        lambda a: (lambda host, port: a))(answer)
+                    buf = io.StringIO()
+                    with contextlib.redirect_stderr(buf):
+                        got = tool.qemu_running(rundir_timeout)
+                    said = 'answers too slowly' in buf.getvalue()
+                    check(timeout_name(answer, want),
+                          got is want and said == want,
+                          f'listening={answer} got={got} message={said}')
+        finally:
+            tool.socket = real_tool_socket
+            if real_port_listening is not None:
+                tool.port_listening = real_port_listening
+
+        # 28. the resolver override (issue #85): SWEET_QEMU_IMG_DIRS
+        # replaces the Windows install-directory list, and an empty
+        # string disables it. Pinned in-process with os.name as 'nt'
+        # and a fake install tree under a temp cwd (C:/... is a
+        # relative path on POSIX, so the same code runs here).
+        tool = load_tool_module()
+        fake_root = tempfile.mkdtemp()
+        for rel in ('C:/Program Files/QEMU/qemu-img.exe',
+                    'D:/custom/qemu-img.exe'):
+            path = os.path.join(fake_root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write('fake')
+        saved_name = os.name
+        saved_sep = os.pathsep
+        saved_path = os.environ.get('PATH')
+        saved_qemu_img = os.environ.pop('QEMU_IMG', None)
+        saved_override = os.environ.pop('SWEET_QEMU_IMG_DIRS', None)
+        saved_cwd = os.getcwd()
+        try:
+            os.name = 'nt'
+            # The override is pathsep-separated, and on Windows the
+            # separator is ';' - without this, 'D:/custom' splits on
+            # the drive colon, which is a POSIX-only artefact of the
+            # simulation, not the tool.
+            os.pathsep = ';'
+            os.environ['PATH'] = tempfile.mkdtemp()
+            os.chdir(fake_root)
+            os.environ.pop('SWEET_QEMU_IMG_DIRS', None)
+            got_default = tool.find_qemu_img()
+            os.environ['SWEET_QEMU_IMG_DIRS'] = ''
+            got_empty = tool.find_qemu_img()
+            os.environ['SWEET_QEMU_IMG_DIRS'] = 'D:/custom'
+            got_custom = tool.find_qemu_img()
+        finally:
+            os.chdir(saved_cwd)
+            os.name = saved_name
+            os.pathsep = saved_sep
+            if saved_path is None:
+                os.environ.pop('PATH', None)
+            else:
+                os.environ['PATH'] = saved_path
+            if saved_qemu_img is None:
+                os.environ.pop('QEMU_IMG', None)
+            else:
+                os.environ['QEMU_IMG'] = saved_qemu_img
+            if saved_override is None:
+                os.environ.pop('SWEET_QEMU_IMG_DIRS', None)
+            else:
+                os.environ['SWEET_QEMU_IMG_DIRS'] = saved_override
+        check('resolver probes the install dirs without an override',
+              got_default == os.path.join(
+                  'C:/Program Files/QEMU', 'qemu-img.exe'),
+              f'got={got_default!r}')
+        check('SWEET_QEMU_IMG_DIRS empty disables the fallback',
+              got_empty == 'qemu-img.exe',
+              f'got={got_empty!r}')
+        check('SWEET_QEMU_IMG_DIRS names the directories to probe',
+              got_custom == os.path.join('D:/custom', 'qemu-img.exe'),
+              f'got={got_custom!r}')
+
+        # 29. the fixture accepts what the tool depends on (issue
+        # #85): refused_port() returns a candidate that times out
+        # when the OS says nothing is LISTENING on it. Pinned by
+        # making every connect time out (a stand-in socket whose
+        # connect raises socket.timeout) while the tool's
+        # port_listening answers False.
+        tool = load_tool_module()
+        real_socket_cls = socket.socket
+        real_port_listening = getattr(tool, 'port_listening', None)
+
+        class TimeoutSocket:
+            """A socket that binds for real but times out on connect,
+            the way a closed loopback port behaves on Windows."""
+            def __init__(self, *args, **kwargs):
+                self._real = real_socket_cls(*args, **kwargs)
+            def bind(self, address):
+                return self._real.bind(address)
+            def connect(self, address):
+                raise socket.timeout('timed out')
+            def close(self):
+                return self._real.close()
+            def getsockname(self):
+                return self._real.getsockname()
+            def settimeout(self, timeout):
+                return self._real.settimeout(timeout)
+
+        try:
+            socket.socket = TimeoutSocket
+            tool.port_listening = lambda host, port: False
+            port29, detail29 = refused_port()
+        finally:
+            socket.socket = real_socket_cls
+            if real_port_listening is not None:
+                tool.port_listening = real_port_listening
+            elif hasattr(tool, 'port_listening'):
+                del tool.port_listening
+        check('refused_port accepts a port that times out with nothing '
+              'LISTENING',
+              port29 is not None and 18200 <= port29 < 18220
+              and 'nothing LISTENING' in detail29,
+              f'port={port29} detail={detail29}')
     finally:
         fake.cleanup()
 
