@@ -85,12 +85,20 @@ Checks:
  40. a Windows fixture with the pinned binary only under D:\\QEMU
      resolves there, and PATH / the env var still win when set
      (issue #28);
- 41. FirstLineOfFile reads into an AnsiString — the type
-     LoadStringFromFile declares — and decodes it into a String,
-     so the script compiles (issue #34);
  42. the native x64 QEMU wins over an x86 copy in Program Files
      (x86): the installer probes commonpf64, not pf, which in
      32-bit install mode is the x86 path (issue #37);
+ 43. FirstLineOfFile reads into an AnsiString — the type
+     LoadStringFromFile declares — and decodes it into a String,
+     so the script compiles (issue #34);
+ 44. the env var is probed before PATH in ResolveQemuPath, so an
+     explicit QEMU_SYSTEM_AARCH64 wins over a PATH binary
+     (issue #38);
+ 45. a fixture with the env var and PATH naming different valid
+     binaries resolves to the env var's binary (issue #38);
+ 46. moving the env probe below the PATH probe (the issue's own
+     mutation) flips the order and the fixture, so a future
+     reorder cannot stay green (issue #38);
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Static checks only, so it
@@ -253,29 +261,92 @@ def launcher_fallback_dirs(src):
     return dirs
 
 
-def resolve_qemu_sim(dirs, files, env_path='', path_entries=()):
-    """Mirror of ResolveQemuPath's order over a fake filesystem.
+def resolve_qemu_sim(dirs, files, env_path='', path_entries=(), order=None):
+    """Mirror of ResolveQemuPath over a fake filesystem.
 
     dirs is the fallback-directory list extracted from the .iss, in
     order; files is the set of paths that exist. Only what the
     installer consults: the env var, PATH entries in order, then
-    each fallback directory in order. '' when nothing resolves.
-    The real check is still a compiled installer run on Windows;
-    this pins the order so a future .iss edit that drops a fallback
-    directory, or probes PATH after it, fails here first — the same
-    reason check 31 simulates the preprocessor instead of eyeballing
-    the #ifndef text.
+    each fallback directory in order — but in the order the .iss
+    actually probes them, which the caller passes in from
+    resolve_qemu_probe_order. The order has no default here on
+    purpose (issue #38): the old shape hard-coded env-first, so
+    moving the env block below the `where` block in the .iss left
+    the suite green while Setup picked the PATH binary. '' when
+    nothing resolves. The real check is still a compiled installer
+    run on Windows; this pins the order so a future .iss edit that
+    drops a fallback directory, or reorders the probes, fails here
+    first — the same reason check 31 simulates the preprocessor
+    instead of eyeballing the #ifndef text.
     """
-    if env_path and env_path in files:
-        return env_path
-    for entry in path_entries:
-        if entry in files:
-            return entry
-    for d in dirs:
-        cand = d + '\\qemu-system-aarch64.exe'
-        if cand in files:
-            return cand
+    if order is None:
+        raise ValueError(
+            'probe order must come from resolve_qemu_probe_order, '
+            'never from this suite (issue #38)')
+    for probe in order:
+        if probe == 'env':
+            if env_path and env_path in files:
+                return env_path
+        elif probe == 'path':
+            for entry in path_entries:
+                if entry in files:
+                    return entry
+        elif probe == 'fallback':
+            for d in dirs:
+                cand = d + '\\qemu-system-aarch64.exe'
+                if cand in files:
+                    return cand
     return ''
+
+
+def resolve_qemu_probe_order(body):
+    """Order of the env / PATH / fallback probes in ResolveQemuPath.
+
+    Read off the installer text, from the first occurrence of each
+    probe's marker: GetEnv('QEMU_SYSTEM_AARCH64'), the `where`
+    probe, and the first fallback-directory FileExists. Returns
+    e.g. ['env', 'path', 'fallback']; a probe that is missing is
+    absent from the list. The order comes from the script, never
+    from this suite's assumptions — that is the point of issue #38.
+    """
+    probes = []
+    env_at = body.find("GetEnv('QEMU_SYSTEM_AARCH64')")
+    if env_at >= 0:
+        probes.append((env_at, 'env'))
+    path_at = body.find('where qemu-system-aarch64.exe')
+    if path_at >= 0:
+        probes.append((path_at, 'path'))
+    fallback_at = min(
+        (body.find(d) for d in
+         ("{commonpf64}\\QEMU", "{commonpf64}\\qemu",
+          "C:\\Program Files\\QEMU", "D:\\QEMU", "D:\\qemu")
+         if body.find(d) >= 0),
+        default=-1)
+    if fallback_at >= 0:
+        probes.append((fallback_at, 'fallback'))
+    probes.sort()
+    return [name for _, name in probes]
+
+
+def move_env_probe_after_path(body):
+    """ResolveQemuPath with the env probe moved below the PATH probe.
+
+    The mutation from issue #38: the EnvPath assignment and its
+    if/Exit block move below the where/ResultCode block, above the
+    fallback directories. Used only as a control — the order
+    extraction and the fixture must both catch it, so a future
+    .iss edit that reorders the probes cannot stay green.
+    """
+    start = body.find("  EnvPath := GetEnv('QEMU_SYSTEM_AARCH64');")
+    if start < 0:
+        return body
+    end = body.find('  end;', start) + len('  end;')
+    block = body[start:end]
+    rest = body[:start] + body[end:]
+    anchor = rest.find('  { Launcher fallback directories')
+    if anchor < 0:
+        return body
+    return rest[:anchor] + block + '\n' + rest[anchor:]
 
 
 def ispp_defines(iss, supplied):
@@ -544,9 +615,12 @@ def main():
           and 0 <= where_at < first_fallback_at,
           'where probe missing or after a fallback dir'
           if not (0 <= where_at < first_fallback_at) else '')
+    # The probe order comes from the script itself (issue #38) —
+    # every fixture below resolves through it.
+    order = resolve_qemu_probe_order(resolve_body)
     fixture_files = {'d:\\qemu\\qemu-system-aarch64.exe'}
     sim = lambda files, env='', path=(): resolve_qemu_sim(
-        iss_dirs, files, env, path)
+        iss_dirs, files, env, path, order)
     fixture_ok = (
         bool(iss_dirs)
         and sim(fixture_files) == 'd:\\qemu\\qemu-system-aarch64.exe'
@@ -580,6 +654,44 @@ def main():
           native_ok,
           f'iss={iss_dirs} sim={sim(both_files)}'
           if not native_ok else '')
+    # Issue #38: the #28 precedence checks passed when the installer
+    # gave PATH priority over an explicit QEMU_SYSTEM_AARCH64,
+    # because resolve_qemu_sim hard-coded env-first — the simulator
+    # defined the order instead of reading it from the script. The
+    # order now comes from ResolveQemuPath itself (check 44), the
+    # fixture covers env and PATH both naming a different valid
+    # binary (check 45), and a control mutation — the env block
+    # moved below the where block, exactly the repro in the issue —
+    # must flip both the order and the fixture (check 46), so a
+    # future reorder cannot stay green.
+    check('env var is probed before PATH in ResolveQemuPath (issue #38)',
+          order == ['env', 'path', 'fallback'], f'order={order}')
+    both_candidates = {'e:\\custom\\qemu-system-aarch64.exe',
+                       'c:\\tools\\qemu-system-aarch64.exe',
+                       'd:\\qemu\\qemu-system-aarch64.exe'}
+    env_wins = (bool(iss_dirs)
+                and sim(both_candidates,
+                        env='e:\\custom\\qemu-system-aarch64.exe',
+                        path=('c:\\tools\\qemu-system-aarch64.exe',))
+                == 'e:\\custom\\qemu-system-aarch64.exe')
+    check('env var wins over PATH when both name a binary (issue #38)',
+          env_wins,
+          f'sim={sim(both_candidates, env="e:\\custom\\qemu-system-aarch64.exe", path=("c:\\tools\\qemu-system-aarch64.exe",))}'
+          if not env_wins else '')
+    mutated_body = move_env_probe_after_path(resolve_body)
+    mutated_order = resolve_qemu_probe_order(mutated_body)
+    mutated_dirs = iss_fallback_dirs(mutated_body)
+    control_ok = (
+        mutated_body != resolve_body
+        and mutated_order == ['path', 'env', 'fallback']
+        and resolve_qemu_sim(
+            mutated_dirs, both_candidates,
+            'e:\\custom\\qemu-system-aarch64.exe',
+            ('c:\\tools\\qemu-system-aarch64.exe',),
+            mutated_order)
+        == 'c:\\tools\\qemu-system-aarch64.exe')
+    check('moving the env probe below PATH turns the check red (issue #38)',
+          control_ok, f'order={mutated_order}')
     # Issue #34: FirstLineOfFile passed a String variable to
     # LoadStringFromFile, whose output parameter Inno Setup declares
     # as `var S: AnsiString` — a var parameter must match its
