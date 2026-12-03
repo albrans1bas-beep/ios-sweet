@@ -5,9 +5,12 @@ measured values).
 
 The defaults and the home gesture are checked against the module
 constants, and the touch methods against a stubbed QMP session — no
-guest, no QEMU, no socket at all, so this suite runs on Windows too.
-The --help text is checked end to end as a subprocess; --help exits
-before any QMP connection is attempted. Run:
+guest, no QEMU, so this suite runs on Windows too. The pacing-order
+check below makes one TCP loopback connection attempt to a refused
+port (127.0.0.1:1, no Unix socket anywhere) to prove a valid interval
+gets past validation; the invalid-interval cases exit before any
+connection is attempted. The --help text is checked end to end as a
+subprocess; --help exits before any QMP connection is attempted. Run:
 python3 test_sweet_input.py"""
 import importlib.util
 import os
@@ -160,6 +163,43 @@ def test_tap_events(mod):
           and calls[1][1]["events"][0]["data"]["down"] is False)
 
 
+def test_pacing_validated_before_monitor(mod):
+    # issue #77: a --ms below the floor is a local argument error and
+    # must fail with the pacing diagnostic before mon.txt is read or the
+    # QMP monitor is contacted, so a missing monitor cannot mask it with
+    # a connection traceback. Port 1 on loopback is unused, so any
+    # connection attempt would refuse; the fixed CLI never gets that far.
+    cases = (
+        ("swipe", ["--mon", "tcp:127.0.0.1:1", "--ms", "5",
+                   "swipe", "0", "0", "100", "0"]),
+        ("back", ["--mon", "tcp:127.0.0.1:1", "--ms", "5", "back"]),
+    )
+    for label, argv in cases:
+        r = subprocess.run([sys.executable,
+                            os.path.join(HERE, "sweet-input.py")] + argv,
+                           encoding='utf-8', errors='replace',
+                           capture_output=True, text=True)
+        check("invalid --ms fails before the monitor (%s)" % label,
+              r.returncode == 1, str(r.returncode))
+        check("invalid --ms explains the 12 ms minimum (%s)" % label,
+              "12 ms floor" in r.stderr and "--ms 5" in r.stderr,
+              r.stderr[:120])
+        check("invalid --ms shows no connection traceback (%s)" % label,
+              "Traceback" not in r.stderr
+              and "ConnectionRefusedError" not in r.stderr, r.stderr[:120])
+    # The ordering the other way: a valid interval gets past the pacing
+    # check and fails on the genuinely missing monitor instead.
+    r = subprocess.run([sys.executable,
+                        os.path.join(HERE, "sweet-input.py"),
+                        "--mon", "tcp:127.0.0.1:1", "--ms", "45",
+                        "swipe", "0", "0", "100", "0"],
+                       encoding='utf-8', errors='replace',
+                       capture_output=True, text=True)
+    check("a valid --ms is not refused by the pacing check",
+          r.returncode != 0 and "12 ms floor" not in r.stderr,
+          r.stderr[:120])
+
+
 def test_help(mod):
     r = subprocess.run([sys.executable,
                         os.path.join(HERE, "sweet-input.py"), "--help"],
@@ -181,6 +221,7 @@ def main():
     test_home_and_back(mod)
     test_swipe_events(mod)
     test_tap_events(mod)
+    test_pacing_validated_before_monitor(mod)
     test_help(mod)
     print("test_sweet_input: %d checks passed" % CHECKS)
     return 0
