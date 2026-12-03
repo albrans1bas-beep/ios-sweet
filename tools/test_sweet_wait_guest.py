@@ -451,6 +451,12 @@ def main():
           and 'needs a value' in (r.stderr or ''),
           f'rc={r.returncode}')
 
+    for flag in ('--lo', '--hi'):
+        tmp = sandbox([30.5], '')
+        r, log = run(tmp, '--deadline', '5', '--start', '0', flag, '030.5')
+        check(f'{flag} accepts a fractional boundary',
+              r.returncode == 0 and snaps(log) == 1, f'rc={r.returncode}')
+
     # 19: a zero deadline is a timeout, not probe_failed: the startup
     # guard exits before any probe runs, so no probe was attempted.
     tmp = sandbox([], '')
@@ -505,12 +511,6 @@ def main():
           r.returncode == 2 and '--deadline' in (r.stderr or '')
           and 'needs a whole number' in (r.stderr or ''),
           f'rc={r.returncode} err={(r.stderr or "").strip()!r}')
-
-    for flag in ('--lo', '--hi'):
-        tmp = sandbox([30.5], '')
-        r, log = run(tmp, '--deadline', '5', '--start', '0', flag, '030.5')
-        check(f'{flag} accepts a fractional boundary',
-              r.returncode == 0 and snaps(log) == 1, f'rc={r.returncode}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
