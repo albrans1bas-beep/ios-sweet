@@ -32,8 +32,13 @@ Exit status is 0 when every check passes. No guest, no image, no
 mount: a fake mkiosroot.sh next to a byte-identical copy of the script
 and fake `realpath` / `mkdir` / `fsck.hfsplus` / `mount` / `umount` /
 `python3` on PATH record every call. The tool itself needs loop
-mounts and hfsplus, so this suite runs in host-tools.yml on
-ubuntu-latest, not in the Windows workflow.
+mounts and hfsplus, so the script-running half only runs where the
+script can start: it is probed first and skipped with a SKIP line
+where it cannot (Windows cannot execute a shebang script through the
+native CreateProcess, WinError 193 — the same harness limitation
+test_qemu_settings.py probes for, issue #9). The byte-identical check
+still runs everywhere, and the probe is pinned by two checks of its
+own, so a probe that cannot fail cannot ship.
 """
 import os
 import shutil
@@ -51,6 +56,27 @@ def check(name, ok, detail=''):
     results.append((name, ok))
     print(f'{"PASS" if ok else "FAIL"} - {name}'
           + (f'  [{detail}]' if detail else ''))
+
+
+def _probe_starts(exe, env):
+    """True when the program at exe starts here, whatever it exits.
+
+    The probe is how the script-running half decides whether to run:
+    the script under test is a `#!/usr/bin/env bash` script, and on
+    Windows the native CreateProcess cannot start it at all
+    (WinError 193), so probing once keeps the suite from dying on an
+    uncaught OSError for a harness limitation. The exit code is
+    deliberately ignored: with no arguments the script exits 2 on the
+    usage path, which still proves it started. stdin is closed: a
+    bare interpreter with no script would otherwise wait on it.
+    """
+    try:
+        subprocess.run([exe], encoding='utf-8', errors='replace',
+                       stdin=subprocess.DEVNULL, capture_output=True,
+                       text=True, env=env, timeout=10)
+    except OSError:
+        return False
+    return True
 
 
 FAKE_CMD = '''\
@@ -172,176 +198,190 @@ def main():
         check('copy under test is byte-identical to tools/local-build-image.sh',
               img.identical)
 
-        # 2. usage: fewer than four arguments exits 2 with a usage line
-        for args in ([], ['a.dmg'], ['a.dmg', 'b.dmg', 'c.dmg']):
-            rc, out, err = img.run(args)
-            check(f'usage: {len(args)} arg(s) exits 2 with a usage line',
-                  rc == 2 and 'usage: local-build-image.sh' in err
-                  and img.names() == [],
-                  f'rc={rc} err={err.strip()!r} calls={img.names()!r}')
-            # fresh log per usage run: the calls file is shared, so
-            # reset it between the three usage probes
-            if os.path.exists(img.calls):
-                os.remove(img.calls)
+        # The probe must bite both ways: a program that starts is
+        # runnable and a missing one is not (the Windows case, where
+        # the shebang script cannot start at all).
+        check('probe: an executable program is detected as runnable',
+              _probe_starts(sys.executable, dict(os.environ)))
+        check('probe: a missing program is detected as unrunnable',
+              not _probe_starts(os.path.join(HERE, 'no-such-program'),
+                                dict(os.environ)))
+        script_runs = _probe_starts(img.script, img.env)
+        if not script_runs:
+            print('SKIP - usage/happy-path/failure checks: the script '
+                  'under test cannot start on this host (shebang script, '
+                  'no native executable)')
+        else:
+            # 2. usage: fewer than four arguments exits 2 with a usage line
+            for args in ([], ['a.dmg'], ['a.dmg', 'b.dmg', 'c.dmg']):
+                rc, out, err = img.run(args)
+                check(f'usage: {len(args)} arg(s) exits 2 with a usage line',
+                      rc == 2 and 'usage: local-build-image.sh' in err
+                      and img.names() == [],
+                      f'rc={rc} err={err.strip()!r} calls={img.names()!r}')
+                # fresh log per usage run: the calls file is shared, so
+                # reset it between the three usage probes
+                if os.path.exists(img.calls):
+                    os.remove(img.calls)
 
-        # 3. happy path
-        rc, out, err = img.run([img.dmg['OS.dmg'], img.dmg['SystemOS.dmg'],
-                                img.dmg['AppOS.dmg'], img.out])
-        check('happy path exits 0', rc == 0, f'rc={rc} err={err!r}')
-        check('happy path reports the image ready',
-              out.strip().splitlines()[-1] == f'image ready: {img.out}',
-              f'out={out.strip()!r}')
-        check('mkiosroot gets (OS, SystemOS, AppOS, OUT, 15G default)',
-              img.argv_of('mkiosroot.sh') == [img.dmg['OS.dmg'],
-                                              img.dmg['SystemOS.dmg'],
-                                              img.dmg['AppOS.dmg'],
-                                              img.out, '15G'],
-              f'calls={img.call_lines()!r}')
-        check('call order: realpath x3, mkiosroot, mkdir, fsck, mount, '
-              'python3 x2, umount, fsck',
-              img.names() == ['realpath', 'realpath', 'realpath',
-                              'mkiosroot.sh', 'mkdir', 'fsck.hfsplus',
-                              'mount', 'python3', 'python3', 'umount',
-                              'fsck.hfsplus'],
-              f'names={img.names()!r}')
-        check('mkdir -p /mnt/iosroot',
-              img.argv_of('mkdir') == ['-p', '/mnt/iosroot'],
-              f'calls={img.call_lines()!r}')
-        check('mount is a loop hfsplus mount of the image',
-              img.argv_of('mount') == ['-t', 'hfsplus', '-o', 'loop,force',
-                                       img.out, '/mnt/iosroot'],
-              f'calls={img.call_lines()!r}')
-        check('root-tweaks runs over the mount point',
-              img.argv_of('python3', 0)
-              == [os.path.join(img.dir, 'sweet-root-tweaks.py'),
-                  '/mnt/iosroot'],
-              f'calls={img.call_lines()!r}')
-        check('DSC patch runs over the dyld cache dir',
-              img.argv_of('python3', 1)
-              == [os.path.join(img.dir, 'patch-ios-dsc.py'),
-                  '/mnt/iosroot/System/Library/Caches/com.apple.dyld'],
-              f'calls={img.call_lines()!r}')
-        check('fsck runs on the image before and after the mount',
-              [c for c in img.call_lines() if c.startswith('fsck.hfsplus')]
-              == [f"fsck.hfsplus ['-fy', '{img.out}']",
-                  f"fsck.hfsplus ['-fy', '{img.out}']"],
-              f'calls={img.call_lines()!r}')
-        check('umount runs exactly once on the happy path',
-              img.names().count('umount') == 1,
-              f'names={img.names()!r}')
+            # 3. happy path
+            rc, out, err = img.run([img.dmg['OS.dmg'], img.dmg['SystemOS.dmg'],
+                                    img.dmg['AppOS.dmg'], img.out])
+            check('happy path exits 0', rc == 0, f'rc={rc} err={err!r}')
+            check('happy path reports the image ready',
+                  out.strip().splitlines()[-1] == f'image ready: {img.out}',
+                  f'out={out.strip()!r}')
+            check('mkiosroot gets (OS, SystemOS, AppOS, OUT, 15G default)',
+                  img.argv_of('mkiosroot.sh') == [img.dmg['OS.dmg'],
+                                                  img.dmg['SystemOS.dmg'],
+                                                  img.dmg['AppOS.dmg'],
+                                                  img.out, '15G'],
+                  f'calls={img.call_lines()!r}')
+            check('call order: realpath x3, mkiosroot, mkdir, fsck, mount, '
+                  'python3 x2, umount, fsck',
+                  img.names() == ['realpath', 'realpath', 'realpath',
+                                  'mkiosroot.sh', 'mkdir', 'fsck.hfsplus',
+                                  'mount', 'python3', 'python3', 'umount',
+                                  'fsck.hfsplus'],
+                  f'names={img.names()!r}')
+            check('mkdir -p /mnt/iosroot',
+                  img.argv_of('mkdir') == ['-p', '/mnt/iosroot'],
+                  f'calls={img.call_lines()!r}')
+            check('mount is a loop hfsplus mount of the image',
+                  img.argv_of('mount') == ['-t', 'hfsplus', '-o', 'loop,force',
+                                           img.out, '/mnt/iosroot'],
+                  f'calls={img.call_lines()!r}')
+            check('root-tweaks runs over the mount point',
+                  img.argv_of('python3', 0)
+                  == [os.path.join(img.dir, 'sweet-root-tweaks.py'),
+                      '/mnt/iosroot'],
+                  f'calls={img.call_lines()!r}')
+            check('DSC patch runs over the dyld cache dir',
+                  img.argv_of('python3', 1)
+                  == [os.path.join(img.dir, 'patch-ios-dsc.py'),
+                      '/mnt/iosroot/System/Library/Caches/com.apple.dyld'],
+                  f'calls={img.call_lines()!r}')
+            check('fsck runs on the image before and after the mount',
+                  [c for c in img.call_lines() if c.startswith('fsck.hfsplus')]
+                  == [f"fsck.hfsplus ['-fy', '{img.out}']",
+                      f"fsck.hfsplus ['-fy', '{img.out}']"],
+                  f'calls={img.call_lines()!r}')
+            check('umount runs exactly once on the happy path',
+                  img.names().count('umount') == 1,
+                  f'names={img.names()!r}')
 
-        # 4. an explicit SIZE is passed through untouched
-        img2 = FakeImage(os.path.join(tmp, 't2'))
-        rc, out, err = img2.run([img2.dmg['OS.dmg'],
-                                 img2.dmg['SystemOS.dmg'],
-                                 img2.dmg['AppOS.dmg'], img2.out, '20G'])
-        check('explicit SIZE 20G reaches mkiosroot',
-              rc == 0 and img2.argv_of('mkiosroot.sh')[-1] == '20G',
-              f'rc={rc} calls={img2.call_lines()!r}')
+            # 4. an explicit SIZE is passed through untouched
+            img2 = FakeImage(os.path.join(tmp, 't2'))
+            rc, out, err = img2.run([img2.dmg['OS.dmg'],
+                                     img2.dmg['SystemOS.dmg'],
+                                     img2.dmg['AppOS.dmg'], img2.out, '20G'])
+            check('explicit SIZE 20G reaches mkiosroot',
+                  rc == 0 and img2.argv_of('mkiosroot.sh')[-1] == '20G',
+                  f'rc={rc} calls={img2.call_lines()!r}')
 
-        # 5. relative dmg paths are resolved to absolute before mkiosroot
-        img3 = FakeImage(os.path.join(tmp, 't3'))
-        rc, out, err = img3.run(['OS.dmg', 'SystemOS.dmg', 'AppOS.dmg',
-                                 'out.img'], cwd=img3.dir)
-        check('relative dmg paths arrive absolute at mkiosroot',
-              rc == 0
-              and img3.argv_of('mkiosroot.sh')[:3]
-              == [os.path.join(img3.dir, 'OS.dmg'),
-                  os.path.join(img3.dir, 'SystemOS.dmg'),
-                  os.path.join(img3.dir, 'AppOS.dmg')],
-              f'rc={rc} calls={img3.call_lines()!r}')
+            # 5. relative dmg paths are resolved to absolute before mkiosroot
+            img3 = FakeImage(os.path.join(tmp, 't3'))
+            rc, out, err = img3.run(['OS.dmg', 'SystemOS.dmg', 'AppOS.dmg',
+                                     'out.img'], cwd=img3.dir)
+            check('relative dmg paths arrive absolute at mkiosroot',
+                  rc == 0
+                  and img3.argv_of('mkiosroot.sh')[:3]
+                  == [os.path.join(img3.dir, 'OS.dmg'),
+                      os.path.join(img3.dir, 'SystemOS.dmg'),
+                      os.path.join(img3.dir, 'AppOS.dmg')],
+                  f'rc={rc} calls={img3.call_lines()!r}')
 
-        # 6. a failing mkiosroot stops the run before the mount
-        img4 = FakeImage(os.path.join(tmp, 't4'), mkiosroot_rc='1')
-        rc, out, err = img4.run([img4.dmg['OS.dmg'],
-                                 img4.dmg['SystemOS.dmg'],
-                                 img4.dmg['AppOS.dmg'], img4.out])
-        check('failing mkiosroot exits nonzero before mkdir/mount',
-              rc != 0 and img4.names() == ['realpath', 'realpath',
-                                           'realpath', 'mkiosroot.sh'],
-              f'rc={rc} names={img4.names()!r}')
+            # 6. a failing mkiosroot stops the run before the mount
+            img4 = FakeImage(os.path.join(tmp, 't4'), mkiosroot_rc='1')
+            rc, out, err = img4.run([img4.dmg['OS.dmg'],
+                                     img4.dmg['SystemOS.dmg'],
+                                     img4.dmg['AppOS.dmg'], img4.out])
+            check('failing mkiosroot exits nonzero before mkdir/mount',
+                  rc != 0 and img4.names() == ['realpath', 'realpath',
+                                               'realpath', 'mkiosroot.sh'],
+                  f'rc={rc} names={img4.names()!r}')
 
-        # 7. a failing realpath stops the run before mkiosroot
-        img5 = FakeImage(os.path.join(tmp, 't5'), fail='realpath')
-        rc, out, err = img5.run([img5.dmg['OS.dmg'],
-                                 img5.dmg['SystemOS.dmg'],
-                                 img5.dmg['AppOS.dmg'], img5.out])
-        check('failing realpath exits nonzero with no mkiosroot call',
-              rc != 0 and 'mkiosroot.sh' not in img5.names(),
-              f'rc={rc} names={img5.names()!r}')
+            # 7. a failing realpath stops the run before mkiosroot
+            img5 = FakeImage(os.path.join(tmp, 't5'), fail='realpath')
+            rc, out, err = img5.run([img5.dmg['OS.dmg'],
+                                     img5.dmg['SystemOS.dmg'],
+                                     img5.dmg['AppOS.dmg'], img5.out])
+            check('failing realpath exits nonzero with no mkiosroot call',
+                  rc != 0 and 'mkiosroot.sh' not in img5.names(),
+                  f'rc={rc} names={img5.names()!r}')
 
-        # 8. a failing mount stops the run before the Python steps,
-        # and the trap still unmounts
-        img6 = FakeImage(os.path.join(tmp, 't6'), fail='mount')
-        rc, out, err = img6.run([img6.dmg['OS.dmg'],
-                                 img6.dmg['SystemOS.dmg'],
-                                 img6.dmg['AppOS.dmg'], img6.out])
-        check('failing mount exits nonzero, no python3, no umount '
-              '(nothing mounted: the trap is armed only after mount)',
-              rc != 0 and 'python3' not in img6.names()
-              and 'umount' not in img6.names(),
-              f'rc={rc} names={img6.names()!r}')
+            # 8. a failing mount stops the run before the Python steps,
+            # and the trap still unmounts
+            img6 = FakeImage(os.path.join(tmp, 't6'), fail='mount')
+            rc, out, err = img6.run([img6.dmg['OS.dmg'],
+                                     img6.dmg['SystemOS.dmg'],
+                                     img6.dmg['AppOS.dmg'], img6.out])
+            check('failing mount exits nonzero, no python3, no umount '
+                  '(nothing mounted: the trap is armed only after mount)',
+                  rc != 0 and 'python3' not in img6.names()
+                  and 'umount' not in img6.names(),
+                  f'rc={rc} names={img6.names()!r}')
 
-        # 9. a failing root-tweaks step never reaches the DSC patch,
-        # and the trap still unmounts without a second fsck
-        img7 = FakeImage(os.path.join(tmp, 't7'), fail='root-tweaks')
-        rc, out, err = img7.run([img7.dmg['OS.dmg'],
-                                 img7.dmg['SystemOS.dmg'],
-                                 img7.dmg['AppOS.dmg'], img7.out])
-        check('failing root-tweaks exits nonzero, no DSC patch, '
-              'trap umounts, no second fsck',
-              rc != 0 and img7.names().count('python3') == 1
-              and img7.names().count('umount') == 1
-              and img7.names().count('fsck.hfsplus') == 1,
-              f'rc={rc} names={img7.names()!r}')
+            # 9. a failing root-tweaks step never reaches the DSC patch,
+            # and the trap still unmounts without a second fsck
+            img7 = FakeImage(os.path.join(tmp, 't7'), fail='root-tweaks')
+            rc, out, err = img7.run([img7.dmg['OS.dmg'],
+                                     img7.dmg['SystemOS.dmg'],
+                                     img7.dmg['AppOS.dmg'], img7.out])
+            check('failing root-tweaks exits nonzero, no DSC patch, '
+                  'trap umounts, no second fsck',
+                  rc != 0 and img7.names().count('python3') == 1
+                  and img7.names().count('umount') == 1
+                  and img7.names().count('fsck.hfsplus') == 1,
+                  f'rc={rc} names={img7.names()!r}')
 
-        # 10. a failing DSC patch never reaches the second fsck,
-        # and the trap still unmounts
-        img8 = FakeImage(os.path.join(tmp, 't8'), fail='dsc')
-        rc, out, err = img8.run([img8.dmg['OS.dmg'],
-                                 img8.dmg['SystemOS.dmg'],
-                                 img8.dmg['AppOS.dmg'], img8.out])
-        check('failing DSC patch exits nonzero, trap umounts, '
-              'no second fsck',
-              rc != 0 and img8.names().count('python3') == 2
-              and img8.names().count('umount') == 1
-              and img8.names().count('fsck.hfsplus') == 1,
-              f'rc={rc} names={img8.names()!r}')
+            # 10. a failing DSC patch never reaches the second fsck,
+            # and the trap still unmounts
+            img8 = FakeImage(os.path.join(tmp, 't8'), fail='dsc')
+            rc, out, err = img8.run([img8.dmg['OS.dmg'],
+                                     img8.dmg['SystemOS.dmg'],
+                                     img8.dmg['AppOS.dmg'], img8.out])
+            check('failing DSC patch exits nonzero, trap umounts, '
+                  'no second fsck',
+                  rc != 0 and img8.names().count('python3') == 2
+                  and img8.names().count('umount') == 1
+                  and img8.names().count('fsck.hfsplus') == 1,
+                  f'rc={rc} names={img8.names()!r}')
 
-        # 11. a failing fsck is tolerated on both calls
-        img9 = FakeImage(os.path.join(tmp, 't9'), fsck_rc='1')
-        rc, out, err = img9.run([img9.dmg['OS.dmg'],
-                                 img9.dmg['SystemOS.dmg'],
-                                 img9.dmg['AppOS.dmg'], img9.out])
-        check('failing fsck (rc 1) still exits 0 on both calls',
-              rc == 0 and img9.names().count('fsck.hfsplus') == 2,
-              f'rc={rc} names={img9.names()!r}')
+            # 11. a failing fsck is tolerated on both calls
+            img9 = FakeImage(os.path.join(tmp, 't9'), fsck_rc='1')
+            rc, out, err = img9.run([img9.dmg['OS.dmg'],
+                                     img9.dmg['SystemOS.dmg'],
+                                     img9.dmg['AppOS.dmg'], img9.out])
+            check('failing fsck (rc 1) still exits 0 on both calls',
+                  rc == 0 and img9.names().count('fsck.hfsplus') == 2,
+                  f'rc={rc} names={img9.names()!r}')
 
-        # 12. a failing umount on the success path still exits nonzero
-        # (and the still-armed trap runs it a second time)
-        img10 = FakeImage(os.path.join(tmp, 't10'), fail='umount')
-        rc, out, err = img10.run([img10.dmg['OS.dmg'],
-                                  img10.dmg['SystemOS.dmg'],
-                                  img10.dmg['AppOS.dmg'], img10.out])
-        check('failing umount exits nonzero and the trap re-runs it',
-              rc != 0 and img10.names().count('umount') == 2,
-              f'rc={rc} names={img10.names()!r}')
+            # 12. a failing umount on the success path still exits nonzero
+            # (and the still-armed trap runs it a second time)
+            img10 = FakeImage(os.path.join(tmp, 't10'), fail='umount')
+            rc, out, err = img10.run([img10.dmg['OS.dmg'],
+                                      img10.dmg['SystemOS.dmg'],
+                                      img10.dmg['AppOS.dmg'], img10.out])
+            check('failing umount exits nonzero and the trap re-runs it',
+                  rc != 0 and img10.names().count('umount') == 2,
+                  f'rc={rc} names={img10.names()!r}')
 
-        # 13. a path with a space survives every call intact
-        spacedir = os.path.join(tmp, 'dir with space')
-        os.makedirs(spacedir)
-        img11 = FakeImage(os.path.join(tmp, 't11'))
-        spaced_out = os.path.join(spacedir, 'my image.img')
-        rc, out, err = img11.run([img11.dmg['OS.dmg'],
-                                  img11.dmg['SystemOS.dmg'],
-                                  img11.dmg['AppOS.dmg'], spaced_out])
-        check('output path with a space works end to end',
-              rc == 0
-              and img11.argv_of('mkiosroot.sh')[3] == spaced_out
-              and img11.argv_of('mount')[4] == spaced_out
-              and out.strip().splitlines()[-1]
-              == f'image ready: {spaced_out}',
-              f'rc={rc} calls={img11.call_lines()!r}')
+            # 13. a path with a space survives every call intact
+            spacedir = os.path.join(tmp, 'dir with space')
+            os.makedirs(spacedir)
+            img11 = FakeImage(os.path.join(tmp, 't11'))
+            spaced_out = os.path.join(spacedir, 'my image.img')
+            rc, out, err = img11.run([img11.dmg['OS.dmg'],
+                                      img11.dmg['SystemOS.dmg'],
+                                      img11.dmg['AppOS.dmg'], spaced_out])
+            check('output path with a space works end to end',
+                  rc == 0
+                  and img11.argv_of('mkiosroot.sh')[3] == spaced_out
+                  and img11.argv_of('mount')[4] == spaced_out
+                  and out.strip().splitlines()[-1]
+                  == f'image ready: {spaced_out}',
+                  f'rc={rc} calls={img11.call_lines()!r}')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
