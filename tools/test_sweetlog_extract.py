@@ -69,19 +69,33 @@ def check(name, ok, detail=''):
 def child_text_encoding(env):
     """The encoding the child's text stderr uses.
 
-    PYTHONIOENCODING wins when set (it may carry an error handler
-    after a colon, e.g. 'cp1252:replace'); otherwise the child
-    inherits this process's console encoding. A handler-only setting
-    like ':replace' names no codec at all, so only use the explicit
-    name when it is nonempty — splitting it and decoding with ''
-    dies with LookupError (issue #23).
+    PYTHONIOENCODING wins when it names a codec (it may carry an
+    error handler after a colon, e.g. 'cp1252:replace') — a named
+    codec beats PYTHONUTF8=1 for the standard streams. A
+    handler-only setting like ':replace' names no codec at all, so
+    only use the explicit name when it is nonempty — splitting it
+    and decoding with '' dies with LookupError (issue #23).
+
+    With no codec named, PYTHONUTF8=1 forces UTF-8; otherwise the
+    child uses its locale encoding — not the parent's
+    sys.stderr.encoding, which reflects the parent's own
+    PYTHONIOENCODING override. When the parent runs under
+    PYTHONIOENCODING=cp1252:replace and the child under ':replace',
+    the child's stderr is UTF-8 (the C.UTF-8 locale) while the
+    parent's is cp1252, so decoding the child's status line as cp1252
+    turns 'café' into 'cafÃ©' and the exact-match check fails
+    (issue #29). The child is always captured through a pipe here,
+    so the locale encoding is what its text stderr uses on Windows
+    too — a captured stream never sees the console code page.
     """
     override = env.get('PYTHONIOENCODING')
     if override:
         codec = override.split(':')[0]
         if codec:
             return codec
-    return sys.stderr.encoding or locale.getpreferredencoding(False) or 'utf-8'
+    if env.get('PYTHONUTF8') == '1':
+        return 'utf-8'
+    return locale.getpreferredencoding(False) or 'utf-8'
 
 
 def run_cli(args, env=None, cwd=None):
@@ -298,8 +312,11 @@ def main():
 
         # 25: a handler-only PYTHONIOENCODING (':replace', no codec
         # named) must not kill the suite: the child falls back to the
-        # default encoding and the file-output status line still
-        # decodes exactly (issue #23).
+        # locale encoding and the file-output status line still
+        # decodes exactly (issue #23). That fallback is the locale,
+        # not the parent's stream encoding: under a cp1252 parent the
+        # child still writes UTF-8, so decoding as cp1252 turned
+        # 'café' into mojibake and this check failed (issue #29).
         out25 = os.path.join(tmp, 'out25.txt')
         ring, total = build_ring(tmp, b'0123456789AB', 8)
         r = run_cli([ring, total, out25],
