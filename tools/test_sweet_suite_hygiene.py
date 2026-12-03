@@ -41,6 +41,14 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'} - {name}" + (f"  [{detail}]" if detail else ""))
 
 
+def requests_text(kw):
+    if "text" in kw or "universal_newlines" in kw:
+        return True
+    return any(key in kw and not (isinstance(kw[key], ast.Constant)
+                                  and kw[key].value is None)
+               for key in ("encoding", "errors"))
+
+
 def text_calls_without_encoding(path):
     """Line numbers of text-producing subprocess calls with no encoding=."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -51,8 +59,8 @@ def text_calls_without_encoding(path):
         name = getattr(node.func, "attr", getattr(node.func, "id", ""))
         if name not in CALLS:
             continue
-        kw = {k.arg for k in node.keywords if k.arg}
-        if ("text" in kw or "universal_newlines" in kw) and "encoding" not in kw:
+        kw = {k.arg: k.value for k in node.keywords if k.arg}
+        if requests_text(kw) and "encoding" not in kw:
             bad.append(node.lineno)
     return bad
 
@@ -104,7 +112,7 @@ def non_utf8_encodings(path):
         if name not in CALLS:
             continue
         kw = {k.arg: k.value for k in node.keywords if k.arg}
-        if not (("text" in kw or "universal_newlines" in kw) and "encoding" in kw):
+        if not (requests_text(kw) and "encoding" in kw):
             continue
         value = kw["encoding"]
         if isinstance(value, ast.Constant) and value.value == "utf-8":
@@ -140,7 +148,7 @@ def text_calls_without_errors(path):
         if name not in CALLS:
             continue
         kw = {k.arg: k.value for k in node.keywords if k.arg}
-        if "text" in kw or "universal_newlines" in kw:
+        if requests_text(kw):
             value = kw.get("errors")
             if not (isinstance(value, ast.Constant) and value.value == "replace"):
                 bad.append(node.lineno)
@@ -268,8 +276,10 @@ def main():
     # with the handler omitted (issue #41's fixture).
     import tempfile
     fixture = ("import subprocess\n"
-               "subprocess.run(['x'], capture_output=True, text=True, "
-               "encoding='utf-8')\n")
+               "subprocess.run(['x'], capture_output=True, "
+               "encoding='utf-8')\n"
+               "subprocess.run(['x'], text=True, encoding='utf-8')\n"
+               "subprocess.run(['x'], errors='strict')\n")
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
                                      encoding="utf-8") as f:
         f.write(fixture)
@@ -279,11 +289,11 @@ def main():
     finally:
         os.unlink(fixture_path)
     check("detector flags encoding='utf-8' without errors='replace'",
-          flagged == [2], f"flagged={flagged}")
+          flagged == [2, 3, 4], f"flagged={flagged}")
 
     # 8. Negative control: the same fixture passes with the handler.
     fixture = ("import subprocess\n"
-               "subprocess.run(['x'], capture_output=True, text=True, "
+               "subprocess.run(['x'], capture_output=True, "
                "encoding='utf-8', errors='replace')\n")
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
                                      encoding="utf-8") as f:
