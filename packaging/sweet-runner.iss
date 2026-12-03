@@ -173,14 +173,20 @@ begin
 end;
 
 { The QEMU binary the launcher will select, in the same order
-  qemu-sweet.py does (docs/IPSW-WIZARD.md): the QEMU_SYSTEM_AARCH64
-  env var, the pinned installer's default directory, then PATH.
+  qemu-sweet.py's find_qemu does (docs/PACKAGING.md §5): the
+  QEMU_SYSTEM_AARCH64 env var, PATH, then the launcher's fallback
+  directories — {pf}\QEMU and {pf}\qemu under the configured
+  Program Files path, C:\Program Files\QEMU, D:\QEMU and D:\qemu.
   '' when none of them names an existing binary. The PATH branch
   reads the `where` output back — checking only that the file
-  exists would lose the path the version check needs. }
+  exists would lose the path the version check needs. Issue #28:
+  the old shape checked the default directory before PATH and
+  never looked in the fallback directories at all, so a pinned
+  QEMU under D:\QEMU read as missing and Setup offered a redundant
+  download. }
 function ResolveQemuPath(): String;
 var
-  EnvPath, WhereOut, DefaultQemu: String;
+  EnvPath, WhereOut, Candidate: String;
   ResultCode: Integer;
 begin
   Result := '';
@@ -190,20 +196,49 @@ begin
     Result := EnvPath;
     Exit;
   end;
-  { The pinned installer's default directory (windows-smoke.yml).
-    Kept in one variable so the default-directory path is written
-    once — the packaging suite pins that (check 5). }
-  DefaultQemu := 'C:\Program Files\qemu\qemu-system-aarch64.exe';
-  if FileExists(DefaultQemu) then
-  begin
-    Result := DefaultQemu;
-    Exit;
-  end;
   WhereOut := ExpandConstant('{tmp}\qemu-where.txt');
   if Exec(ExpandConstant('{cmd}'), '/c where qemu-system-aarch64.exe > "' + WhereOut + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
     if (ResultCode = 0) and FileExists(WhereOut) then
-      Result := FirstLineOfFile(WhereOut);
+    begin
+      Candidate := FirstLineOfFile(WhereOut);
+      if Candidate <> '' then
+      begin
+        Result := Candidate;
+        Exit;
+      end;
+    end;
+  end;
+  { Launcher fallback directories, in the launcher's order
+    (tools/qemu-sweet.py find_qemu). {pf} is the configured Program
+    Files path, so a non-default Program Files location is covered
+    too; the hard-coded C:\Program Files\QEMU covers the layout
+    where Program Files lives on C: regardless of the configured
+    value. D:\QEMU and D:\qemu are the launcher's last resorts. }
+  if FileExists(ExpandConstant('{pf}\QEMU\qemu-system-aarch64.exe')) then
+  begin
+    Result := ExpandConstant('{pf}\QEMU\qemu-system-aarch64.exe');
+    Exit;
+  end;
+  if FileExists(ExpandConstant('{pf}\qemu\qemu-system-aarch64.exe')) then
+  begin
+    Result := ExpandConstant('{pf}\qemu\qemu-system-aarch64.exe');
+    Exit;
+  end;
+  if FileExists('C:\Program Files\QEMU\qemu-system-aarch64.exe') then
+  begin
+    Result := 'C:\Program Files\QEMU\qemu-system-aarch64.exe';
+    Exit;
+  end;
+  if FileExists('D:\QEMU\qemu-system-aarch64.exe') then
+  begin
+    Result := 'D:\QEMU\qemu-system-aarch64.exe';
+    Exit;
+  end;
+  if FileExists('D:\qemu\qemu-system-aarch64.exe') then
+  begin
+    Result := 'D:\qemu\qemu-system-aarch64.exe';
+    Exit;
   end;
 end;
 
@@ -279,7 +314,9 @@ begin
   if QemuPath = '' then
   begin
     MsgBox('QEMU was not found on this machine (checked ' +
-      'QEMU_SYSTEM_AARCH64 and qemu-system-aarch64.exe on PATH). ' +
+      'QEMU_SYSTEM_AARCH64, qemu-system-aarch64.exe on PATH, and ' +
+      'the launcher fallback directories, including D:\QEMU and ' +
+      'D:\qemu). ' +
       'Sweet Runner will install, but it cannot boot anything until ' +
       'the pinned QEMU 11.1.0 installer is installed: ' +
       '{#QemuInstaller} — download it from {#QemuDownloadUrl} and ' +
