@@ -39,6 +39,14 @@ number behind it. These checks pin the sampler so the figure means something:
        SIGTERM at exactly that point -- inside Event.wait on the old
        code, inside the bounded sleep on the new code -- and the run
        must exit promptly with the flushed row and LOG_GROWTH=unknown.
+ 15    a negative or non-finite --interval is refused before any sample
+       is taken (issue #71): the old code slept through it -- Event.wait
+       returns at once for a negative or NaN delay -- and then reported
+       a successful cap measurement over samples taken 0 s apart, while
+       inf hung the sampler forever. All three are now exit 2 with a
+       clear argument error and no LOG_GROWTH line at all. Zero is
+       still a usable interval: a back-to-back pair measures and
+       exits 0.
 
 Run: python tools/test_sweet_log_growth.py
 Exit status is 0 when every check passes.
@@ -441,6 +449,35 @@ def main():
               and 'LOG_GROWTH=unknown' in out and len(rows) == 1,
               f'rc={proc.returncode} timeout={timed_out} rows={len(rows)} '
               f'out={out.strip()!r} err={err.strip()!r}')
+
+    # 15: a negative or non-finite --interval is refused before any
+    # sample is taken (issue #71). The filed repro, exactly as filed:
+    # --interval -60 exits 0 with LOG_GROWTH=within_cap on the old
+    # code, because Event.wait returns at once for a negative delay
+    # and the sampler then "measures" over samples taken 0 s apart.
+    # NaN died with a bare ValueError traceback, and inf hung the
+    # sampler forever in its bounded sleeps. All three must now be
+    # exit 2 with a clear argument error and no LOG_GROWTH line.
+    # Zero stays usable: a back-to-back pair still measures.
+    tmp = tempfile.mkdtemp(prefix='growth-bad-interval-')
+    log = os.path.join(tmp, 'qemu.log')
+    with open(log, 'wb') as f:
+        f.write(b'0' * 2048)
+    bad = []
+    for iv in ('-60', 'nan', 'inf'):
+        r = run_tool('--log', log, '--interval', iv, '--samples', '2',
+                     '--max-mb', '64', timeout=15)
+        bad.append((iv, r.returncode,
+                    r.returncode == 2 and 'LOG_GROWTH=' not in r.stdout
+                    and 'interval' in r.stderr.lower()))
+    check('a negative or non-finite --interval is refused with no measurement',
+          all(ok for _, _, ok in bad),
+          '; '.join(f'{iv}: rc={rc}' for iv, rc, _ in bad))
+    r = run_tool('--log', log, '--interval', '0', '--samples', '2',
+                 '--max-mb', '64')
+    check('a zero --interval still measures and exits 0',
+          r.returncode == 0 and 'LOG_GROWTH=' in r.stdout,
+          f'rc={r.returncode} {summary(r.stdout)}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
