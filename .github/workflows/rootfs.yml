@@ -361,6 +361,23 @@ jobs:
           # parser only fired when the arg was passed by hand.
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
             "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
+          # #69: print the launch identity before the guest starts.
+          # Run 47070117598 reported counts and nothing about what it
+          # launched, because the only place these hashes appear -- the
+          # snapshot key step below -- runs only when a snapshot was
+          # taken. These four files are what the run boots (the
+          # snapshot name is keyed by kernel/rootfs/qemu/payload; the
+          # ADT is added here because the payload embeds it and it is
+          # rebuilt every run), so a working host can compare them
+          # hash-for-hash and tell whether CI is booting the same
+          # thing. The QEMU binary itself is printed by the launcher
+          # at launch (tools/qemu-sweet.py, f94a9670). A missing file
+          # prints MISSING instead of failing the step: the smoke
+          # fails on its own terms if a file is absent.
+          echo '--- launch identity (issue #69) ---'
+          for f in kernel/kernel.development.sweet "$BIG"/payload.bin "$BIG"/sweet-qemu.adt "$BIG"/rootfs.img; do
+            if [ -f "$f" ]; then sha256sum "$f"; else echo "MISSING: $f"; fi
+          done
           mkdir -p qemu-out
           # #1: --overlay so the boot writes through a qcow2 overlay:
           # savevm needs qcow2 (a raw disk cannot hold an internal
