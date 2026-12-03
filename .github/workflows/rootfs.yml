@@ -341,6 +341,17 @@ jobs:
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
             --gpu --input both --smp 2 --bridge --fail-on-panic > qemu-out/smoke.log 2>&1 &
           QPID=$!
+
+          # issue #7, the growth half: sample qemu.log while the guest runs, so
+          # the run prints whether the -d log is bounded instead of leaving it to
+          # whoever notices a 24 GB file later. The cap (--max-log, default 64 MB)
+          # landed after the live8 run that reached 23.8 GB, so this is the first
+          # run where the figure and the bound appear together. The pid file is
+          # how the Boot report step below stops the sampler: a background job
+          # started in one step is not in scope in the next.
+          [ -e qemu-out/qemu.log ] || : > qemu-out/qemu.log
+          python3 tools/sweet-log-growth.py --log qemu-out/qemu.log             --interval 60 --samples 90 --max-mb 64             --jsonl qemu-out/log-growth.jsonl > qemu-out/log-growth.log 2>&1 &
+          echo $! > qemu-out/growth.pid
           # On a full-length run, drive the UI once it should be interactive:
           # unlock, tap the first home-screen icon, then assert the app exec'd
           # (the launch used to die in xpcproxy).
@@ -670,6 +681,12 @@ jobs:
           # the tap drive runs and the boot is expected to complete)
           # and is only reported on a short smoke -- the same split
           # as the app-exec check above.
+          # Stop the growth sampler and quote its verdict before the timeline:
+          # a log that reached the cap is a fact about the run, not a follow-up.
+          if [ -f qemu-out/growth.pid ]; then
+            kill "$(cat qemu-out/growth.pid)" 2>/dev/null || true
+            tail -6 qemu-out/log-growth.log 2>/dev/null || echo "log growth: the sampler wrote nothing"
+          fi
           if [ "${{ inputs.secs }}" -ge 2400 ]; then
             python3 tools/sweet-boot-report.py sweetlog.txt qemu-out/smoke.log --metrics qemu-out/metrics.json --fail-on-panic
           else

@@ -451,5 +451,13 @@ jobs:
       - name: log rotation
         shell: bash
         run: python3 tools/test_sweet_log_rotation.py
+
+      - name: log growth
+        shell: bash
+        run: python3 tools/test_sweet_log_growth.py
+
+      - name: wait for guest
+        shell: bash
+        run: python3 tools/test_sweet_wait_guest.py
       - name: Suite hygiene tests (5 checks, static scan, no guest)
         run: python3 tools/test_sweet_suite_hygiene.py
