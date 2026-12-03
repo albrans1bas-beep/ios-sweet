@@ -10,7 +10,10 @@ and in ubuntu CI, which is why it only bites Windows.
 
 This suite pins the rule statically, the same shape as the metric
 gate: the failure mode is "unknown decodes as fine", so the rule has
-to be checkable without running anything.
+to be checkable without running anything. Both halves are checked:
+encoding= and errors=. A call with the right encoding but no
+errors='replace' still aborts on an invalid byte (issue #41), so
+the guard must flag it, not just the missing-encoding case.
 
 One file is exempt by design: tools/test-guest-m0.py is the user's
 file under the work split on issue #1, and it still has one bare
@@ -70,6 +73,29 @@ def non_utf8_encodings(path):
     return bad
 
 
+def text_calls_without_errors(path):
+    """Line numbers of text-producing calls whose errors= is not 'replace'.
+
+    A call with encoding='utf-8' but no errors= still raises
+    UnicodeDecodeError on an invalid byte, so the handler is part of
+    the rule, not optional polish (issue #41).
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    bad = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if name not in CALLS:
+            continue
+        kw = {k.arg: k.value for k in node.keywords if k.arg}
+        if "text" in kw or "universal_newlines" in kw:
+            value = kw.get("errors")
+            if not (isinstance(value, ast.Constant) and value.value == "replace"):
+                bad.append(node.lineno)
+    return bad
+
+
 def main():
     scanned = sorted(pathlib.Path(HERE).glob("*.py"))
 
@@ -93,11 +119,24 @@ def main():
     check("every text-call encoding= is utf-8",
           not wrong, f"non-utf-8={wrong}" if wrong else "")
 
-    # 3. The exemption list is exactly the user's file, nothing else.
+    # 3. No text-producing subprocess call without errors='replace'.
+    # Skips the exempt file like check 1: test-guest-m0.py is the
+    # user's file and its bare call is pinned there, not fixed here.
+    no_errors = {}
+    for p in scanned:
+        if p.name in EXEMPT:
+            continue
+        lines = text_calls_without_errors(p)
+        if lines:
+            no_errors[p.name] = lines
+    check("no text call without errors='replace' in tools/ (decode abort)",
+          not no_errors, f"offenders={no_errors}" if no_errors else "")
+
+    # 4. The exemption list is exactly the user's file, nothing else.
     check("the only exempt file is test-guest-m0.py",
           EXEMPT == {"test-guest-m0.py"}, f"exempt={sorted(EXEMPT)}")
 
-    # 4. Positive control: the detector flags a bare text=True call.
+    # 5. Positive control: the detector flags a bare text=True call.
     snippet = "import subprocess\nsubprocess.run(['x'], text=True)\n"
     tree = ast.parse(snippet)
     flagged = [n.lineno for n in ast.walk(tree)
@@ -107,7 +146,7 @@ def main():
     check("detector flags a bare text=True call (not vacuous)",
           flagged == [2], f"flagged={flagged}")
 
-    # 5. Negative control: the detector passes an encoded call.
+    # 6. Negative control: the detector passes an encoded call.
     snippet = ("import subprocess\n"
                "subprocess.run(['x'], encoding='utf-8', "
                "errors='replace', text=True)\n")
@@ -117,6 +156,38 @@ def main():
                and "text" in {k.arg for k in n.keywords if k.arg}
                and "encoding" not in {k.arg for k in n.keywords if k.arg}]
     check("detector passes an encoded text=True call",
+          flagged == [], f"flagged={flagged}")
+
+    # 7. Positive control: the real detector flags the right encoding
+    # with the handler omitted (issue #41's fixture).
+    import tempfile
+    fixture = ("import subprocess\n"
+               "subprocess.run(['x'], capture_output=True, text=True, "
+               "encoding='utf-8')\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
+                                     encoding="utf-8") as f:
+        f.write(fixture)
+        fixture_path = f.name
+    try:
+        flagged = text_calls_without_errors(pathlib.Path(fixture_path))
+    finally:
+        os.unlink(fixture_path)
+    check("detector flags encoding='utf-8' without errors='replace'",
+          flagged == [2], f"flagged={flagged}")
+
+    # 8. Negative control: the same fixture passes with the handler.
+    fixture = ("import subprocess\n"
+               "subprocess.run(['x'], capture_output=True, text=True, "
+               "encoding='utf-8', errors='replace')\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False,
+                                     encoding="utf-8") as f:
+        f.write(fixture)
+        fixture_path = f.name
+    try:
+        flagged = text_calls_without_errors(pathlib.Path(fixture_path))
+    finally:
+        os.unlink(fixture_path)
+    check("detector passes encoding='utf-8' with errors='replace'",
           flagged == [], f"flagged={flagged}")
 
     ok = sum(1 for _, p in results if p)
