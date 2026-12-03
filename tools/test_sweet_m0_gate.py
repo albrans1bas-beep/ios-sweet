@@ -33,12 +33,23 @@ checks pin the wiring that has to agree across the two jobs:
     module) and check the requested display backend before the expensive
     work, so a missing backend fails fast instead of dying at launch
     (issue #75).
+  * the image-job check only runs when a smoke will run, and against
+    the binary the smoke will launch: the stock check is skipped for an
+    image-only dispatch (skip_smoke) and for a qemu-vphone smoke, which
+    checks the fork binary after its build instead — otherwise an
+    image-only build aborts on a display it will never use (issue #80).
+    The gate keeps its own independent stock check.
 
 The last two checks run the real tools/qemu-sweet.py against a fake
 qemu-img and a fake QEMU: --resume must keep a pre-placed overlay
 (byte-identical, no `qemu-img create` call) and pass -loadvm with the
 newest snapshot, and must refuse an overlay that holds no snapshot —
 the launcher's second layer under the gate's own resume1 check. The
+display-check script is run against stub QEMU binaries too (the stock
+stub lacks gtk, the fork stub has it), so the three dispatch cases —
+image-only, stock smoke, alternate-binary smoke — are covered
+separately; the stub half is skipped where the fake cannot start
+(Windows shebang), the static wiring checks still run everywhere. The
 static checks also run against three mutants of the workflow (a renamed
 download, a dropped rebase, a dropped --resume) and must fail exactly
 the checks they break, so a check that cannot fail cannot ship.
@@ -56,6 +67,7 @@ host-tools.yml only (the Windows workflow file is the user's).
 """
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -65,6 +77,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 WORKFLOW = os.path.join(ROOT, '.github', 'workflows', 'rootfs.yml')
 LAUNCHER = os.path.join(HERE, 'qemu-sweet.py')
+DISPLAY_SCRIPT = os.path.join(HERE, 'check-qemu-display.sh')
 
 results = []
 
@@ -85,6 +98,24 @@ def section(text, start, end=None):
         return text[i:]
     j = text.find('\n  ' + end + ':', i)
     return text[i:] if j < 0 else text[i:j]
+
+
+def steps_named(text, name):
+    """Every step block with this name, in order.
+
+    The image job has two display checks (stock, then qemu-vphone), so a
+    bare substring cannot say which one carries which condition.
+    """
+    blocks = []
+    marker = '      - name: ' + name
+    start = 0
+    while True:
+        i = text.find(marker, start)
+        if i < 0:
+            return blocks
+        j = text.find('\n      - ', i + len(marker))
+        blocks.append(text[i:] if j < 0 else text[i:j])
+        start = i + len(marker)
 
 
 def gate_checks(text):
@@ -164,11 +195,37 @@ def gate_checks(text):
         'clang llvm \\\n            qemu-system-modules-opengl' in rootfs)
     has('gate job installs qemu-system-modules-opengl (egl-headless module, #75)',
         'qemu-system-arm qemu-utils llvm qemu-system-modules-opengl' in gate)
+    # The image job calls the shared script for its two checks; the gate
+    # keeps its own inline stock check (#80 leaves it alone).
     has('both jobs check the requested display backend before the expensive work (#75)',
         'Check the requested display backend exists' in rootfs
         and 'Check the requested display backend exists' in gate
-        and 'qemu-system-aarch64 -display help' in rootfs
+        and 'bash tools/check-qemu-display.sh' in rootfs
         and 'qemu-system-aarch64 -display help' in gate)
+    # 833f1330 checked the stock binary unconditionally, so a skip_smoke
+    # dispatch with display=gtk/sdl aborted before building the image,
+    # even though the step that uses the display was already skipped —
+    # and a qemu-vphone smoke was checked against the apt binary it
+    # never launches (#80). The stock check runs only for a stock smoke;
+    # the vphone smoke checks the fork binary after its build; an
+    # image-only dispatch runs neither.
+    display_steps = steps_named(rootfs, 'Check the requested display backend exists')
+    has('image job checks the stock display backend only for a stock smoke (#80)',
+        len(display_steps) == 2
+        and 'if: ${{ !inputs.skip_smoke && !inputs.qemu_vphone }}' in display_steps[0]
+        and "bash tools/check-qemu-display.sh '${{ inputs.display }}'" in display_steps[0])
+    has('image job checks the qemu-vphone binary after its build, only for a vphone smoke (#80)',
+        len(display_steps) == 2
+        and 'if: ${{ inputs.qemu_vphone && !inputs.skip_smoke }}' in display_steps[1]
+        and '"$QEMU_SYSTEM_AARCH64"' in display_steps[1]
+        and rootfs.find('Build qemu-vphone') >= 0
+        and rootfs.find('Build qemu-vphone')
+        < rootfs.find('if: ${{ inputs.qemu_vphone && !inputs.skip_smoke }}'))
+    gate_display = steps_named(gate, 'Check the requested display backend exists')
+    has('m0-gate keeps its own independent stock display check (#80)',
+        len(gate_display) == 1
+        and 'if: ${{' not in gate_display[0]
+        and 'qemu-system-aarch64 -display help' in gate_display[0])
     return out
 
 
@@ -217,6 +274,30 @@ sys.exit(1)
 '''
 
 
+FAKE_QEMU_STOCK = '''#!/usr/bin/env python3
+"""Stub QEMU with only the stock backends: none + egl-headless."""
+import sys
+if sys.argv[1:] == ['-display', 'help']:
+    print('none')
+    print('egl-headless')
+    sys.exit(0)
+print('unexpected qemu call', file=sys.stderr)
+sys.exit(1)
+'''
+
+FAKE_QEMU_FORK = '''#!/usr/bin/env python3
+"""Stub qemu-vphone binary: the fork build also offers gtk."""
+import sys
+if sys.argv[1:] == ['-display', 'help']:
+    print('none')
+    print('egl-headless')
+    print('gtk')
+    sys.exit(0)
+print('unexpected qemu call', file=sys.stderr)
+sys.exit(1)
+'''
+
+
 class FakeBin:
     """A fake qemu-system-aarch64 and qemu-img on PATH, logging argv."""
 
@@ -260,6 +341,40 @@ def _probe_runs(exe, env):
     except OSError:
         return False
     return r.returncode == 0
+
+
+def _stub_answers(stub):
+    """True when the stub QEMU answers `-display help` here.
+
+    The display-check stubs are shebang scripts too, so the same
+    Windows limitation applies: probe with the call the script itself
+    makes, and skip the stub half where it cannot start.
+    """
+    try:
+        r = subprocess.run([stub, '-display', 'help'], encoding='utf-8',
+                           errors='replace', stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=10)
+    except OSError:
+        return False
+    return r.returncode == 0
+
+
+def run_display_check(display, qemu=None, env_extra=None):
+    """Run the real display-check script against a stub binary.
+
+    Returns (returncode, stdout+stderr). The script is bash, so the
+    call goes through bash explicitly — the Windows sweep has Git bash
+    on PATH, and the caller skips the half where the stub cannot start.
+    """
+    env = dict(os.environ)
+    if env_extra:
+        env.update(env_extra)
+    args = ['bash', DISPLAY_SCRIPT, display]
+    if qemu is not None:
+        args.append(qemu)
+    r = subprocess.run(args, encoding='utf-8', errors='replace',
+                       capture_output=True, text=True, env=env, timeout=30)
+    return r.returncode, r.stdout + r.stderr
 
 
 def run_resume(tmp, fake, snapshots='resume1'):
@@ -323,6 +438,15 @@ def main():
          text.replace('clang llvm \\\n            qemu-system-modules-opengl',
                       'clang llvm'),
          'image job installs qemu-system-modules-opengl (egl-headless module, #75)'),
+        ('stock display check without the skip_smoke condition',
+         text.replace('if: ${{ !inputs.skip_smoke && !inputs.qemu_vphone }}',
+                      'if: ${{ !inputs.qemu_vphone }}'),
+         'image job checks the stock display backend only for a stock smoke (#80)'),
+        ('dropped qemu-vphone display check',
+         text.replace("run: bash tools/check-qemu-display.sh '${{ inputs.display }}' "
+                      '"$QEMU_SYSTEM_AARCH64"',
+                      'run: echo display check skipped'),
+         'image job checks the qemu-vphone binary after its build, only for a vphone smoke (#80)'),
     ]
     for label, mutant, broken in mutants:
         got = {n: ok for n, ok, _ in gate_checks(mutant)}
@@ -374,6 +498,49 @@ def main():
             check('--resume on an overlay with no snapshot refuses (exit 2)',
                   r2.returncode == 2 and 'holds no snapshot' in r2.stderr,
                   f'rc={r2.returncode} stderr={r2.stderr.strip()[:120]!r}')
+
+    # The display check itself, against stub QEMU binaries: the stock
+    # smoke checks the PATH binary, the qemu-vphone smoke checks the
+    # binary its build produced, and an image-only dispatch runs
+    # neither step (the workflow conditions above pin the skipping).
+    with tempfile.TemporaryDirectory() as tmp:
+        stock = os.path.join(tmp, 'qemu-stock')
+        fork = os.path.join(tmp, 'qemu-fork')
+        for path, body in ((stock, FAKE_QEMU_STOCK), (fork, FAKE_QEMU_FORK)):
+            with open(path, 'w') as fh:
+                fh.write(body)
+            os.chmod(path, 0o755)
+        if shutil.which('bash') is None:
+            print('SKIP - display-check stub checks: no bash on PATH')
+        elif not _stub_answers(stock):
+            print('SKIP - display-check stub checks: the stub QEMU cannot start '
+                  'on this host (shebang script, no native executable)')
+        else:
+            rc, out = run_display_check('egl-headless', stock)
+            check("display check passes a stock backend the binary has (#80)",
+                  rc == 0 and "display backend 'egl-headless' available" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('gtk', stock)
+            check("display check fails a stock backend the binary lacks (#80)",
+                  rc == 1 and "QEMU has no 'gtk' display backend" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('gtk', fork)
+            check("display check passes gtk against the fork binary that has it (#80)",
+                  rc == 0 and "display backend 'gtk' available" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('gtk', None,
+                                        {'QEMU_SYSTEM_AARCH64': fork})
+            check("display check uses QEMU_SYSTEM_AARCH64 when no binary is passed (#80)",
+                  rc == 0 and "display backend 'gtk' available" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('none', os.path.join(tmp, 'no-such-qemu'))
+            check("display=none passes without running QEMU (#80)",
+                  rc == 0 and 'no backend needed' in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('bogus', stock)
+            check("display check refuses an unknown display (#80)",
+                  rc == 1 and "unknown display 'bogus'" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
