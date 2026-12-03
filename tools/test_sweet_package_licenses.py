@@ -55,6 +55,11 @@ Checks:
     UnicodeEncodeError after writing everything);
 32. that cp1252 summary still names the destination, escaped, so
     the path is visible instead of dropped.
+33. a cp1252-representable non-ASCII character in the destination
+    (café) renders as the real character in the summary, the complete
+    path intact (issue #48: decoding the child's cp1252 output as
+    UTF-8 turned é into U+FFFD, and printing that to a cp1252 stdout
+    raised UnicodeEncodeError after staging all six).
 
 Run: python tools/test_sweet_package_licenses.py
 Exit status is 0 when every check passes. Fixture sources and temp
@@ -106,12 +111,17 @@ def run_tool(*argv):
 
 def run_tool_cp1252(*argv):
     # A Windows console / redirected cp1252 stdout: the child encodes
-    # its stdout as cp1252, the parent still decodes the pipe as UTF-8
-    # with replacement — the escaped path is ASCII, so it survives.
+    # its stdout as cp1252, so the parent decodes the pipe as cp1252
+    # too. Decoding it as UTF-8 (what this did before issue #48)
+    # turned a cp1252-representable byte like 0xE9 (é) into U+FFFD,
+    # and printing that summary to a cp1252 stdout raised
+    # UnicodeEncodeError after the child had staged all six files.
+    # The escaped path is ASCII, so it survives either way; the
+    # cp1252-representable characters only survive with this decode.
     env = dict(os.environ, PYTHONIOENCODING="cp1252")
     return subprocess.run(
         [sys.executable, TOOL, *argv],
-        encoding='utf-8', errors='replace', capture_output=True, text=True,
+        encoding='cp1252', errors='replace', capture_output=True, text=True,
         timeout=60, env=env)
 
 
@@ -282,6 +292,27 @@ def main():
         check("cp1252 summary still names the destination, escaped",
               len(summary) == 1 and "\\u6f22\\u5b57" in summary[0],
               summary[0] if summary else "no summary line")
+
+        # Issue #48: the exact repro — a cp1252-representable
+        # non-ASCII character in the destination. The child prints é
+        # as the raw cp1252 byte 0xE9 (printable_path only escapes
+        # what cp1252 cannot represent), so the parent must decode
+        # the pipe as cp1252; decoding as UTF-8 turned é into U+FFFD
+        # and printing that summary to a cp1252 stdout raised
+        # UnicodeEncodeError after staging all six.
+        cafe_out = os.path.join(tmp, "caf\u00e9", "out")
+        r = run_tool_cp1252("--fork-commit", FORK_COMMIT, "--version",
+                            VERSION, "--src", src, "--out", cafe_out)
+        cafe_staged = (sorted(os.listdir(cafe_out))
+                       if os.path.isdir(cafe_out) else [])
+        cafe_summary = [line for line in r.stdout.splitlines()
+                        if line.startswith("6 files in ")]
+        check("cp1252 stdout + café destination renders the full path",
+              r.returncode == 0
+              and cafe_staged == sorted(LICENSE_FILES)
+              and len(cafe_summary) == 1
+              and cafe_summary[0] == f"6 files in {cafe_out}",
+              cafe_summary[0] if cafe_summary else "no summary line")
 
     with open(ISS, encoding="utf-8") as f:
         iss = f.read()
