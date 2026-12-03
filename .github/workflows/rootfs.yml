@@ -11,6 +11,11 @@ on:
         description: 'QEMU run length in seconds'
         type: string
         default: '1800'
+      display:
+        description: 'QEMU display backend; none is the #69 discriminator - a pmemsave-only probe with no display at all'
+        type: choice
+        options: ['egl-headless', 'none', 'sdl', 'gtk']
+        default: 'egl-headless'
       snap_every:
         description: 'Framebuffer snapshot interval in seconds'
         type: string
@@ -339,7 +344,7 @@ jobs:
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
-            --gpu --input both --smp 2 --bridge --fail-on-panic > qemu-out/smoke.log 2>&1 &
+            --gpu --input both --smp 2 --bridge --fail-on-panic         --display '${{ inputs.display }}' > qemu-out/smoke.log 2>&1 &
           QPID=$!
 
           # issue #7, the growth half: sample qemu.log while the guest runs, so
@@ -1221,7 +1226,7 @@ jobs:
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py gate-in/logs/payload.bin gate-out \
             --secs 600 --snap-every 0 --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --resume --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
-            --gpu --input both --smp 2 --bridge --fail-on-panic > gate-out/gate.log 2>&1 &
+            --gpu --input both --smp 2 --bridge --fail-on-panic         --display '${{ inputs.display }}' > gate-out/gate.log 2>&1 &
           QPID=$!
           # The snapshot was taken on the home screen after unlock, so
           # the guest resumes already unlocked: wake, Home gesture,
