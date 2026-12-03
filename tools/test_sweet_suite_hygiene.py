@@ -72,7 +72,7 @@ def declaration_comments(src):
     try:
         for tok in tokenize.generate_tokens(io.StringIO(src).readline):
             if tok.type == tokenize.COMMENT:
-                comments.setdefault(tok.start[0], []).append(tok.string)
+                comments[tok.start[0]] = tok
     except (tokenize.TokenError, SyntaxError, IndentationError):
         return {}
     return comments
@@ -114,11 +114,21 @@ def non_utf8_encodings(path):
             bad.append(node.lineno)
             continue
         first, last = node.lineno, getattr(node, "end_lineno", node.lineno)
-        declared = any(
-            PROBE_MARKER in text and text.split(PROBE_MARKER, 1)[1].strip()
-            for ln in range(first, last + 1)
-            for text in comments.get(ln, [])
-        )
+        declared = False
+        for ln in range(first, last + 1):
+            token = comments.get(ln)
+            if token is None or not token.string.startswith(PROBE_MARKER):
+                continue
+            if not token.string[len(PROBE_MARKER):].strip():
+                continue
+            # AST columns count UTF-8 bytes. A trailing declaration belongs
+            # to this call only if no other code follows its closing paren.
+            if ln == last:
+                prefix = token.line[:token.start[1]].encode("utf-8")
+                if prefix[node.end_col_offset:].strip():
+                    continue
+            declared = True
+            break
         if not declared:
             bad.append(node.lineno)
     return bad
@@ -208,6 +218,13 @@ def main():
                   "subprocess.run(['x'], text=True, encoding='latin-1')  "
                   "# cp1252-probe: the tool writes latin-1")
             latin = non_utf8_encodings(tmp)
+            probe("import subprocess",
+                  "subprocess.run(['é'], text=True, encoding='cp1252'); "
+                  "subprocess.run([], text=True, encoding='cp1252') "
+                  "# cp1252-probe: only the second call")
+            adjacent = non_utf8_encodings(tmp)
+            check("a trailing declaration only covers its own call",
+                  adjacent == [2], f"adjacent={adjacent}")
             check("an undeclared non-utf-8 encoding still fails",
                   bare == [2] and empty == [2],
                   f"bare={bare} empty-reason={empty}")
