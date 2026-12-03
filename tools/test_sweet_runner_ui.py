@@ -247,6 +247,53 @@ m, fake, logs = model({'snapshot-list':
 check('QEMU empty-list wording parses to no snapshots',
       m.snapshots_list() == [])
 
+# 18b. A non-ASCII snapshot name survives the UI round trip under a
+# cp1252 parent (issue #40). The UI decodes every child pipe as
+# UTF-8, but a Windows Python child with a redirected stdout defaults
+# to the ANSI code page, so `café` came back `caf` + U+FFFD and the UI
+# then used the corrupt string as the snapshot identifier. The fix is
+# in RunnerModel._run, which pins PYTHONIOENCODING=utf-8 in the
+# child's environment. The fixture runs the REAL sweet-runner.py
+# against the REAL FakeQmp from test_sweet_runner.py (TCP loopback,
+# so it runs on Windows too — no AF_UNIX anywhere), with the parent
+# modelling a Windows launch by carrying PYTHONIOENCODING=cp1252.
+# The control runs the child directly under the same cp1252 parent
+# and decodes its bytes the way _run does: without the override the
+# name corrupts, so the main check is not vacuous.
+import subprocess
+from test_sweet_runner import FakeQmp as _TcpFakeQmp
+
+_40_fake = _TcpFakeQmp(list_text='ID TAG\n1 café\n')
+_40_fake.start()
+_40_env = dict(os.environ)
+_40_env['PYTHONIOENCODING'] = 'cp1252'
+_40_raw = subprocess.run(
+    [sys.executable, os.path.join(HERE, 'sweet-runner.py'),
+     '--mon', f'tcp:127.0.0.1:{_40_fake.port}', 'snapshot-list'],
+    env=_40_env, capture_output=True, timeout=60)
+_40_fake.close()
+check('control: the child really emits cp1252 under a cp1252 parent',
+      _40_raw.returncode == 0
+      and 'caf�' in _40_raw.stdout.decode('utf-8', 'replace'),
+      f'rc={_40_raw.returncode} out={_40_raw.stdout!r}')
+_40_old_io = os.environ.get('PYTHONIOENCODING')
+os.environ['PYTHONIOENCODING'] = 'cp1252'
+try:
+    _40_fake = _TcpFakeQmp(list_text='ID TAG\n1 café\n')
+    _40_fake.start()
+    _40_real = ui.RunnerModel(mon=f'tcp:127.0.0.1:{_40_fake.port}',
+                              log=lambda l: None)
+    _40_names = _40_real.snapshots_list()
+    _40_fake.close()
+finally:
+    if _40_old_io is None:
+        os.environ.pop('PYTHONIOENCODING', None)
+    else:
+        os.environ['PYTHONIOENCODING'] = _40_old_io
+check('snapshot list keeps a non-ASCII name exact under a cp1252 parent',
+      _40_names == ['café'] and _40_real.last_known_good == 'café',
+      f'names={_40_names!r}')
+
 # 19. Snapshot save calls snapshot-save and refreshes the list; a bad
 # name never reaches the tool.
 m, fake, logs = model({'snapshot-list': INFO,
