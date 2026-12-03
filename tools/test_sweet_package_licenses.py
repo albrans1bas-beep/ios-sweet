@@ -45,6 +45,11 @@ Checks:
     carries the 0-clause grant, BSD-3 carries the no-endorsement
     clause);
 28. host-tools.yml runs this suite.
+29. a whitespace-only --fork-commit exits 1 and stages nothing
+    (issue #32: "   " used to pass and stage an offer naming no
+    commit);
+30. a --fork-commit with surrounding whitespace stages with the
+    stripped value, so the offer names the commit exactly.
 
 Run: python tools/test_sweet_package_licenses.py
 Exit status is 0 when every check passes. Fixture sources and temp
@@ -129,6 +134,29 @@ def main():
 
         r = run_tool("--fork-commit", "", "--src", src, "--out", out)
         check("empty --fork-commit exits 1", r.returncode == 1,
+              f"rc={r.returncode}")
+
+        blank_out = os.path.join(tmp, "out-blank")
+        r = run_tool("--fork-commit", "   ", "--src", src,
+                     "--out", blank_out)
+        staged_blank = (sorted(os.listdir(blank_out))
+                        if os.path.isdir(blank_out) else [])
+        check("whitespace-only --fork-commit exits 1, stages nothing",
+              r.returncode == 1 and staged_blank == [],
+              f"rc={r.returncode} staged={staged_blank}")
+
+        padded_out = os.path.join(tmp, "out-padded")
+        r = run_tool("--fork-commit", f"  {FORK_COMMIT}  ",
+                     "--version", VERSION, "--src", src, "--out", padded_out)
+        padded_offer = ""
+        if os.path.isfile(os.path.join(padded_out, "GPLv2-OFFER.txt")):
+            with open(os.path.join(padded_out, "GPLv2-OFFER.txt"),
+                      encoding="utf-8") as f:
+                padded_offer = f.read()
+        check("padded --fork-commit stages the stripped value",
+              r.returncode == 0
+              and f"commit {FORK_COMMIT}\n" in padded_offer
+              and "  " + FORK_COMMIT not in padded_offer,
               f"rc={r.returncode}")
 
         r = run_tool("--fork-commit", FORK_COMMIT, "--src",
