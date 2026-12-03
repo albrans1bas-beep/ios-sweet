@@ -24,7 +24,11 @@ case "$display" in
   none) echo "display=none: no backend needed"; exit 0 ;;
   *) echo "::error::unknown display '$display'"; exit 1 ;;
 esac
-if "$qemu" -display help 2>&1 | grep -q "$WANT"; then
+if ! backends=$("$qemu" -display help); then
+  echo "::error::Failed to query display backends from '$qemu'" >&2
+  exit 1
+fi
+if grep -Fxq -- "$WANT" <<< "$backends"; then
   echo "display backend '$WANT' available ($qemu)"
 else
   case "$WANT" in
@@ -32,6 +36,6 @@ else
     *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
   esac
   echo "::error::QEMU has no '$WANT' display backend - $HINT"
-  "$qemu" -display help 2>&1 || true
+  printf '%s\n' "$backends"
   exit 1
 fi

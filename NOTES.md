@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-03 - display preflight (#82)
+
+Both jobs now use the same probe on this branch. On Linux, the M0 suite
+passed 47/47 with stub binaries and suite hygiene passed 14/14. Live
+workflow verification is still pending.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

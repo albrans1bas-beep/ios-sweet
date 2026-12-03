@@ -195,13 +195,11 @@ def gate_checks(text):
         'clang llvm \\\n            qemu-system-modules-opengl' in rootfs)
     has('gate job installs qemu-system-modules-opengl (egl-headless module, #75)',
         'qemu-system-arm qemu-utils llvm qemu-system-modules-opengl' in gate)
-    # The image job calls the shared script for its two checks; the gate
-    # keeps its own inline stock check (#80 leaves it alone).
     has('both jobs check the requested display backend before the expensive work (#75)',
         'Check the requested display backend exists' in rootfs
         and 'Check the requested display backend exists' in gate
         and 'bash tools/check-qemu-display.sh' in rootfs
-        and 'qemu-system-aarch64 -display help' in gate)
+        and 'bash tools/check-qemu-display.sh' in gate)
     # 833f1330 checked the stock binary unconditionally, so a skip_smoke
     # dispatch with display=gtk/sdl aborted before building the image,
     # even though the step that uses the display was already skipped —
@@ -225,7 +223,7 @@ def gate_checks(text):
     has('m0-gate keeps its own independent stock display check (#80)',
         len(gate_display) == 1
         and 'if: ${{' not in gate_display[0]
-        and 'qemu-system-aarch64 -display help' in gate_display[0])
+        and "run: bash tools/check-qemu-display.sh '${{ inputs.display }}'" in gate_display[0])
     return out
 
 
@@ -533,6 +531,18 @@ def main():
             check("display check uses QEMU_SYSTEM_AARCH64 when no binary is passed (#80)",
                   rc == 0 and "display backend 'gtk' available" in out,
                   f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('gtk', os.path.join(tmp, 'gtk-missing'))
+            check('display probe rejects a missing executable (#82)', rc == 1, out)
+            stub = os.path.join(tmp, 'probe')
+            for label, commands in (
+                    ('failed listing', 'echo gtk; exit 1'),
+                    ('partial backend name', 'echo gtk-extra'),
+                    ('stderr-only backend', 'echo gtk >&2')):
+                with open(stub, 'w') as fh:
+                    fh.write('#!/bin/sh\n' + commands + '\n')
+                os.chmod(stub, 0o755)
+                rc, out = run_display_check('gtk', stub)
+                check(f'display probe rejects {label} (#82)', rc == 1, out)
             rc, out = run_display_check('none', os.path.join(tmp, 'no-such-qemu'))
             check("display=none passes without running QEMU (#80)",
                   rc == 0 and 'no backend needed' in out,

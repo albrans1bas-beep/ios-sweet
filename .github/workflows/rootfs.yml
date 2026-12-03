@@ -1185,27 +1185,7 @@ jobs:
             qemu-system-arm qemu-utils llvm qemu-system-modules-opengl
 
       - name: Check the requested display backend exists
-        run: |
-          # Same check as the image job: fail here, before the artifact
-          # downloads, when the requested display backend is missing (#75).
-          case '${{ inputs.display }}' in
-            egl-headless) WANT=egl-headless ;;
-            sdl) WANT=sdl ;;
-            gtk) WANT=gtk ;;
-            none) echo "display=none: no backend needed"; exit 0 ;;
-            *) echo "::error::unknown display '${{ inputs.display }}'"; exit 1 ;;
-          esac
-          if qemu-system-aarch64 -display help 2>&1 | grep -q "$WANT"; then
-            echo "display backend '$WANT' available"
-          else
-            case "$WANT" in
-              egl-headless) HINT="install qemu-system-modules-opengl" ;;
-              *) HINT="provision the module package for '$WANT' or pick a display this runner supports" ;;
-            esac
-            echo "::error::QEMU has no '$WANT' display backend - $HINT"
-            qemu-system-aarch64 -display help 2>&1 || true
-            exit 1
-          fi
+        run: bash tools/check-qemu-display.sh '${{ inputs.display }}'
 
       - name: Choose the big volume
         run: |
