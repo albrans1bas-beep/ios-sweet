@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Virtio RX compile check (#109)
+
+Replaying XNU run 47412637757 at 04dd4e1 reproduced both duplicate declarations.
+With patch 0098 corrected, the same driver compiled to an arm64 Mach-O object.
+Full kernel linking and guest panic recovery still need a build and boot.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

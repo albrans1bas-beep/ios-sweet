@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..10da6a6
+index 0000000..2210b86
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,916 @@
+@@ -0,0 +1,912 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -554,10 +554,6 @@ index 0000000..10da6a6
 +					mbuf_setlen(m, flen);
 +					mbuf_pkthdr_setlen(m, flen);
 +					frame_header = mbuf_data(m);
-+					bzero(&stats, sizeof(stats));
-+					struct ifnet_stat_increment_param stats;
-+					void *frame_header = mbuf_data(m);
-+
 +					bzero(&stats, sizeof(stats));
 +					mbuf_pkthdr_setrcvif(m, vn.ifp);
 +					mbuf_pkthdr_setheader(m, frame_header);
