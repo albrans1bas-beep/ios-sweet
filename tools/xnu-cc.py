@@ -52,7 +52,7 @@ def makefile_sources(bt):
     The CI log is not enough: GitHub splits very long (C++) command lines and
     parallel make interleaves them, so some commands cannot be recovered."""
     out = []
-    for root, _, files in os.walk(os.path.join(bt, 'build/xnu.obj')):
+    for root, _, files in os.walk(os.path.join(bt, 'build', 'xnu.obj')):
         if 'Makefile' not in files or 'meta_features.h' not in files:
             continue
         text = open(os.path.join(root, 'Makefile'), errors='replace').read().replace('\\\n', ' ')
@@ -63,7 +63,14 @@ def makefile_sources(bt):
             for f in m.group(1).split():
                 f = f.replace('$(SOURCE_DIR)', CI_DXB + '/xnu')
                 if f.startswith('./'):	# generated (iig, yacc) in the build dir
-                    f = os.path.join(root.replace(bt, CI_DXB), f[2:])
+                    # A CI path, not a host path: forward slashes on every
+                    # OS, so it matches the compile-command keys from the
+                    # log and template_for can see its component. A
+                    # root.replace + os.path.join here spelled the build
+                    # dir with the host separator, so on Windows a
+                    # generated source never matched its own command.
+                    rel = os.path.relpath(root, bt).replace(os.sep, '/')
+                    f = CI_DXB + '/' + rel + '/' + f[2:]
                 out.append(f)
     return out
 
@@ -81,7 +88,7 @@ def template_for(src, cmds):
 def component_dirs(bt):
     """component -> its config build dir (where meta_features.h lives)."""
     out = {}
-    for root, _, files in os.walk(os.path.join(bt, 'build/xnu.obj')):
+    for root, _, files in os.walk(os.path.join(bt, 'build', 'xnu.obj')):
         if 'meta_features.h' in files:
             # Windows separators: compare on a normalised copy, keep the real path
             norm = root.replace(os.sep, '/') + '/'
@@ -109,7 +116,7 @@ def run(item, bt, cdirs):
         if a in DROP_WITH_ARG:
             skip = True
             continue
-        a = CI_SDK_PLATFORM.sub(lambda _m: os.path.join(bt, 'sdk-kernel-platform/platform'), a)
+        a = CI_SDK_PLATFORM.sub(lambda _m: os.path.join(bt, 'sdk-kernel-platform', 'platform'), a)
         new.append(a.replace(CI_DXB, bt))
     new += os.environ.get('XNU_CC_POST', '').split()
     comp = next((c for c in COMPONENTS if f'/xnu/{c}/' in src), None) or \
