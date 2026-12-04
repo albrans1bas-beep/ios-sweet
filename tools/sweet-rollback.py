@@ -37,6 +37,7 @@ import argparse
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 
@@ -95,6 +96,35 @@ def find_qemu_img(explicit=None):
     return names[0]
 
 
+def _parse_tcp_listener_table(raw):
+    """The ports in LISTEN state in a GetExtendedTcpTable buffer.
+
+    Pure - no ctypes, no WinDLL - so the suite can pin the layout
+    on any host with a crafted buffer. Layout: one DWORD with the
+    row count, then that many MIB_TCPROW_OWNER_PID rows of six
+    DWORDs (24 bytes) each. The first row starts at offset 4, right
+    after the count - not at 4 + 24, which skipped row 0 and so
+    missed a listener that happened to be first in the table
+    (issue #89's review caught it; the merge carried it anyway).
+    dwState 2 is MIB_TCP_STATE_LISTEN, dwLocalPort is 2
+    network-order bytes in the low half of the third DWORD.
+    A short or empty buffer reads as no listeners, never a crash.
+    """
+    if len(raw) < 4:
+        return set()
+    count = struct.unpack_from('<I', raw, 0)[0]
+    row = 4
+    ports = set()
+    for _ in range(count):
+        if row + 24 > len(raw):
+            break
+        state, _addr, local = struct.unpack_from('<III', raw, row)
+        if state == 2:
+            ports.add(((local & 0xFF) << 8) | ((local >> 8) & 0xFF))
+        row += 24
+    return ports
+
+
 def _windows_listening_ports():
     """The set of ports in LISTEN state, from the OS table, or None.
 
@@ -129,19 +159,7 @@ def _windows_listening_ports():
                                       AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
     if rc != 0:
         return None
-    count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD)).contents.value
-    row = 4 + 24                            # table: DWORD count, then rows
-    ports = set()
-    for _ in range(count):
-        if row + 24 > size.value:
-            break
-        dwords = ctypes.cast(ctypes.byref(buf, row),
-                             ctypes.POINTER(wintypes.DWORD))
-        state, local = dwords[0], dwords[2]
-        if state == 2:
-            ports.add(((local & 0xFF) << 8) | ((local >> 8) & 0xFF))
-        row += 24
-    return ports
+    return _parse_tcp_listener_table(buf.raw[:size.value])
 
 
 def port_listening(host, port):
