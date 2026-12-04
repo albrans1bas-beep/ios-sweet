@@ -1,5 +1,22 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### >>> UPDATE 2026-12-04 - rootfs panic metrics and Safari acceptance (#107/#108) <<<
+
+Candidate branch `coderabbit/issues-107-108-acceptance` is based on `04dd4e1`.
+Commit `0273c34` makes an observed panic fail the rootfs metric gate and keeps
+the count unknown when decode or log evidence is incomplete. Commit `b976a9a`
+adds a per-run controlled Safari page request and requires its load receipt for
+network acceptance. Commit `c03bb81` declares UTF-8 replacement handling in
+the new metric-gate regression fixture.
+
+Offline checks on the combined branch: `test_sweet_boot_to_home.py` 24/24,
+`test_sweet_net_accept.py` 36/36, `test_sweet_input.py` 35/35, and
+`test_sweet_suite_hygiene.py` 25/25; Python compilation and `git diff --check`
+also pass. The guest Safari navigation was not run live, so #108 still needs
+that verification before it can be closed. The default-duration Safari drive
+tracked by #105 remains separate. These commits are candidates for review and
+are not on main.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
