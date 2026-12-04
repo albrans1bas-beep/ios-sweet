@@ -704,6 +704,30 @@ def main():
         # whose create_connection always times out; only the
         # port_listening answer varies.
         tool = load_tool_module()
+        # #87: the OS table, not netstat's text. A closed port must read as
+        # not-listening and a listening one as listening, from the kernel -
+        # the text parse matched the literal "LISTENING", which is localized on
+        # some Windows installs and made the answer None on the runner while it
+        # was False here. Both shapes are pinned below; the closed port is a
+        # port nothing was ever bound to, so the check does not depend on a
+        # race with another process.
+        _probe_listen = socket.socket()
+        _probe_listen.bind(('127.0.0.1', 0))
+        _live_port = _probe_listen.getsockname()[1]
+        _probe_listen.listen(1)
+        try:
+            _live = tool_port_listening(_live_port)
+        finally:
+            _probe_listen.close()
+        _dead = socket.socket()
+        _dead.bind(('127.0.0.1', 0))
+        _dead_port = _dead.getsockname()[1]
+        _dead.close()
+        _closing = tool_port_listening(_dead_port)
+        check('the OS says a listening port is listening, and a closed one is not',
+              _live is True and _closing is False,
+              f'live={_live} closed={_closing}')
+
         rundir_timeout = make_rundir({
             'rootfs-overlay.qcow2': b'qcow2\n',
             'mon.txt': 'tcp:127.0.0.1:18200\n'})
