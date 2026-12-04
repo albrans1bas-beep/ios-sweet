@@ -60,10 +60,22 @@ def main(argv):
     for name, sz, at in layout:
         if sz:
             open(os.path.join(out, name), 'wb').write(b[at:at+sz])
-    with open(os.path.join(out, 'header.txt'), 'w') as f:
+    # The name/cmdline come from raw header bytes decoded with 'replace',
+    # so they can hold U+FFFD, which a Windows cp1252 console cannot
+    # encode. Name the codec on both the file and the stdout dump so a
+    # non-UTF-8 name is a written file, not a crash (issue #9).
+    with open(os.path.join(out, 'header.txt'), 'w',
+              encoding='utf-8', errors='replace') as f:
         for k, v in info.items():
             f.write('%s: %s\n' % (k, v))
-    print(open(os.path.join(out, 'header.txt')).read())
+    with open(os.path.join(out, 'header.txt'),
+              encoding='utf-8', errors='replace') as f:
+        text = f.read()
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError):
+        pass
+    print(text)
     return 0
 
 
