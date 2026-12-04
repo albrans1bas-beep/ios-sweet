@@ -42,6 +42,14 @@ reason (see `qemu-sweet.py`): QMP `input-send-event` targets a graphics
 device, so the device exists purely as an injection entry point for
 touch and key events. That is load-bearing — see §4.
 
+On a GPU-less CI runner `egl-headless` cannot initialise at all: QEMU
+8.2 and 11 both exit with `egl: no drm render node available` when
+`/dev/dri/renderD*` is missing, even with `qemu-system-modules-opengl`
+installed (rootfs run 99). `rootfs.yml` therefore defaults to
+`display=none`, which still creates the console `input-send-event`
+needs, and `tools/check-qemu-display.sh` refuses `egl-headless` before
+the image build instead of letting QEMU die after it.
+
 ## 3. Options
 
 ### A. QEMU-side RAM-framebuffer display (recommended)

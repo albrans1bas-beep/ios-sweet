@@ -24,6 +24,22 @@ case "$display" in
   none) echo "display=none: no backend needed"; exit 0 ;;
   *) echo "::error::unknown display '$display'"; exit 1 ;;
 esac
+# egl-headless needs a DRM render node: QEMU 8.2 and 11 both refuse
+# with "egl: no drm render node available" / "render node init failed"
+# when /dev/dri has none, and the module being installed does not help
+# (rootfs run 99: the backend was listed, then QEMU exited 1 right
+# after the 20-minute image build). Refuse it here, before the build,
+# and point at the display that needs no GPU. SWEET_DRI_DIR is for the
+# tests; production reads /dev/dri.
+if [ "$WANT" = egl-headless ]; then
+  DRI_DIR=${SWEET_DRI_DIR:-/dev/dri}
+  if [ -n "${SWEET_DRI_DIR:-}" ] || [ "$(uname -s)" = Linux ]; then
+    if ! ls "$DRI_DIR"/renderD* >/dev/null 2>&1; then
+      echo "::error::QEMU has no DRM render node for 'egl-headless' - '$DRI_DIR/renderD*' does not exist; use display=none (pmemsave still reads the panel) or provide a render node"
+      exit 1
+    fi
+  fi
+fi
 # Ask the binary for its backend list, and trust nothing until the probe
 # itself succeeds (#82): a missing executable, or a loader error, prints
 # the requested name in its own error text, and the old pipeline

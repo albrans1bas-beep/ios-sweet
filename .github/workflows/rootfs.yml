@@ -12,10 +12,10 @@ on:
         type: string
         default: '1800'
       display:
-        description: 'QEMU display backend; none is the #69 discriminator - a pmemsave-only probe with no display at all'
+        description: 'QEMU display backend; none is the GPU-less default - egl-headless needs a DRM render node (/dev/dri/renderD*) that the runner does not have'
         type: choice
         options: ['egl-headless', 'none', 'sdl', 'gtk']
-        default: 'egl-headless'
+        default: 'none'
       snap_every:
         description: 'Framebuffer snapshot interval in seconds'
         type: string
@@ -77,10 +77,13 @@ jobs:
           # overlay before QEMU starts, so a missing qemu-img kills the smoke
           # before the guest boots (run 46860894597).
           # qemu-system-modules-opengl provides ui-egl-headless.so, the
-          # module for the default egl-headless display (669d234). It is
-          # only a Recommended package of qemu-system-arm, so the stock
-          # --no-install-recommends install used to omit it and QEMU died
-          # before the guest booted (issue #75).
+          # module for an explicitly requested egl-headless display
+          # (669d234). It is only a Recommended package of
+          # qemu-system-arm, so the stock --no-install-recommends install
+          # used to omit it and QEMU died before the guest booted
+          # (issue #75). The default display is none: the runner has no
+          # DRM render node, so egl-headless cannot initialise there
+          # even with the module (rootfs run 99).
           sudo apt-get install -y --no-install-recommends \
             hfsprogs qemu-system-arm qemu-utils libfuse3-dev bzip2 libbz2-dev zlib1g-dev \
             libattr1-dev cmake ninja-build g++ rsync clang llvm \
@@ -1192,9 +1195,11 @@ jobs:
       # hfsprogs or IPSW tools. qemu-utils is qemu-img (rebase the
       # overlay); llvm is llvm-nm, which qemu-sweet.py uses for --kernel
       # decoding. qemu-system-modules-opengl provides ui-egl-headless.so
-      # for the default egl-headless display (669d234); it is only a
-      # Recommended package of qemu-system-arm, so --no-install-recommends
-      # used to omit it and QEMU died before the guest booted (#75).
+      # for an explicitly requested egl-headless display (669d234); it is
+      # only a Recommended package of qemu-system-arm, so
+      # --no-install-recommends used to omit it and QEMU died before the
+      # guest booted (#75). The default display is none, because this
+      # runner has no DRM render node (rootfs run 99).
       - name: Deps
         run: |
           sudo apt-get update

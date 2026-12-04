@@ -32,7 +32,10 @@ checks pin the wiring that has to agree across the two jobs:
   * both jobs install qemu-system-modules-opengl (the egl-headless
     module) and check the requested display backend before the expensive
     work, so a missing backend fails fast instead of dying at launch
-    (issue #75).
+    (issue #75). The default display is none, because the runner has no
+    DRM render node: egl-headless exits with "no drm render node
+    available" even with the module installed (rootfs run 99), and the
+    check refuses it before the build when renderD* is missing.
   * the image-job check only runs when a smoke will run, and against
     the binary the smoke will launch: the stock check is skipped for an
     image-only dispatch (skip_smoke) and for a qemu-vphone smoke, which
@@ -604,21 +607,36 @@ def main():
                 fh.write(body)
             os.chmod(path, 0o755)
         bash = find_bash()
+        # A fake DRM render node: egl-headless needs one (rootfs run
+        # 99), and SWEET_DRI_DIR lets the suite prove both outcomes on
+        # a host that has no /dev/dri of its own.
+        dri_ok = os.path.join(tmp, 'dri-ok')
+        dri_none = os.path.join(tmp, 'dri-none')
+        os.makedirs(dri_ok)
+        os.makedirs(dri_none)
+        open(os.path.join(dri_ok, 'renderD128'), 'w').close()
+        egl = {'SWEET_DRI_DIR': dri_ok}
         if bash is None:
             print('SKIP - display-check stub checks: no bash on this host')
         elif not _stub_answers(stock, bash):
             print('SKIP - display-check stub checks: the stub QEMU cannot start '
                   'through bash on this host')
         else:
-            rc, out = run_display_check('egl-headless', stock)
+            rc, out = run_display_check('egl-headless', stock, egl)
             check("display check passes a stock backend the binary has (#80)",
                   rc == 0 and "display backend 'egl-headless' available" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('egl-headless', stock,
+                                        {'SWEET_DRI_DIR': dri_none})
+            check("egl-headless is refused before the build without a render node (#75)",
+                  rc == 1 and 'no DRM render node' in out
+                  and 'display=none' in out,
                   f'rc={rc} out={out.strip()[:100]!r}')
             rc, out = run_display_check('gtk', stock)
             check("display check fails a stock backend the binary lacks (#80)",
                   rc == 1 and "QEMU has no 'gtk' display backend" in out,
                   f'rc={rc} out={out.strip()[:100]!r}')
-            rc, out = run_display_check('egl-headless', noegl)
+            rc, out = run_display_check('egl-headless', noegl, egl)
             check("the egl-headless refusal names the module package (#75)",
                   rc == 1 and 'install qemu-system-modules-opengl' in out,
                   f'rc={rc} out={out.strip()[:100]!r}')
