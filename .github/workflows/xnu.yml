@@ -20,6 +20,7 @@ on:
     paths:
       - "xnu/patches/**"
       - "tools/sweet-vnet-up.c"
+      - "tools/test_sweet_vnet_route.c"
       - "tools/sweetbridge.c"
       - ".github/workflows/xnu.yml"
 
@@ -120,6 +121,8 @@ jobs:
         run: |
           mkdir -p out vnet-include/net
           cp dxb/xnu/bsd/net/route.h vnet-include/net/
+          xcrun -sdk macosx clang -I vnet-include tools/test_sweet_vnet_route.c -o vnet-route-test
+          ./vnet-route-test
           xcrun -sdk iphoneos clang -arch arm64e -O2 -Wall -Wextra \
             -I vnet-include -o out/sweet-vnet-up tools/sweet-vnet-up.c
           ls -la out/sweet-vnet-up
