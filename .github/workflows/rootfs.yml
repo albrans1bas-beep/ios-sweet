@@ -305,7 +305,11 @@ jobs:
               print('%#x -> %s @ %#x old %s' % (vaddr, path, foff, old.hex()))
               if w in (0x52800000, 0xd65f03c0):
                   print('  already patched')
-              elif (w & 0xffc00000) == 0xa9800000 or w == 0xd503237f:
+              # 0xd10243ff is sub sp, sp, #144, followed by stp x24, x23:
+              # a real prologue, just not one this gate knew. Run 47314645927
+              # refused 0x19c57c430 for it, so accept sub-sp with any imm12.
+              # The mask keeps sh=0 and Rn=Rd=sp, so nothing else matches.
+              elif (w & 0xffc00000) == 0xa9800000 or w == 0xd503237f or (w & 0xffc003ff) == 0xd10003ff:
                   f.seek(foff)
                   f.write(patch)
                   f.seek(foff)
