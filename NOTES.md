@@ -2,12 +2,13 @@
 
 ### 2026-12-04 — virtio IPv4 assignment (#103)
 
-On base `b2d864c`, patch 0098 now assigns the alias through a kernel IPv4
-socket. Look for `SWEET VNET: verified vnet0 10.0.2.15/24` after the link-ready
-line. The driver emits it after reading back the address and netmask.
-The driver compiled to an arm64 object with the build tree and command from
-XNU run 47375722169. Eight host socket-fixture cases and 39 host networking
-checks passed. Full kernel link and booted-guest readback are still pending.
+Patch 0098 now assigns the alias through a kernel IPv4 socket. After
+`SWEET VNET: verified vnet0 10.0.2.15/24`, check the separate return code
+for the route via 10.0.2.2. Address or mask verification failure skips the
+route attempt. On base `d990c8c`, the reconciled patch applied cleanly and
+compiled to an arm64 object using XNU run 47401148524. Nine host socket
+and route fixture cases and 39 network checks passed. A boot with this
+driver still needs to verify guest address readback and an off-subnet fetch.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 

@@ -14,13 +14,13 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   `sweetnet=1` into the payload cmdline, writes `/etc/resolv.conf`
   with `nameserver 10.0.2.3` into the image, installs a
   `com.sweet.vnet` LaunchDaemon that runs the `sweet-vnet-up` helper
-  (built from `tools/sweet-vnet-up.c`): it sets `vnet0` to
-  10.0.2.15/24 with `SIOCAIFADDR`/`SIOCSIFFLAGS` (the default route is
-  still pending: the iOS SDK ships no `net/route.h`, so `SIOCADDRT`
-  cannot be declared against it; 10.0.2.2/10.0.2.3 are on-link), because
-  the staged image ships no `ifconfig` or `route` (the driver attaches
-  the link but owns no address, and iOS has no DHCP client for a raw
-  KPI ifnet), and runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
+  (built from `tools/sweet-vnet-up.c`) as the userland fallback. The
+  driver itself sets `vnet0` to 10.0.2.15/24 with `SIOCAIFADDR`
+  (`ifnet_ioctl`, PF_INET) and installs the default route via
+  `rtrequest` at attach, because the staged image ships no `ifconfig`
+  or `route` (the driver attaches the link but owns no address, and
+  iOS has no DHCP client for a raw KPI ifnet), and runs the smoke with
+  `--net-virtio`. `tools/sweet-net-accept.py
   --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
   line as its first rung (any `SWEET VNET:` line used to count, including
   failure diagnostics — #97 fixed that: probe and failure lines share
