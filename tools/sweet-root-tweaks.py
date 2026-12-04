@@ -98,10 +98,27 @@ VNET_SCRIPT = '''#!/bin/sh
 # raw KPI ifnet, so set QEMU's user-NAT address and route directly.
 # The kernel driver logs "SWEET VNET:" when the link attaches; this
 # script makes the interface usable by Safari/WebKit.
+# Issue #98: a failed `route add` used to be swallowed (`|| true`)
+# and the script still printed "configured". Now success is only
+# reported on a successful add, or after verifying the intended
+# gateway and interface are already there (a re-run, or launchd
+# restarting the job). Anything else is a diagnostic and exit 1,
+# so a guest with no route utility, or a route that will not install,
+# never reports a working gateway.
 [ -w /dev/console ] && exec >/dev/console 2>&1
 /sbin/ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up || exit 1
-/sbin/route add default 10.0.2.2 2>/dev/null || true
-echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2"
+if /sbin/route add default 10.0.2.2; then
+    echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2"
+    exit 0
+fi
+route_now=$(/sbin/route -n get default 2>/dev/null)
+if printf '%s\\n' "$route_now" | grep -q 'gateway: 10.0.2.2' \\
+    && printf '%s\\n' "$route_now" | grep -q 'interface: vnet0'; then
+    echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2 (already present)"
+    exit 0
+fi
+echo "SWEET VNET: route add default 10.0.2.2 failed" >&2
+exit 1
 '''
 
 
