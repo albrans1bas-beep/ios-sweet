@@ -49,6 +49,13 @@ be proven without a compiler, a log, or a build tree:
       saying so;
   30. the CLI with a command but no build dir for its component
       exits 1 naming the failure, without ever running a compiler.
+  31. a generated './' source is a clean CI path — forward slashes
+      on every OS, so it can match a compile-command key from the
+      log (the old spelling carried the host separator and never
+      matched on Windows);
+  32. a generated './' source borrows a template from a
+      same-component command, which is what the clean path makes
+      possible.
 
 Run: python tools/test_sweet_xnu_cc.py
 Exit status is 0 when every check passes. No compiler, no guest,
@@ -181,9 +188,16 @@ def main():
     check('13. makefile_sources substitutes $(SOURCE_DIR)',
           DXB + '/xnu/baz.c' in srcs,
           f'srcs={srcs}')
-    gen = os.path.join(DXB, 'build/xnu.obj/DEBUG/arm64/osfmk/gen.c')
+    # The expected path is a clean CI path, written with forward
+    # slashes — not os.path.join(DXB, 'build/xnu.obj/...'), which on
+    # Windows spells the join with a backslash and re-encodes the
+    # mixed-separator trap this fix removes from the tool.
+    gen = DXB + '/build/xnu.obj/DEBUG/arm64/osfmk/gen.c'
     check('14. makefile_sources resolves ./ files and joins continuations',
           gen in srcs,
+          f'srcs={srcs}')
+    check('31. a generated ./ source is a clean CI path',
+          all('\\' not in s for s in srcs if s.endswith('/gen.c')),
           f'srcs={srcs}')
     no_meta = os.path.join(tmp, 'bt2')
     write(os.path.join(no_meta, 'build', 'xnu.obj', 'DEBUG', 'arm64',
@@ -207,6 +221,14 @@ def main():
     check('19. template_for returns None for a different language',
           mod.template_for(DXB + '/xnu/osfmk/kern/x.cpp',
                            template_cmds) is None)
+    # The clean CI path from check 14 is what lets a generated source
+    # find its component at all: with a backslash spelling
+    # template_for saw no '/osfmk/' in it and returned None.
+    gen_t = mod.template_for(gen, template_cmds)
+    check('32. a generated ./ source borrows a same-component template',
+          gen_t is not None and gen_t[0] == 'clang'
+          and gen_t[1][2] == gen and '-O2' in gen_t[1],
+          f't={gen_t}')
 
     # --- component_dirs() -------------------------------------------
     cdirs = mod.component_dirs(bt)
