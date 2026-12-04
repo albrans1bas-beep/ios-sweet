@@ -95,6 +95,55 @@ def find_qemu_img(explicit=None):
     return names[0]
 
 
+def _windows_listening_ports():
+    """The set of ports in LISTEN state, from the OS table, or None.
+
+    GetExtendedTcpTable answers from the kernel in a fixed layout, so it does
+    not depend on how netstat names the state. The text parse matched the
+    literal "LISTENING", and a state name that is localized - or a netstat that
+    is not there at all - makes the answer None, which the caller reads as
+    "cannot tell" and fails closed on: a stopped QEMU then reports as running on
+    the product OS, which is #85's defect through a different door.
+
+    MIB_TCPROW_OWNER_PID is six DWORDs; dwState 2 is MIB_TCP_STATE_LISTEN and
+    dwLocalPort is 2 network-order bytes in the low half.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except ImportError:
+        return None
+    try:
+        iphlpapi = ctypes.WinDLL("iphlpapi.dll")
+    except (OSError, AttributeError):
+        return None
+    AF_INET = 2
+    TCP_TABLE_OWNER_PID_LISTENER = 3
+    size = wintypes.DWORD(0)
+    rc = iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False,
+                                      AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
+    if rc != 122 or size.value == 0:      # 122 = ERROR_INSUFFICIENT_BUFFER
+        return None
+    buf = ctypes.create_string_buffer(size.value)
+    rc = iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False,
+                                      AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
+    if rc != 0:
+        return None
+    count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD)).contents.value
+    row = 4 + 24                            # table: DWORD count, then rows
+    ports = set()
+    for _ in range(count):
+        if row + 24 > size.value:
+            break
+        dwords = ctypes.cast(ctypes.byref(buf, row),
+                             ctypes.POINTER(wintypes.DWORD))
+        state, local = dwords[0], dwords[2]
+        if state == 2:
+            ports.add(((local & 0xFF) << 8) | ((local >> 8) & 0xFF))
+        row += 24
+    return ports
+
+
 def port_listening(host, port):
     """True when the OS reports something LISTENING on port, False
     when it reports nothing there, None when it cannot tell.
@@ -105,6 +154,12 @@ def port_listening(host, port):
     A listener on 0.0.0.0 counts: it answers on 127.0.0.1 too.
     """
     if os.name == "nt":
+        # The kernel table first: no text, no state-name localization. netstat
+        # stays as the fallback for a stack where the table call is refused,
+        # and still answers None rather than "nothing is there".
+        ports = _windows_listening_ports()
+        if ports is not None:
+            return int(port) in ports
         cmd = ["netstat", "-ano"]
     else:
         cmd = ["ss", "-ltn"]

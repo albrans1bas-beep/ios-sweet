@@ -640,6 +640,27 @@ def main():
               echoed == b'ping',
               f'port={self_port} echoed={echoed!r} {detail}')
 
+        # 25b. the LISTEN answer itself (issue #85): the kernel table, not
+        # netstat's text. A localized state name - or no netstat at all - used to
+        # make the answer None on the runner while it was False here, and None
+        # fails closed, so a stopped QEMU read as running on the product OS.
+        _listen = socket.socket()
+        _listen.bind(('127.0.0.1', 0))
+        _live_port = _listen.getsockname()[1]
+        _listen.listen(1)
+        try:
+            _live = tool_port_listening(_live_port)
+        finally:
+            _listen.close()
+        _dead = socket.socket()
+        _dead.bind(('127.0.0.1', 0))
+        _dead_port = _dead.getsockname()[1]
+        _dead.close()
+        _closing = tool_port_listening(_dead_port)
+        check('the OS says a listening port is listening and a closed one is not',
+              _live is True and _closing is False,
+              f'live={_live} closed={_closing}')
+
         # 26. the property check 14 now relies on, pinned at the socket
         # level: a port below the dynamic range on 127.0.0.1 is refused
         # fast, and the socket that probes it is never assigned that
