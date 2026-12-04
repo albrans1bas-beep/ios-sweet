@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Tests for tools/sweet-net-accept.py - issue #5's acceptance test.
+
+    python tools/test_sweet_net_accept.py
+    python tools/test_sweet_net_accept.py -v
+
+No QEMU: the fixtures are the same artifacts a smoke run stages (result.json,
+sweetlog.txt, fb-*.png), written into a tempdir. The point of the suite is the
+fail-closed half: every way of *not measuring* must come back unknown (exit 3),
+never accepted, because that is the failure this repository keeps making - an
+unmeasured run logged as a measured one (#84, #85, #87, #69).
+"""
+
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, 'sweet-net-accept.py')
+PY = sys.executable or 'python3'
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(errors='replace')
+
+PANEL_W, PANEL_H = 64, 128            # small; the grid is scale-free
+checks = []
+
+
+def check(name, cond, detail=''):
+    checks.append((bool(cond), name, detail))
+    print('%s - %s%s' % ('PASS' if cond else 'FAIL', name,
+                         '  [%s]' % detail if detail else ''))
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location('sweet_net_accept', TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def write_png(path, w, h, pixel, filt=0):
+    """A PNG in the shape sweet-shot.py writes (8-bit RGB, filter 0)."""
+    rows = []
+    for y in range(h):
+        rgb = bytearray()
+        for x in range(w):
+            r, g, b = pixel(x, y)
+            rgb += bytes((r, g, b))
+        if filt == 0:
+            rows.append(b'\0' + bytes(rgb))
+        else:
+            # filter 1 (Sub): the reader must refuse rather than guess
+            sub = bytearray()
+            for i, v in enumerate(rgb):
+                left = rgb[i - 3] if i >= 3 else 0
+                sub.append((v - left) & 0xFF)
+            rows.append(bytes((filt,)) + bytes(sub))
+
+    def chunk(kind, body):
+        return (struct.pack('>I', len(body)) + kind + body
+                + struct.pack('>I', zlib.crc32(kind + body) & 0xFFFFFFFF))
+    png = (b'\x89PNG\r\n\x1a\n'
+           + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+           + chunk(b'IDAT', zlib.compress(b''.join(rows), 6))
+           + chunk(b'IEND', b''))
+    with open(path, 'wb') as f:
+        f.write(png)
+
+
+def blank(x, y):
+    return (0, 0, 0)
+
+
+def drawn(x, y):
+    # the Safari content region filled in, the way a page that loaded looks
+    return (240, 240, 240) if y > PANEL_H // 3 else (20, 20, 20)
+
+
+def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
+                frames=(blank, blank), filt=0):
+    out = os.path.join(tmp, 'stage-logs')
+    os.makedirs(out, exist_ok=True)
+    if record:
+        with open(os.path.join(out, 'result.json'), 'w', encoding='utf-8',
+                  newline='\n') as f:
+            json.dump({'status': 'no_panic_observed', 'network': network}, f)
+    if logs is None:
+        logs = ['boot\n', 'exec com.apple.WebKit.Networking\n']
+    if logs is not False:
+        with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
+                  newline='\n') as f:
+            f.writelines(logs)
+    for i, fn in enumerate(frames):
+        if fn is None:
+            continue
+        write_png(os.path.join(out, 'fb-%03ds.png' % (60 * (i + 1))),
+                  PANEL_W, PANEL_H, fn, filt=filt)
+    return out
+
+
+def run(outdir, *args):
+    r = subprocess.run([PY, TOOL, outdir] + list(args), capture_output=True,
+                       encoding='utf-8', errors='replace', timeout=120)
+    return r.returncode, r.stdout, r.stderr
+
+
+def verdict_of(stdout):
+    for line in stdout.splitlines():
+        if line.startswith('NET_VERDICT='):
+            return line.split('=', 1)[1].split()[0]
+    return None
+
+
+def main():
+    tool = load_tool()
+
+    # --- the decoder refuses what it cannot decode -------------------------
+    check('the tool loads', callable(tool.main), TOOL)
+    with tempfile.TemporaryDirectory() as tmp:
+        ok = os.path.join(tmp, 'ok.png')
+        write_png(ok, 8, 8, drawn)
+        got = tool.read_png(ok)
+        check('a filter-0 frame decodes to 4-byte pixels',
+              got is not None and got[3] == 8 * 4, 'stride=%s' % (got and got[3]))
+        bad = os.path.join(tmp, 'sub.png')
+        write_png(bad, 8, 8, drawn, filt=1)
+        check('a Sub-filtered frame is refused, not guessed',
+              tool.read_png(bad) is None, 'filter 1 -> None')
+        check('a non-PNG is refused', tool.read_png(__file__) is None, 'this test file')
+
+    # --- every rung, both ways --------------------------------------------
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(blank, drawn))
+        rc, so, se = run(out)
+        check('all three rows hold -> accepted, exit 0',
+              rc == 0 and verdict_of(so) == 'accepted',
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='none')
+        rc, so, se = run(out)
+        check('network=none -> refused, and the reason names the NIC',
+              rc == 1 and verdict_of(so) == 'refused' and 'no NIC' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, logs=['boot\n'])
+        rc, so, se = run(out)
+        check('a NIC with no WebKit.Networking exec -> refused',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'WebKit.Networking' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(blank, blank))
+        rc, so, se = run(out)
+        check('two identical blank frames -> refused: the body did not draw',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'did not draw' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    # --- the fail-closed half ---------------------------------------------
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, record=False)
+        rc, so, se = run(out)
+        check('no launch record -> unknown, exit 3, never accepted',
+              rc == 3 and verdict_of(so) == 'unknown', 'rc=%d' % rc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, logs=False)
+        rc, so, se = run(out)
+        check('no captured logs -> unknown, exit 3',
+              rc == 3 and verdict_of(so) == 'unknown', 'rc=%d' % rc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(drawn,))
+        rc, so, se = run(out)
+        check('a single frame -> unknown: blank->drawn is unmeasurable',
+              rc == 3 and verdict_of(so) == 'unknown'
+              and 'not measurable' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, filt=1)
+        rc, so, se = run(out)
+        check('a frame the reader cannot decode -> unknown, not a drawn page',
+              rc == 3 and verdict_of(so) == 'unknown', 'rc=%d' % rc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net')
+        rc, so, se = run(out)
+        check('an unrecognised network value -> unknown, not accepted',
+              rc == 3 and verdict_of(so) == 'unknown', 'rc=%d' % rc)
+
+    # --- the json shape and usage ----------------------------------------
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(blank, drawn))
+        rc, so, se = run(out, '--json')
+        doc = None
+        try:
+            doc = json.loads(so)
+        except ValueError:
+            pass
+        check('--json parses and agrees with the exit code',
+              doc is not None and doc['verdict'] == 'accepted'
+              and doc['exit'] == rc == 0
+              and [r['rung'] for r in doc['rows']] == ['nic', 'webkit', 'body'],
+              'rows=%s' % (doc and [r['rung'] for r in doc['rows']]))
+
+    # --- --expect is the assertion CI makes -------------------------------
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(blank, drawn))
+        rc, so, se = run(out, '--expect', 'accepted')
+        check('--expect accepted holds on a drawn page (exit 0)',
+              rc == 0, 'rc=%d' % rc)
+        rc, so, se = run(out, '--expect', 'refused')
+        check('--expect refused fails on a drawn page (exit 1), it does not '
+              'pass by agreeing', rc == 1, 'rc=%d' % rc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='none')
+        rc, so, se = run(out, '--expect', 'refused')
+        check('--expect refused holds on the documented no-NIC path (exit 0)',
+              rc == 0, 'rc=%d' % rc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(drawn,))
+        rc, so, se = run(out, '--expect', 'refused')
+        check('--expect with unmeasurable evidence still exits 3, never 0',
+              rc == 3, 'rc=%d' % rc)
+
+    rc, so, se = run(os.path.join(tempfile.gettempdir(), 'does-not-exist-sweet'))
+    check('a missing directory is usage error 2, not unknown and not refused',
+          rc == 2, 'rc=%d' % rc)
+
+    bad = 0
+    for ok, name, detail in checks:
+        if not ok:
+            bad += 1
+            print('  FAIL: %s%s' % (name, '  [%s]' % detail if detail else ''))
+    print('\n%d/%d checks passed' % (len(checks) - bad, len(checks)))
+    return 0 if not bad else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

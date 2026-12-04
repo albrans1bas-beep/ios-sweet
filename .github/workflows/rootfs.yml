@@ -28,6 +28,13 @@ on:
         description: 'Build a clean image: no mgprobe boot job, no CacheExtra seed'
         type: boolean
         default: false
+      net:
+        description: 'Attach the USB CDC-Ethernet adapter (--net): qemu-xhci +
+          usb-net on user NAT, iOS binds it as ue0. Off by default because the
+          guest running without a NIC is a measured outcome here, not a failure
+          (issue #5, docs/VIRTIO-NET.md approach 1)'
+        type: boolean
+        default: false
       qemu_vphone:
         description: 'Build YahiaAngelo/qemu-vphone (QEMU 10.2.2 + iOS TCG work) and smoke with it'
         type: boolean
@@ -386,7 +393,8 @@ jobs:
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
-            --gpu --input both --smp 2 --bridge --fail-on-panic         --display '${{ inputs.display }}' > qemu-out/smoke.log 2>&1 &
+            --gpu --input both --smp 2 --bridge --fail-on-panic         --display '${{ inputs.display }}' 
+            ${{ inputs.net && '--net' || '' }} > qemu-out/smoke.log 2>&1 &
           QPID=$!
 
           # issue #7, the growth half: sample qemu.log while the guest runs, so
@@ -632,6 +640,7 @@ jobs:
             echo "version  $(qemu-system-aarch64 --version 2>/dev/null | head -1)"
             echo "which    $(command -v qemu-system-aarch64 2>/dev/null)"
             echo "display  ${{ inputs.display }}"
+            echo "network  $([ "${{ inputs.net }}" = "true" ] && echo usb-net || echo 'none - guest has no NIC, see docs/VIRTIO-NET.md')"
             echo '```'
             # A host with no glxinfo is "GL provider unknown", not "no GL":
             # the two are different causes with opposite fixes (#69).
@@ -674,6 +683,20 @@ jobs:
           echo "  kernel=$KERNEL_SHA rootfs=$ROOTFS_SHA qemu=$QEMU_SHA payload=$PAYLOAD_SHA"
           echo "snapshot_taken=1" >> "$GITHUB_OUTPUT"
           echo "snapshot_name=$SNAP_NAME" >> "$GITHUB_OUTPUT"
+
+      # issue #5: 'networking works' is measured here or it is not claimed. With
+      # net=true the three rows must all hold; with net=false the documented
+      # outcome is a blank Safari page, so refused is the expected verdict and a
+      # run that somehow draws anyway fails rather than passing quietly. unknown
+      # (missing record, no logs, one frame, an undecodable PNG) fails in both
+      # directions - an unmeasured run never reads as an expectation met.
+      - name: Network acceptance (issue #5)
+        if: always() && !inputs.skip_smoke
+        shell: bash
+        run: |
+          want=$([ "${{ inputs.net }}" = "true" ] && echo accepted || echo refused)
+          python3 tools/sweet-net-accept.py stage-logs --app Safari \
+            --expect "$want" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Metric gate
         if: always() && !inputs.skip_smoke
