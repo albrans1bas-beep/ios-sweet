@@ -14,9 +14,14 @@ and nothing else:
                      the launch record (result.json) says `network` is
                      `'usb-net'` / `'none'` - what QEMU was started with, not
                      what the note says. For --mode virtio the evidence is the
-                     guest driver itself: a captured log contains a
-                     `SWEET VNET:` line, i.e. the virtio driver logged ring
-                     activity rather than QEMU merely having a device.
+                     guest driver itself: a captured log contains the
+                     driver's readiness line `SWEET VNET: vnet0 up` - the
+                     last thing sweet_vnet_start() prints, after the
+                     thread starts. Probe and failure lines carry the same
+                     `SWEET VNET:` prefix and do not count: the driver logs
+                     `no virtio-mmio transport ...` and `ifnet_attach
+                     failed` under that prefix too (#97), so any-line
+                     matching let a failed driver report accepted.
 2. Reached the stack the captured log contains `exec com.apple.WebKit.Networking`
                      - Safari's networking service actually started.
 3. The body drew     at least two framebuffer frames and the later one is lit,
@@ -27,9 +32,10 @@ Exit 0 accepted, 1 refused, 2 usage, 3 unknown.
 
 --mode virtio judges the in-progress virtio-net path (docs/VIRTIO-NET.md):
 the host side is qemu-sweet.py --net-virtio and the guest driver is gated by
-the sweetnet=1 boot arg. A `SWEET VNET:` line is the first rung, not a claim
-that packets flow or that the page loads - rows 2 and 3 still have to hold.
-usb and none keep the old launch-record rule; auto is the old default.
+the sweetnet=1 boot arg. The `SWEET VNET: vnet0 up` readiness line is the
+first rung, not a claim that packets flow or that the page loads - rows 2
+and 3 still have to hold. usb and none keep the old launch-record rule;
+auto is the old default.
 
 Unknown is not a pass (the policy this repo keeps re-learning, #84/#85/#87). A
 missing launch record (outside --mode virtio, whose first rung is ring
@@ -58,6 +64,11 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEBKIT_RE = 'exec com.apple.WebKit.Networking'
 VNET_RE = 'SWEET VNET:'
+# The readiness contract (#97): the driver prints this only at the end of
+# sweet_vnet_start(), after the thread starts. Every other SWEET VNET: line
+# is probe or failure - "no virtio-mmio transport", "ifnet_attach failed",
+# "queues rx 0 tx 1" - and must never count as the NIC being up.
+VNET_READY = 'SWEET VNET: vnet0 up'
 LOG_NAMES = ('sweetlog.txt', 'serial.txt', 'qemu.log', 'console.txt')
 BX, BY, TOP = 8, 16, 120          # sweet-latency.py's coarse grid, same numbers
 
@@ -159,16 +170,20 @@ def grid(w, h, rgb, stride):       # the order read_png returns
 
 
 def rung_vnet(outdir):
-    """First rung for --mode virtio: the guest driver's own ring evidence.
+    """First rung for --mode virtio: the guest driver's readiness line.
 
-    A `SWEET VNET:` line means the in-progress virtio-net driver ran and
-    logged ring work (probe, queue setup, rx/tx). That is stronger than
-    result.json's `network == 'virtio-net'`, which only says QEMU was
-    started with a device. No logs at all is unknown, not refused: the
-    difference between "the driver never logged" and "nothing was
-    captured" is the difference this suite keeps failing to keep.
+    Only `SWEET VNET: vnet0 up` counts - the last line sweet_vnet_start()
+    prints, after the thread starts. The driver uses the same prefix for
+    probe lines and for failures ("no virtio-mmio transport with a net
+    device found", "ifnet_attach failed (6)"), so any-line matching let a
+    failed driver report accepted (#97). Probe-only and error-only logs
+    are refused, not unknown: the driver ran and said what happened.
+    No logs at all is unknown, not refused: the difference between "the
+    driver never logged" and "nothing was captured" is the difference
+    this suite keeps failing to keep.
     """
     seen = []
+    last_vnet = None
     for name in LOG_NAMES:
         path = os.path.join(outdir, name)
         if not os.path.isfile(path):
@@ -177,12 +192,18 @@ def rung_vnet(outdir):
         try:
             with open(path, encoding='utf-8', errors='replace') as f:
                 for line in f:
-                    if VNET_RE in line:
+                    if VNET_READY in line:
                         return True, '%s: %s' % (name, line.strip()[:160])
+                    if VNET_RE in line:
+                        last_vnet = '%s: %s' % (name, line.strip()[:160])
         except OSError:
             continue
     if not seen:
         return None, 'no captured logs (%s) - cannot tell' % ', '.join(LOG_NAMES)
+    if last_vnet is not None:
+        return False, ('driver logged SWEET VNET: lines but never the '
+                       'readiness line %r - last was %s'
+                       % (VNET_READY, last_vnet))
     return False, 'none of %s contains %r' % (', '.join(seen), VNET_RE)
 
 
@@ -273,8 +294,9 @@ def main(argv=None):
                     default='auto',
                     help='which network path to judge: auto reads result.json '
                          '(the old behaviour), usb / none require that network '
-                         'value, virtio uses SWEET VNET: ring lines as the '
-                         'first rung instead of result.json (docs/VIRTIO-NET.md)')
+                         'value, virtio uses the SWEET VNET: vnet0 up '
+                         'readiness line as the first rung instead of '
+                         'result.json (docs/VIRTIO-NET.md)')
     ap.add_argument('--expect', choices=('accepted', 'refused'),
                     help='also assert the verdict: exit 1 when it differs, so CI can '
                          'require refused on the documented no-NIC path and accepted '
