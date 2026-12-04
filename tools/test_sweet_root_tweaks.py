@@ -72,6 +72,7 @@ import os
 import plistlib
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from unittest import mock
@@ -225,6 +226,38 @@ def run_main(mod, *argv):
             except SystemExit as e:
                 return e.code, out.getvalue()
     return None, out.getvalue()
+
+
+def check_vnet_gateway(script):
+    shell = shutil.which('sh')
+    if not shell:
+        print('SKIP - generated guest script requires sh')
+        return
+    script = (script.replace('[ -w /dev/console ]', 'false')
+              .replace('/sbin/ifconfig', 'true').replace('/sbin/route', 'route_stub'))
+    stub = """route_stub() {
+        case "$*" in
+            'add default 10.0.2.2') return "$ADD" ;;
+            '-n get default')
+                echo "    gateway: $GATEWAY"
+                echo "  interface: $IFACE"
+                return "$GET" ;;
+            *) return 2 ;;
+        esac
+    }
+"""
+    for label, add, get, gateway, iface, ok in (
+            ('installed', 0, 1, '', '', True),
+            ('already correct', 1, 0, '10.0.2.2', 'vnet0', True),
+            ('lookup failed', 1, 1, '10.0.2.2', 'vnet0', False),
+            ('wrong gateway', 1, 0, '10.0.2.20', 'vnet0', False),
+            ('wrong interface', 1, 0, '10.0.2.2', 'en0', False)):
+        env = dict(os.environ, ADD=str(add), GET=str(get), GATEWAY=gateway, IFACE=iface)
+        result = subprocess.run([shell], input=stub + script, env=env, capture_output=True,
+                                encoding='utf-8', errors='replace')
+        check('generated vnet script: ' + label,
+              (result.returncode == 0) == ok and ('configured vnet0' in result.stdout) == ok,
+              result.stderr.strip())
 
 
 def main():
@@ -631,6 +664,7 @@ def main():
           and 'route add default 10.0.2.2' in script_text
           and mode_ok(script, 0o755) and chowned(script, 0, 0),
           script_text.splitlines()[0] if script_text else '')
+    check_vnet_gateway(script_text)
     def cache_entry(c):
         for parent in c.values():
             if isinstance(parent, dict) and mod.VNET_CACHE_KEY in parent:

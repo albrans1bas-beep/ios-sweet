@@ -100,7 +100,27 @@ VNET_SCRIPT = '''#!/bin/sh
 # script makes the interface usable by Safari/WebKit.
 [ -w /dev/console ] && exec >/dev/console 2>&1
 /sbin/ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up || exit 1
-/sbin/route add default 10.0.2.2 2>/dev/null || true
+if ! /sbin/route add default 10.0.2.2; then
+    # A repeated launch is OK only if the existing default is ours.
+    if ! current=$(/sbin/route -n get default); then
+        echo "SWEET VNET: could not verify the default route" >&2
+        exit 1
+    fi
+    gateway=
+    interface=
+    while read -r field value; do
+        case "$field" in
+            gateway:) gateway=$value ;;
+            interface:) interface=$value ;;
+        esac
+    done <<EOF
+$current
+EOF
+    if [ "$gateway" != 10.0.2.2 ] || [ "$interface" != vnet0 ]; then
+        echo "SWEET VNET: expected default route via 10.0.2.2 on vnet0" >&2
+        exit 1
+    fi
+fi
 echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2"
 '''
 

@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-04 - guest gateway setup (#98)
+
+The generated script checks the numeric default gateway and interface after
+a failed route add. On base 7be1b5d the root-tweaks suite passed 61/61 with
+stubbed guest commands. Connectivity on a booted guest remains unverified.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
