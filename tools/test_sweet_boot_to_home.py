@@ -13,6 +13,13 @@ frame. Snapshots are also ordered by the seconds in their name, not
 lexicographically: fb-1200s sorts before fb-120s as a string, so the
 old code compared against the wrong frame as well.
 
+The two replay matchers accept either path separator: on Windows the
+gate logs `qemu-out\fb-120s.png` (glob returns the OS separator), and
+the forward-slash-only matchers read empty order/lits there while the
+metric checks still passed (issue #96, Windows sweep run
+47335372152). The checks below pin the same order and lit readings
+from a backslash-substituted copy of the replay output.
+
 The derivation lives inline in the workflow, so the test extracts
 the Metric gate python block from rootfs.yml and runs that exact
 code against synthetic fb PNGs in the launcher's own format (8-bit
@@ -206,17 +213,25 @@ def main():
           f'rc={rc} metrics={metrics}')
     check('replay: the gate says the metric was not measured',
           'boot_to_home not measured: no snapshot in the 20-45% home band' in out)
-    order = [int(x) for x in re.findall(r'fb lit: qemu-out/fb-(\d+)s\.png', out)]
+    order = [int(x) for x in re.findall(r'fb lit: qemu-out[/\\]fb-(\d+)s\.png', out)]
     check('replay: snapshots are read in chronological order, not lexicographic',
           order == [120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200],
           f'order={order}')
     check('replay: the old sha-diff derivation records 120.0 from the same frames',
           old_boot_to_home(tmp) == 120.0,
           f'old={old_boot_to_home(tmp)}')
-    lits = [float(x) for x in re.findall(r'fb lit: qemu-out/fb-\d+s\.png ([0-9.]+)%', out)]
+    lits = [float(x) for x in re.findall(r'fb lit: qemu-out[/\\]fb-\d+s\.png ([0-9.]+)%', out)]
     check('replay: every frame reads ~1% lit or black, none in band',
           len(lits) == 10 and max(lits) < 2.0 and lits[5] == 0.0,
           f'lits={lits}')
+    # The Windows form of the same output: the gate logs qemu-out\fb-…
+    # there, and the old matchers read nothing from it (#96).
+    win_out = out.replace('qemu-out/', 'qemu-out\\')
+    win_order = [int(x) for x in re.findall(r'fb lit: qemu-out[/\\]fb-(\d+)s\.png', win_out)]
+    win_lits = [float(x) for x in re.findall(r'fb lit: qemu-out[/\\]fb-\d+s\.png ([0-9.]+)%', win_out)]
+    check('replay: Windows backslash paths give the same order and lit readings',
+          win_order == order and win_lits == lits,
+          f'win_order={win_order} win_lits={win_lits}')
 
     # A real boot: black frames, then a 33% frame at 600 s.
     tmp = tempfile.mkdtemp()
