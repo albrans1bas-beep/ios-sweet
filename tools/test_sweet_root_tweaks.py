@@ -47,10 +47,9 @@ pin the rules that matter:
     SpringBoard / Setup prefs, and the opt-in steps off by default.
   * the workflow: rootfs.yml's virtio branch passes --install-vnet-up,
     and those exact args stage DNS plus the vnet job (issue #95).
-  * vnet script route handling: a failed `route add` exits 1 with a
-    diagnostic and never prints "configured"; an already-correct
-    route (same gateway, same interface) reports configured, and a
-    successful add reports configured (issue #98).
+  * vnet-up: the ioctl helper installed root-owned 0755, a RunAtLoad
+    plist and its compiled-cache entry, an idempotent re-run, and the
+    two loud failures (missing helper, no LaunchDaemons parent).
 
 Run: python tools/test_sweet_root_tweaks.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -619,37 +618,36 @@ def main():
           code == 1 and 'could not write' in err.getvalue(),
           err.getvalue().strip())
 
-    # vnet-up: script + plist + cache entry, idempotent, two loud failures.
+    # vnet-up: binary + plist + cache entry, idempotent, two loud failures.
     root = fresh_root(mod)
-    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
-    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
-        f.write('stub\n')
+    binary = os.path.join(root, 'tools-vnet-up')
+    with open(binary, 'w', encoding='ascii') as f:
+        f.write('stub vnet binary\n')
     with contextlib.redirect_stdout(io.StringIO()):
-        mod.vnet_up(root)
-    script = os.path.join(root, 'usr/local/bin/sweet-vnet-up.sh')
+        mod.vnet_up(root, binary)
+    installed = os.path.join(root, 'usr/local/bin/sweet-vnet-up')
     plist = os.path.join(root, 'Library/LaunchDaemons/com.sweet.vnet.plist')
-    script_text = open(script, encoding='utf-8').read()
     job = plistlib.load(open(plist, 'rb'))
     cache = plistlib.load(open(
         os.path.join(root, 'System/Library/xpc/launchd.plist'), 'rb'))
-    check('vnet-up writes the ifconfig/route script root-owned 0755',
-          'ifconfig vnet0 inet 10.0.2.15' in script_text
-          and 'route add default 10.0.2.2' in script_text
-          and mode_ok(script, 0o755) and chowned(script, 0, 0),
-          script_text.splitlines()[0] if script_text else '')
+
     def cache_entry(c):
         for parent in c.values():
             if isinstance(parent, dict) and mod.VNET_CACHE_KEY in parent:
                 return parent[mod.VNET_CACHE_KEY]
         return None
 
+    check('vnet-up installs the ioctl helper root-owned 0755',
+          os.path.isfile(installed)
+          and open(installed, encoding='ascii').read() == 'stub vnet binary\n'
+          and mode_ok(installed, 0o755) and chowned(installed, 0, 0))
     check('vnet-up writes a RunAtLoad plist and its cache entry',
           job.get('Label') == mod.VNET_LABEL
           and job.get('RunAtLoad') is True
-          and job.get('ProgramArguments') == ['/bin/sh', '/' + mod.VNET_SCRIPT_REL]
+          and job.get('ProgramArguments') == ['/' + mod.VNET_BIN_REL]
           and cache_entry(cache) is not None)
     with contextlib.redirect_stdout(io.StringIO()):
-        mod.vnet_up(root)
+        mod.vnet_up(root, binary)
     cache = plistlib.load(open(
         os.path.join(root, 'System/Library/xpc/launchd.plist'), 'rb'))
     count = sum(1 for parent in cache.values()
@@ -659,24 +657,24 @@ def main():
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
         try:
-            mod.vnet_up(root)
+            mod.vnet_up(root, os.path.join(root, 'no-such-helper'))
             code = None
         except SystemExit as e:
             code = e.code
-    check('vnet-up exits 1 and writes nothing without /sbin/ifconfig',
-          code == 1 and 'no /sbin/ifconfig' in err.getvalue()
+    check('vnet-up exits 1 and writes nothing without the helper binary',
+          code == 1 and 'no compiled sweet-vnet-up' in err.getvalue()
           and not os.path.exists(os.path.join(root, 'usr/local/bin')),
           err.getvalue().strip())
     root = fresh_root(mod)
-    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
-    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
+    binary = os.path.join(root, 'tools-vnet-up')
+    with open(binary, 'w', encoding='ascii') as f:
         f.write('stub\n')
     write_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'),
                 {'NotLaunchDaemons': {}})
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
         try:
-            mod.vnet_up(root)
+            mod.vnet_up(root, binary)
             code = None
         except SystemExit as e:
             code = e.code
@@ -684,79 +682,6 @@ def main():
           code == 1 and 'no LaunchDaemons parent' in err.getvalue()
           and not os.path.exists(os.path.join(root, 'usr/local/bin')),
           err.getvalue().strip())
-
-    # vnet script route handling (issue #98): the staged script used
-    # to swallow a failed `route add` (`|| true`) and still print
-    # "configured". Run the staged script itself under sh with stub
-    # ifconfig/route commands, the way the issue reproduces it: the
-    # console path points at a nonexistent file (so the exec redirect
-    # is skipped and stdout stays captured), ifconfig is true, route
-    # is a stub (or false). Skipped where sh is not on PATH.
-    def run_vnet_script(route_stub):
-        work = tempfile.mkdtemp()
-        script = os.path.join(work, 'sweet-vnet-up.sh')
-        text = mod.VNET_SCRIPT
-        text = text.replace('/dev/console',
-                            os.path.join(work, 'no-such-console'))
-        text = text.replace('/sbin/ifconfig', 'true')
-        if route_stub is None:
-            text = text.replace('/sbin/route', 'false')
-        else:
-            stub = os.path.join(work, 'route')
-            with open(stub, 'w', encoding='utf-8') as f:
-                f.write(route_stub)
-            os.chmod(stub, 0o755)
-            text = text.replace('/sbin/route', 'sh ' + shlex.quote(stub))
-        with open(script, 'w', encoding='utf-8') as f:
-            f.write(text)
-        return subprocess.run(['sh', script], capture_output=True, text=True,
-                              encoding='utf-8', errors='replace', timeout=30)
-
-    def route_stub(add_code, gateway=None):
-        # A fake `route`: `add` exits add_code; `-n get default`
-        # prints the route table line for gateway, or nothing.
-        lines = ['#!/bin/sh\n',
-                 f'if [ "$1" = "add" ]; then exit {add_code}; fi\n',
-                 'if [ "$1" = "-n" ]; then\n']
-        if gateway is not None:
-            lines.append('  printf "route to: default\\ndestination: '
-                         'default\\n'
-                         f'       gateway: {gateway}\\n'
-                         '     interface: vnet0\\n"\n')
-        lines.append('  exit 0\nfi\nexit 1\n')
-        return ''.join(lines)
-
-    if shutil.which('sh') is None:
-        print('SKIP - vnet script route checks (no sh on PATH)')
-    else:
-        r = run_vnet_script(None)
-        check('vnet script exits 1 with a diagnostic, never "configured", '
-              'when route add fails and no route exists',
-              r.returncode == 1
-              and 'configured vnet0' not in r.stdout
-              and 'route add default 10.0.2.2 failed' in r.stderr,
-              f'exit={r.returncode} out={r.stdout.strip()!r} '
-              f'err={r.stderr.strip()!r}')
-        r = run_vnet_script(route_stub(1, '10.0.2.2'))
-        check('vnet script reports configured (already present) when '
-              'route add fails but the gateway and interface are there',
-              r.returncode == 0
-              and 'configured vnet0 10.0.2.15 gw 10.0.2.2 (already present)'
-              in r.stdout,
-              f'exit={r.returncode} out={r.stdout.strip()!r}')
-        r = run_vnet_script(route_stub(0))
-        check('vnet script reports configured when route add succeeds',
-              r.returncode == 0
-              and 'configured vnet0 10.0.2.15 gw 10.0.2.2' in r.stdout,
-              f'exit={r.returncode} out={r.stdout.strip()!r}')
-        r = run_vnet_script(route_stub(1, '10.0.2.3'))
-        check('vnet script exits 1 when route add fails and the existing '
-              'route points at a different gateway',
-              r.returncode == 1
-              and 'configured vnet0' not in r.stdout
-              and 'route add default 10.0.2.2 failed' in r.stderr,
-              f'exit={r.returncode} out={r.stdout.strip()!r} '
-              f'err={r.stderr.strip()!r}')
 
     # 36-37. saved state: dirs removed, missing dirs fine.
     root = fresh_root(mod)
@@ -818,14 +743,15 @@ def main():
           code is None and content == mod.RESOLV_CONF,
           f'code={code} content={content!r}')
     root = fresh_root(mod)
-    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
-    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
-        f.write('stub\n')
-    code, out = run_main(mod, '--install-vnet-up', root)
-    vnet = os.path.join(root, 'usr/local/bin/sweet-vnet-up.sh')
-    check('CLI --install-vnet-up writes the link-up script',
+    binary = os.path.join(root, 'tools-vnet-up')
+    with open(binary, 'w', encoding='ascii') as f:
+        f.write('stub vnet binary\n')
+    code, out = run_main(mod, '--install-vnet-up',
+                         '--vnet-up-binary=' + binary, root)
+    vnet = os.path.join(root, 'usr/local/bin/sweet-vnet-up')
+    check('CLI --install-vnet-up installs the ioctl helper',
           code is None and os.path.isfile(vnet)
-          and 'ifconfig vnet0 inet 10.0.2.15' in open(vnet, encoding='utf-8').read(),
+          and open(vnet, encoding='ascii').read() == 'stub vnet binary\n',
           f'code={code}')
 
     # Issue #95: the workflow's virtio branch must pass
@@ -843,11 +769,12 @@ def main():
     check('workflow virtio branch passes --install-vnet-up',
           '--install-vnet-up' in wf_args, f'{wf_args}')
     root = fresh_root(mod)
-    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
-    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
-        f.write('stub\n')
-    code, out = run_main(mod, *wf_args, root)
-    vnet = os.path.join(root, 'usr/local/bin/sweet-vnet-up.sh')
+    binary = os.path.join(root, 'tools-vnet-up')
+    with open(binary, 'w', encoding='ascii') as f:
+        f.write('stub vnet binary\n')
+    code, out = run_main(mod, *wf_args,
+                         '--vnet-up-binary=' + binary, root)
+    vnet = os.path.join(root, 'usr/local/bin/sweet-vnet-up')
     plist = os.path.join(root, 'Library/LaunchDaemons/com.sweet.vnet.plist')
     cache = read_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'))
     cache_hit = any(isinstance(p, dict) and mod.VNET_CACHE_KEY in p
@@ -857,7 +784,7 @@ def main():
           and open(os.path.join(root, 'etc/resolv.conf'),
                    encoding='utf-8').read() == mod.RESOLV_CONF
           and os.path.isfile(vnet)
-          and 'ifconfig vnet0 inet 10.0.2.15' in open(vnet, encoding='utf-8').read()
+          and open(vnet, encoding='ascii').read() == 'stub vnet binary\n'
           and read_plist(plist).get('Label') == mod.VNET_LABEL
           and cache_hit,
           f'code={code} args={wf_args}')

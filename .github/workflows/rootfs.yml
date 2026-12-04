@@ -203,6 +203,14 @@ jobs:
           else
             echo 'sweetbridge not in kernel-latest yet -- image ships without the bridge helper'
           fi
+          # W2 virtio-net: the vnet0 bring-up helper, built by xnu.yml.
+          if gh release download kernel-latest -D kernel --pattern 'sweet-vnet-up' --clobber; then
+            cp kernel/sweet-vnet-up tools/sweet-vnet-up
+            chmod +x tools/sweet-vnet-up
+            ls -la tools/sweet-vnet-up
+          else
+            echo 'sweet-vnet-up not in kernel-latest yet -- net=virtio will fail loudly'
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -241,7 +249,12 @@ jobs:
           TWEAK_ARGS=()
           if [ "${{ inputs.net }}" = "virtio" ]; then
             TWEAK_ARGS+=(--resolv-conf)
-            TWEAK_ARGS+=(--install-vnet-up)
+            if [ -f tools/sweet-vnet-up ]; then
+              TWEAK_ARGS+=(--install-vnet-up)
+            else
+              echo '::error::net=virtio needs tools/sweet-vnet-up from kernel-latest; xnu.yml has not published it yet'
+              exit 1
+            fi
           fi
           if [ -f tools/sweetbridge ]; then
             TWEAK_ARGS+=(--install-bridge)

@@ -13,10 +13,12 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   no-NIC notice. `rootfs.yml`'s `net: virtio` choice bakes
   `sweetnet=1` into the payload cmdline, writes `/etc/resolv.conf`
   with `nameserver 10.0.2.3` into the image, installs a
-  `com.sweet.vnet` LaunchDaemon that runs
-  `/sbin/ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up` and
-  `route add default 10.0.2.2` (the driver attaches the link but owns
-  no address, and iOS has no DHCP client for a raw KPI ifnet), and
+  `com.sweet.vnet` LaunchDaemon that runs the `sweet-vnet-up` helper
+  (built from `tools/sweet-vnet-up.c`): it sets `vnet0` to
+  10.0.2.15/24 and adds the default route via 10.0.2.2 with
+  `SIOCAIFADDR`/`SIOCADDRT`, because the staged image ships no
+  `ifconfig` or `route` (the driver attaches the link but owns no
+  address, and iOS has no DHCP client for a raw KPI ifnet), and
   runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
   --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
   line as its first rung (any `SWEET VNET:` line used to count, including
@@ -107,8 +109,12 @@ What exists on the host/rootfs side today:
   exclusion with `--net`, and no no-NIC notice.
 - `.github/workflows/rootfs.yml` `net: virtio`: adds `sweetnet=1` to
   the baked payload cmdline, runs `sweet-root-tweaks.py
-  --resolv-conf` while the image is mounted (`/etc/resolv.conf`,
-  `nameserver 10.0.2.3`), and launches the smoke with `--net-virtio`.
+  --resolv-conf --install-vnet-up` while the image is mounted
+  (`/etc/resolv.conf`, `nameserver 10.0.2.3`; the helper and the
+  `com.sweet.vnet` job), and launches the smoke with `--net-virtio`.
+  The helper is built by `xnu.yml` from `tools/sweet-vnet-up.c` and
+  published to `kernel-latest`; `net=virtio` fails loudly if it is
+  not there, instead of staging a half-configured image.
 - `tools/sweet-net-accept.py --mode virtio`: the first acceptance rung
   is the driver's `SWEET VNET: vnet0 up` readiness line in the captured
   ring/log, not `result.json`'s network value. Probe and failure lines
@@ -142,8 +148,10 @@ samples and drops them, instead of blocking on a missing device.
    first rung. Probe-only lines mean the driver started but never
    brought the interface up; no line means the driver did not reach
    its probe/ring setup, whatever QEMU had attached.
-3. `ifconfig vnet0` — the interface exists and has 10.0.2.15. Whether
-   that comes from DHCP or static configuration is not decided yet.
+3. Ring dump contains `SWEET VNET: configured vnet0 10.0.2.15/24 gw
+   10.0.2.2` from the helper (the image has no `ifconfig` to ask).
+   `/sbin/route` is absent too, so the route is verified by the
+   helper's `SIOCADDRT` result and that line, not a userland tool.
 4. `cat /etc/resolv.conf` — `nameserver 10.0.2.3` (staged on the
    `net=virtio` image).
 5. `ping -c 2 10.0.2.2` — the NAT gateway answers.

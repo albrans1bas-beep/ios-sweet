@@ -90,36 +90,9 @@ BRIDGE_CACHE_KEY = '/Library/LaunchDaemons/com.sweet.bridge.plist'
 # W2 virtio-net bring-up (issue #5): the driver only attaches the link,
 # so a LaunchDaemon sets the slirp address and default route at boot.
 VNET_LABEL = 'com.sweet.vnet'
-VNET_SCRIPT_REL = 'usr/local/bin/sweet-vnet-up.sh'
+VNET_BIN_REL = 'usr/local/bin/sweet-vnet-up'
 VNET_PLIST_REL = 'Library/LaunchDaemons/com.sweet.vnet.plist'
 VNET_CACHE_KEY = '/Library/LaunchDaemons/com.sweet.vnet.plist'
-VNET_SCRIPT = '''#!/bin/sh
-# W2 virtio-net (boot arg sweetnet=1): no DHCP client is assumed for a
-# raw KPI ifnet, so set QEMU's user-NAT address and route directly.
-# The kernel driver logs "SWEET VNET:" when the link attaches; this
-# script makes the interface usable by Safari/WebKit.
-# Issue #98: a failed `route add` used to be swallowed (`|| true`)
-# and the script still printed "configured". Now success is only
-# reported on a successful add, or after verifying the intended
-# gateway and interface are already there (a re-run, or launchd
-# restarting the job). Anything else is a diagnostic and exit 1,
-# so a guest with no route utility, or a route that will not install,
-# never reports a working gateway.
-[ -w /dev/console ] && exec >/dev/console 2>&1
-/sbin/ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up || exit 1
-if /sbin/route add default 10.0.2.2; then
-    echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2"
-    exit 0
-fi
-route_now=$(/sbin/route -n get default 2>/dev/null)
-if printf '%s\\n' "$route_now" | grep -q 'gateway: 10.0.2.2' \\
-    && printf '%s\\n' "$route_now" | grep -q 'interface: vnet0'; then
-    echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2 (already present)"
-    exit 0
-fi
-echo "SWEET VNET: route add default 10.0.2.2 failed" >&2
-exit 1
-'''
 
 
 def load(path):
@@ -431,30 +404,34 @@ def resolv_conf(root):
     print('resolv.conf', os.path.relpath(path, root))
 
 
-def vnet_up(root):
+def vnet_up(root, binary=None):
     """W2 virtio-net (opt-in, --install-vnet-up only): address the link.
 
     The kernel driver attaches `vnet0` and marks it up, but it does not
     own an IPv4 address and iOS has no DHCP client for a raw KPI ifnet.
-    QEMU's user NAT is static, so a small LaunchDaemon sets it:
+    The staged image also has no ifconfig/route, so the bring-up is a
+    small ioctl helper (tools/sweet-vnet-up.c, built by xnu.yml):
 
-        ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up
-        route add default 10.0.2.2
+        vnet0 inet 10.0.2.15/24 up; default route via 10.0.2.2
 
-    Writes /usr/local/bin/sweet-vnet-up.sh (root:root 0755) and
+    Installs /usr/local/bin/sweet-vnet-up (root:root 0755, source
+    --vnet-up-binary or tools/sweet-vnet-up next to this script) and
     /Library/LaunchDaemons/com.sweet.vnet.plist (0644, RunAtLoad), and
     inserts the job into the compiled launchd cache by its exact plist
     path - launchd reads its job set from the cache, not the plists
     (the same rule the bridge install documents). Fails before writing
-    anything when /sbin/ifconfig is absent or the cache has no
-    LaunchDaemons parent, so a half-configured image cannot ship.
-    Idempotent: the script and the one cache entry are replaced, not
+    anything when the binary or the cache is missing, or the cache has
+    no LaunchDaemons parent, so a half-configured image cannot ship.
+    Idempotent: the binary and the one cache entry are replaced, not
     duplicated. Unproven in a booted guest.
     """
-    ifconfig = os.path.join(root, 'sbin/ifconfig')
-    if not os.path.isfile(ifconfig):
-        print(f'error: no /sbin/ifconfig at {ifconfig}; the guest cannot '
-              'address vnet0', file=sys.stderr)
+    if binary is None:
+        binary = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              'sweet-vnet-up')
+    if not os.path.isfile(binary):
+        print(f'error: no compiled sweet-vnet-up at {binary}; build '
+              'tools/sweet-vnet-up.c on the macOS runner and stage it as '
+              'tools/sweet-vnet-up first', file=sys.stderr)
         sys.exit(1)
     cache_path = os.path.join(root, 'System/Library/xpc/launchd.plist')
     if not os.path.isfile(cache_path):
@@ -468,15 +445,14 @@ def vnet_up(root):
               'launchd cache; refusing to guess where the vnet job '
               'belongs', file=sys.stderr)
         sys.exit(1)
-    script = os.path.join(root, VNET_SCRIPT_REL)
-    os.makedirs(os.path.dirname(script), exist_ok=True)
-    with open(script, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(VNET_SCRIPT)
-    os.chown(script, 0, 0)
-    os.chmod(script, 0o755)
-    print('vnet script', os.path.relpath(script, root))
+    bin_dst = os.path.join(root, VNET_BIN_REL)
+    os.makedirs(os.path.dirname(bin_dst), exist_ok=True)
+    shutil.copyfile(binary, bin_dst)
+    os.chown(bin_dst, 0, 0)
+    os.chmod(bin_dst, 0o755)
+    print('vnet binary', os.path.relpath(bin_dst, root))
     job = {'Label': VNET_LABEL,
-           'ProgramArguments': ['/bin/sh', '/' + VNET_SCRIPT_REL],
+           'ProgramArguments': ['/' + VNET_BIN_REL],
            'RunAtLoad': True}
     plist_dst = os.path.join(root, VNET_PLIST_REL)
     os.makedirs(os.path.dirname(plist_dst), exist_ok=True)
@@ -514,6 +490,7 @@ def main():
     resolv_conf_flag = '--resolv-conf' in argv
     install_vnet_up_flag = '--install-vnet-up' in argv
     bridge_binary = None
+    vnet_up_binary = None
     args = []
     i = 0
     while i < len(argv):
@@ -526,6 +503,12 @@ def main():
             i += 2
         elif a.startswith('--bridge-binary='):
             bridge_binary = a.split('=', 1)[1]
+            i += 1
+        elif a == '--vnet-up-binary' and i + 1 < len(argv):
+            vnet_up_binary = argv[i + 1]
+            i += 2
+        elif a.startswith('--vnet-up-binary='):
+            vnet_up_binary = a.split('=', 1)[1]
             i += 1
         else:
             args.append(a)
@@ -542,7 +525,7 @@ def main():
     if resolv_conf_flag:
         resolv_conf(root)
     if install_vnet_up_flag:
-        vnet_up(root)
+        vnet_up(root, vnet_up_binary)
     activation(root)
     audio(root)
     motion_usage(root)

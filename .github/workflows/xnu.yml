@@ -19,6 +19,8 @@ on:
     branches: [main]
     paths:
       - "xnu/patches/**"
+      - "tools/sweet-vnet-up.c"
+      - "tools/sweetbridge.c"
       - ".github/workflows/xnu.yml"
 
 concurrency:
@@ -109,6 +111,17 @@ jobs:
             -o out/sweetbridge tools/sweetbridge.c \
             -framework CoreFoundation -framework Foundation -lz
           ls -la out/sweetbridge
+      - name: Build the guest vnet helper
+        # W2 virtio-net (issue #5): the staged image has no ifconfig/route,
+        # so the vnet0 bring-up is a small ioctl helper. Built the same way
+        # as sweetbridge and published to kernel-latest; report-only so a
+        # helper failure cannot block the kernel.
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          xcrun -sdk iphoneos clang -arch arm64e -O2 -Wall -Wextra \
+            -o out/sweet-vnet-up tools/sweet-vnet-up.c
+          ls -la out/sweet-vnet-up
       - name: Summarize build errors
         if: always()
         working-directory: dxb
