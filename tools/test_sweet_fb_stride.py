@@ -16,6 +16,10 @@ scrambled into black. This suite pins the repair:
   6. write_png decodes a padded row at the stride the guest reports;
   7. the same image decoded with the old 4500-style stride is wrong;
   8. decode_screen honours the reported stride for fbcon glyph rows.
+  9. the pmemsave covers the widest stride fb_stride() accepts: the old
+     save rounded the width to 16 px (4544 bytes for a 1125 panel) while
+     the guest reports bpr 4608, so write_png died on the last rows and
+     rootfs run 47319157477 died at its first snapshot (issue #69).
 
 Pure Python, no QEMU and no display, so it runs on both CI hosts.
 """
@@ -124,8 +128,10 @@ def main():
 
         # 6-7. Decode a padded row: a red pixel at row 1, column 0.
         old_w, old_h, old_stride = qs.FB_W, qs.FB_H, qs.FB_STRIDE
+        old_stride_max = qs.FB_STRIDE_MAX
         try:
             qs.FB_W, qs.FB_H, qs.FB_STRIDE = 16, 2, 64
+            qs.FB_STRIDE_MAX = qs.FB_W * 8   # mirrors main()'s --panel update
             padded = bytearray(80 * 2)
             # BGRA bytes in memory: ff 00 00 ff is red in write_png's order.
             padded[80:84] = b'\x00\x00\xff\xff'
@@ -154,8 +160,33 @@ def main():
             check('decode_screen uses the reported stride',
                   'A' in screen and 'A' not in screen_old,
                   f'new={screen.strip()[:20]!r} old={screen_old.strip()[:20]!r}')
+
+            # 9. The pmemsave must cover the widest stride fb_stride()
+            # accepts. A 16 px panel reports a padded stride of 80 here,
+            # the same shape as 4500 -> 4608 on the real panel.
+            guest_stride = 80
+            frame = bytearray(qs.FB_STRIDE_MAX * qs.FB_H)
+            frame[(qs.FB_H - 1) * guest_stride:
+                  (qs.FB_H - 1) * guest_stride + 4] = b'\x00\x00\xff\xff'
+            last = os.path.join(tmp, 'last-row.png')
+            qs.write_png(last, bytes(frame), guest_stride)
+            rows = png_pixels(last)
+            check('pmemsave covers the widest accepted stride',
+                  rows[-1][0] == (255, 0, 0), f'pixel={rows[-1][0]}')
+            old_save = (max(qs.FB_STRIDE,
+                            ((qs.FB_W + 15) // 16) * 16 * 4)
+                        * qs.FB_H)
+            try:
+                qs.write_png(os.path.join(tmp, 'short.png'),
+                             bytes(frame[:old_save]), guest_stride)
+                crashed = False
+            except ValueError:
+                crashed = True
+            check('the old 16 px-rounded save crashes on the last rows',
+                  crashed)
         finally:
             qs.FB_W, qs.FB_H, qs.FB_STRIDE = old_w, old_h, old_stride
+            qs.FB_STRIDE_MAX = old_stride_max
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
