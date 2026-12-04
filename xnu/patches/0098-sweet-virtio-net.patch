@@ -1,0 +1,881 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 207f6b4..eb3a92f 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -106,6 +106,7 @@ bsd/dev/random/randomdev.c		standard
+ bsd/dev/memdev.c			standard
+ bsd/dev/sweet_ufs.c			standard
+ bsd/dev/sweet_virtio.c		standard
++bsd/dev/sweet_vnet.c		standard
+ bsd/dev/sweet_sample.c			standard
+ bsd/dev/sweet_keys.c			standard
+ bsd/dev/sweet_touch.c			standard
+diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
+new file mode 100644
+index 0000000..10da6a6
+--- /dev/null
++++ b/bsd/dev/sweet_vnet.c
+@@ -0,0 +1,863 @@
++/*
++ * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
++ *
++ * QEMU places 32 modern virtio-mmio transports at 0x0a000000 (stride 0x200);
++ * the ADT /sweet-virtio node gives that window.  QEMU puts -device
++ * virtio-net-device on the last free transport, so scan for device ID 1
++ * instead of trusting a fixed slot (same pattern as sweet_virtio.c).
++ *
++ * Two split virtqueues are used: queue 0 is receive, queue 1 is transmit.
++ * A single contiguous DMA allocation holds both rings and the packet
++ * bounce buffers.  Completion is polled from a kernel thread, so no
++ * interrupt wiring is needed.  The driver moves Ethernet frames only:
++ * ARP, DHCP, IP, TCP and UDP are the BSD stack's job.
++ *
++ * The interface appears as vnet0 and is gated by the boot argument
++ * sweetnet=1.  QEMU's user-mode network gives the guest 10.0.2.15, the
++ * gateway 10.0.2.2 and DNS 10.0.2.3 through DHCP.
++ *
++ * QEMU negotiates VIRTIO_F_VERSION_1 here, and virtio-net's receive
++ * header is then struct virtio_net_hdr_mrg_rxbuf (12 bytes) whether or
++ * not VIRTIO_NET_F_MRG_RXBUF is negotiated (virtio_net_set_mrg_rx_bufs
++ * in QEMU's hw/net/virtio-net.c), so every packet carries a 12-byte
++ * header.  No offload feature is negotiated: the host stack computes
++ * checksums and the device consumes/produces whole Ethernet frames.
++ */
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <sys/errno.h>
++#include <sys/socket.h>
++#include <sys/sockio.h>
++#include <sys/kern_event.h>
++#include <sys/kpi_mbuf.h>
++#include <net/if.h>
++#include <net/if_types.h>
++#include <net/ethernet.h>
++#include <net/if_ether.h>
++#include <net/bpf.h>
++#include <net/ether_if_module.h>
++#include <net/net_kev.h>
++#include <net/kpi_interface.h>
++#include <net/kpi_protocol.h>
++#include <net/init.h>
++#include <netinet/in.h>
++#include <kern/locks.h>
++#include <kern/clock.h>
++#include <kern/sched_prim.h>
++#include <kern/thread.h>
++#include <machine/machine_routines.h>
++#include <arm/caches_internal.h>
++#include <vm/pmap.h>
++#include <vm/vm_kern.h>
++#include <pexpert/pexpert.h>
++#include <pexpert/device_tree.h>
++#include <libkern/libkern.h>
++
++extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
++/* osfmk/arm/machine_routines.h, not exported to the BSD layer */
++extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++
++/* virtio-mmio modern (version 2) register layout (virtio spec 1.2, table 4.1) */
++#define VNET_REG_MAGIC           0x000
++#define VNET_REG_VERSION         0x004
++#define VNET_REG_DEVICE_ID       0x008
++#define VNET_REG_VENDOR_ID       0x00c
++#define VNET_REG_DEVICE_FEATURES 0x010
++#define VNET_REG_DEVICE_FEAT_SEL 0x014
++#define VNET_REG_DRIVER_FEATURES 0x020
++#define VNET_REG_DRIVER_FEAT_SEL 0x024
++#define VNET_REG_QUEUE_SEL       0x030
++#define VNET_REG_QUEUE_NUM_MAX   0x034
++#define VNET_REG_QUEUE_NUM       0x038
++#define VNET_REG_QUEUE_READY     0x044
++#define VNET_REG_QUEUE_NOTIFY    0x050
++#define VNET_REG_STATUS          0x070
++#define VNET_REG_QUEUE_DESC_LO   0x080
++#define VNET_REG_QUEUE_DESC_HI   0x084
++#define VNET_REG_QUEUE_AVAIL_LO  0x090
++#define VNET_REG_QUEUE_AVAIL_HI  0x094
++#define VNET_REG_QUEUE_USED_LO   0x0a0
++#define VNET_REG_QUEUE_USED_HI   0x0a4
++#define VNET_REG_CONFIG          0x100
++
++#define VNET_SIG_MAGIC           0x74726976u   /* "virt" */
++#define VNET_DEV_ID_NET          1
++#define VNET_MMIO_VERSION        2
++/* the strap of transports at the ADT base (32 slots of 0x200 bytes) */
++#define VNET_STRIDE              0x200u
++
++#define VNET_STATUS_ACK          1u
++#define VNET_STATUS_DRIVER       2u
++#define VNET_STATUS_DRIVER_OK    4u
++#define VNET_STATUS_FEATURES_OK  8u
++
++#define VNET_FEATURE_VERSION_1   (1ull << 32)   /* bit 0 of page 1 */
++#define VNET_NET_F_MAC           5              /* bit 5 of page 0 */
++
++struct vnet_desc {
++	uint64_t addr;
++	uint32_t len;
++	uint16_t flags;
++	uint16_t next;
++} __attribute__((packed));
++
++struct vnet_used_elem {
++	uint32_t id;
++	uint32_t len;
++} __attribute__((packed));
++
++#define VNET_DESC_F_NEXT         1u
++#define VNET_DESC_F_WRITE        2u
++
++/* QEMU's virtio-net queue size is 256; use a subset of it. */
++#define VNET_QSIZE               128
++/* struct virtio_net_hdr_mrg_rxbuf, see the comment at the top */
++#define VNET_HDR_LEN             12
++#define VNET_FRAME_MAX           2048
++#define VNET_BUF_SIZE            (VNET_HDR_LEN + VNET_FRAME_MAX)
++
++/* Layout of the contiguous DMA allocation.  Rings and buffers live in the
++ * same allocation; every page boundary below is also a ring alignment. */
++#define VNET_OFF_RX_DESC         0x0000
++#define VNET_OFF_RX_AVAIL        0x1000
++#define VNET_OFF_RX_USED         0x2000
++#define VNET_OFF_TX_DESC         0x3000
++#define VNET_OFF_TX_AVAIL        0x4000
++#define VNET_OFF_TX_USED         0x5000
++#define VNET_OFF_RX_BUF          0x6000
++#define VNET_OFF_TX_BUF          (VNET_OFF_RX_BUF + VNET_QSIZE * VNET_BUF_SIZE)
++#define VNET_DMA_SIZE            (VNET_OFF_TX_BUF + VNET_QSIZE * VNET_BUF_SIZE)
++
++/* avail/used ring indices, see virtio spec 2.7.7/2.7.8 */
++#define VNET_RX_AVAIL_IDX        (*(volatile uint16_t *)(vn.dma + VNET_OFF_RX_AVAIL + 2))
++#define VNET_RX_AVAIL_RING(i)    (*(volatile uint16_t *)(vn.dma + VNET_OFF_RX_AVAIL + 4 + 2 * ((i) & (VNET_QSIZE - 1))))
++#define VNET_RX_USED_IDX          (*(volatile uint16_t *)(vn.dma + VNET_OFF_RX_USED + 2))
++#define VNET_TX_AVAIL_IDX        (*(volatile uint16_t *)(vn.dma + VNET_OFF_TX_AVAIL + 2))
++#define VNET_TX_AVAIL_RING(i)    (*(volatile uint16_t *)(vn.dma + VNET_OFF_TX_AVAIL + 4 + 2 * ((i) & (VNET_QSIZE - 1))))
++#define VNET_TX_USED_IDX          (*(volatile uint16_t *)(vn.dma + VNET_OFF_TX_USED + 2))
++#define VNET_USED_EL(base, i)    (*(volatile struct vnet_used_elem *)(vn.dma + (base) + 4 + 8 * ((i) & (VNET_QSIZE - 1))))
++
++static struct {
++	vm_offset_t regs;
++	vm_offset_t dma;                    /* kernel VA of the DMA allocation */
++	uint64_t dma_pa;
++	ifnet_t ifp;
++
++	uint16_t rx_avail;                  /* free-running avail cursor */
++	uint16_t rx_seen;                   /* mirror of the device's used idx */
++	uint16_t tx_avail;
++	uint16_t tx_seen;
++	uint16_t tx_next;                   /* next TX slot to try */
++	uint32_t tx_free;
++	mbuf_t tx_mbuf[VNET_QSIZE];         /* mbuf owned by each TX slot */
++
++	uint32_t ticks;
++	uint64_t rx_frames;
++	uint64_t tx_frames;
++	uint64_t rx_bytes;
++	uint64_t tx_bytes;
++	uint32_t rx_drops;
++	uint32_t tx_drops;
++	uint32_t rx_errors;
++	uint32_t tx_errors;
++
++	uint8_t mac[ETHER_ADDR_LEN];
++	bool ready;
++	bool first_rx;
++	bool first_tx;
++} vn;
++
++static LCK_GRP_DECLARE(vnet_lock_grp, "sweet_vnet");
++static LCK_MTX_DECLARE(vnet_lock, &vnet_lock_grp);
++static int vnet_sleep_chan;
++
++static inline uint32_t
++vnet_rd(uint32_t off)
++{
++	return *(volatile uint32_t *)(vn.regs + off);
++}
++
++static inline void
++vnet_wr(uint32_t off, uint32_t v)
++{
++	*(volatile uint32_t *)(vn.regs + off) = v;
++}
++
++static inline void
++vnet_barrier(void)
++{
++	__builtin_arm_dsb(0xf);
++}
++
++static int
++vnet_transport_setup(void)
++{
++	uint32_t f0, f1, want0, max;
++	const uint64_t qsize = VNET_QSIZE;
++
++	printf("SWEET VNET: virtio-net, vendor 0x%04x device 0x%04x\n",
++	    vnet_rd(VNET_REG_VENDOR_ID), vnet_rd(VNET_REG_DEVICE_ID));
++
++	/* reset */
++	vnet_wr(VNET_REG_STATUS, 0);
++	while (vnet_rd(VNET_REG_STATUS)) {
++		delay(10);
++	}
++
++	vnet_wr(VNET_REG_STATUS, VNET_STATUS_ACK);
++	vnet_wr(VNET_REG_STATUS, VNET_STATUS_ACK | VNET_STATUS_DRIVER);
++
++	/* negotiate VERSION_1 (page 1) and, if offered, the device MAC (page 0) */
++	vnet_wr(VNET_REG_DEVICE_FEAT_SEL, 0);
++	f0 = vnet_rd(VNET_REG_DEVICE_FEATURES);
++	vnet_wr(VNET_REG_DEVICE_FEAT_SEL, 1);
++	f1 = vnet_rd(VNET_REG_DEVICE_FEATURES);
++	if (!(f1 & 1)) {
++		printf("SWEET VNET: device does not offer VIRTIO_F_VERSION_1\n");
++		return ENXIO;
++	}
++	want0 = f0 & (1u << VNET_NET_F_MAC);
++	vnet_wr(VNET_REG_DRIVER_FEAT_SEL, 0);
++	vnet_wr(VNET_REG_DRIVER_FEATURES, want0);
++	vnet_wr(VNET_REG_DRIVER_FEAT_SEL, 1);
++	vnet_wr(VNET_REG_DRIVER_FEATURES, 1);   /* VIRTIO_F_VERSION_1 */
++	vnet_wr(VNET_REG_STATUS, VNET_STATUS_ACK | VNET_STATUS_DRIVER);
++	vnet_wr(VNET_REG_STATUS, VNET_STATUS_ACK | VNET_STATUS_DRIVER |
++	    VNET_STATUS_FEATURES_OK);
++	if (!(vnet_rd(VNET_REG_STATUS) & VNET_STATUS_FEATURES_OK)) {
++		printf("SWEET VNET: FEATURES_OK rejected\n");
++		return EIO;
++	}
++	printf("SWEET VNET: features driver 0x%08x/0x%08x device 0x%08x/0x%08x\n",
++	    want0, 1u, f0, f1);
++
++	/* queue 0: receive */
++	vnet_wr(VNET_REG_QUEUE_SEL, 0);
++	max = vnet_rd(VNET_REG_QUEUE_NUM_MAX);
++	if (max < VNET_QSIZE) {
++		printf("SWEET VNET: RX QueueNumMax %u < %u\n", max, VNET_QSIZE);
++		return ENXIO;
++	}
++	vnet_wr(VNET_REG_QUEUE_NUM, (uint32_t)qsize);
++	vnet_wr(VNET_REG_QUEUE_READY, 0);
++	vnet_wr(VNET_REG_QUEUE_DESC_LO, (uint32_t)(vn.dma_pa + VNET_OFF_RX_DESC));
++	vnet_wr(VNET_REG_QUEUE_DESC_HI, (uint32_t)((vn.dma_pa + VNET_OFF_RX_DESC) >> 32));
++	vnet_wr(VNET_REG_QUEUE_AVAIL_LO, (uint32_t)(vn.dma_pa + VNET_OFF_RX_AVAIL));
++	vnet_wr(VNET_REG_QUEUE_AVAIL_HI, (uint32_t)((vn.dma_pa + VNET_OFF_RX_AVAIL) >> 32));
++	vnet_wr(VNET_REG_QUEUE_USED_LO, (uint32_t)(vn.dma_pa + VNET_OFF_RX_USED));
++	vnet_wr(VNET_REG_QUEUE_USED_HI, (uint32_t)((vn.dma_pa + VNET_OFF_RX_USED) >> 32));
++	vnet_wr(VNET_REG_QUEUE_READY, 1);
++
++	/* queue 1: transmit */
++	vnet_wr(VNET_REG_QUEUE_SEL, 1);
++	max = vnet_rd(VNET_REG_QUEUE_NUM_MAX);
++	if (max < VNET_QSIZE) {
++		printf("SWEET VNET: TX QueueNumMax %u < %u\n", max, VNET_QSIZE);
++		return ENXIO;
++	}
++	vnet_wr(VNET_REG_QUEUE_NUM, (uint32_t)qsize);
++	vnet_wr(VNET_REG_QUEUE_READY, 0);
++	vnet_wr(VNET_REG_QUEUE_DESC_LO, (uint32_t)(vn.dma_pa + VNET_OFF_TX_DESC));
++	vnet_wr(VNET_REG_QUEUE_DESC_HI, (uint32_t)((vn.dma_pa + VNET_OFF_TX_DESC) >> 32));
++	vnet_wr(VNET_REG_QUEUE_AVAIL_LO, (uint32_t)(vn.dma_pa + VNET_OFF_TX_AVAIL));
++	vnet_wr(VNET_REG_QUEUE_AVAIL_HI, (uint32_t)((vn.dma_pa + VNET_OFF_TX_AVAIL) >> 32));
++	vnet_wr(VNET_REG_QUEUE_USED_LO, (uint32_t)(vn.dma_pa + VNET_OFF_TX_USED));
++	vnet_wr(VNET_REG_QUEUE_USED_HI, (uint32_t)((vn.dma_pa + VNET_OFF_TX_USED) >> 32));
++	vnet_wr(VNET_REG_QUEUE_READY, 1);
++
++	vnet_wr(VNET_REG_STATUS, VNET_STATUS_ACK | VNET_STATUS_DRIVER |
++	    VNET_STATUS_FEATURES_OK | VNET_STATUS_DRIVER_OK);
++	printf("SWEET VNET: queues rx 0 tx 1, %u descriptors each, dma 0x%llx\n",
++	    VNET_QSIZE, vn.dma_pa);
++	return 0;
++}
++
++static void
++vnet_read_mac(void)
++{
++	volatile uint8_t *cfg = (volatile uint8_t *)(vn.regs + VNET_REG_CONFIG);
++	static const uint8_t fallback[ETHER_ADDR_LEN] = {
++		0x02, 0x00, 0x5e, 0x76, 0x6e, 0x01
++	};
++	bool nonzero = false;
++	bool valid;
++
++	for (uint32_t i = 0; i < ETHER_ADDR_LEN; i++) {
++		vn.mac[i] = cfg[i];
++		if (vn.mac[i] != 0) {
++			nonzero = true;
++		}
++	}
++	/* A multicast address or an all-zero one is not a usable unicast MAC. */
++	valid = nonzero && !(vn.mac[0] & 1);
++	if (!valid) {
++		memcpy(vn.mac, fallback, sizeof(vn.mac));
++	}
++	printf("SWEET VNET: mac %02x:%02x:%02x:%02x:%02x:%02x%s\n",
++	    vn.mac[0], vn.mac[1], vn.mac[2], vn.mac[3], vn.mac[4], vn.mac[5],
++	    valid ? "" : " (fallback, device MAC unusable)");
++}
++
++static void
++vnet_init_rings(void)
++{
++	struct vnet_desc *rxd = (struct vnet_desc *)(vn.dma + VNET_OFF_RX_DESC);
++
++	for (uint16_t i = 0; i < VNET_QSIZE; i++) {
++		rxd[i].addr = vn.dma_pa + VNET_OFF_RX_BUF +
++		    (uint64_t)i * VNET_BUF_SIZE;
++		rxd[i].len = VNET_BUF_SIZE;
++		rxd[i].flags = VNET_DESC_F_WRITE;
++		rxd[i].next = 0;
++		VNET_RX_AVAIL_RING(i) = i;
++	}
++	VNET_RX_AVAIL_IDX = VNET_QSIZE;
++	VNET_RX_USED_IDX = 0;
++	VNET_TX_AVAIL_IDX = 0;
++	VNET_TX_USED_IDX = 0;
++	vn.rx_avail = VNET_QSIZE;
++	vn.rx_seen = 0;
++	vn.tx_avail = 0;
++	vn.tx_seen = 0;
++	vn.tx_next = 0;
++	vn.tx_free = VNET_QSIZE;
++	bzero(vn.tx_mbuf, sizeof(vn.tx_mbuf));
++	/* publish even a zeroed ring before the device is started */
++	CleanPoC_DcacheRegion(vn.dma, VNET_DMA_SIZE);
++	vnet_barrier();
++}
++
++/* Start the next queued frame.  Called with vnet_lock held. */
++static errno_t
++vnet_if_output(ifnet_t ifp, mbuf_t m)
++{
++	size_t len = mbuf_pkthdr_len(m);
++	struct vnet_desc *d;
++	uint8_t *buf;
++	uint16_t id;
++
++	if (len < ETHER_HDR_LEN || len > ETHER_MAX_LEN) {
++		vn.tx_errors++;
++		if (vn.tx_errors <= 8) {
++			printf("SWEET VNET: TX bad length %u, dropping\n",
++			    (unsigned)len);
++		}
++		mbuf_freem(m);
++		(void)ifnet_stat_increment_out(ifp, 0, 0, 1);
++		return 0;
++	}
++
++	lck_mtx_lock(&vnet_lock);
++	if (!vn.ready || vn.tx_free == 0) {
++		vn.tx_drops++;
++		lck_mtx_unlock(&vnet_lock);
++		if (vn.tx_drops <= 8) {
++			printf("SWEET VNET: TX dropped (%s), %u total\n",
++			    vn.ready ? "queue full" : "not ready", vn.tx_drops);
++		}
++		mbuf_freem(m);
++		(void)ifnet_stat_increment_out(ifp, 0, 0, 1);
++		return 0;
++	}
++
++	id = vn.tx_next;
++	for (uint32_t n = 0; n < VNET_QSIZE; n++) {
++		if (vn.tx_mbuf[id] == NULL) {
++			break;
++		}
++		id = (uint16_t)((id + 1) % VNET_QSIZE);
++	}
++	if (vn.tx_mbuf[id] != NULL) {
++		/* tx_free said there was room; do not corrupt the ring. */
++		vn.tx_errors++;
++		lck_mtx_unlock(&vnet_lock);
++		mbuf_freem(m);
++		(void)ifnet_stat_increment_out(ifp, 0, 0, 1);
++		printf("SWEET VNET: TX slot search lost a free slot\n");
++		return 0;
++	}
++	vn.tx_next = (uint16_t)((id + 1) % VNET_QSIZE);
++	vn.tx_mbuf[id] = m;
++	vn.tx_free--;
++
++	buf = (uint8_t *)(vn.dma + VNET_OFF_TX_BUF +
++	    (uint64_t)id * VNET_BUF_SIZE);
++	bzero(buf, VNET_HDR_LEN);
++	if (mbuf_copydata(m, 0, len, buf + VNET_HDR_LEN) != 0) {
++		vn.tx_mbuf[id] = NULL;
++		vn.tx_free++;
++		vn.tx_errors++;
++		lck_mtx_unlock(&vnet_lock);
++		if (vn.tx_errors <= 8) {
++			printf("SWEET VNET: TX copy failed (%u bytes)\n",
++			    (unsigned)len);
++		}
++		mbuf_freem(m);
++		(void)ifnet_stat_increment_out(ifp, 0, 0, 1);
++		return 0;
++	}
++
++	/* one descriptor per frame: 12-byte header + the whole Ethernet frame */
++	d = (struct vnet_desc *)(vn.dma + VNET_OFF_TX_DESC +
++	    (uint64_t)id * sizeof(*d));
++	d->addr = vn.dma_pa + VNET_OFF_TX_BUF + (uint64_t)id * VNET_BUF_SIZE;
++	d->len = (uint32_t)(VNET_HDR_LEN + len);
++	d->flags = 0;
++	d->next = 0;
++
++	CleanPoC_DcacheRegion((vm_offset_t)buf, VNET_HDR_LEN + len);
++	CleanPoC_DcacheRegion((vm_offset_t)d, sizeof(*d));
++	vnet_barrier();
++
++	VNET_TX_AVAIL_RING(vn.tx_avail) = id;
++	vn.tx_avail++;
++	CleanPoC_DcacheRegion(vn.dma + VNET_OFF_TX_AVAIL, 0x1000);
++	vnet_barrier();
++	VNET_TX_AVAIL_IDX = vn.tx_avail;
++	vnet_barrier();
++	vnet_wr(VNET_REG_QUEUE_NOTIFY, 1);
++
++	vn.tx_frames++;
++	vn.tx_bytes += len;
++	if (!vn.first_tx) {
++		vn.first_tx = true;
++		printf("SWEET VNET: first TX %u bytes type 0x%04x\n",
++		    (unsigned)len,
++		    (unsigned)(buf[VNET_HDR_LEN + 12] << 8 |
++		    buf[VNET_HDR_LEN + 13]));
++	}
++	lck_mtx_unlock(&vnet_lock);
++
++	(void)ifnet_stat_increment_out(ifp, 1, (u_int32_t)len, 0);
++	return 0;
++}
++
++/* Reclaim transmitted frames.  Runs from the poll thread only. */
++static void
++vnet_poll_tx(void)
++{
++	uint16_t used;
++
++	FlushPoC_DcacheRegion(vn.dma + VNET_OFF_TX_USED, 0x1000);
++	vnet_barrier();
++	used = VNET_TX_USED_IDX;
++	if (used == vn.tx_seen) {
++		return;
++	}
++
++	lck_mtx_lock(&vnet_lock);
++	while (vn.tx_seen != used) {
++		struct vnet_used_elem e =
++		    VNET_USED_EL(VNET_OFF_TX_USED, vn.tx_seen);
++		uint16_t id = (uint16_t)e.id;
++
++		vn.tx_seen++;
++		if (id >= VNET_QSIZE || vn.tx_mbuf[id] == NULL) {
++			vn.tx_errors++;
++			if (vn.tx_errors <= 8) {
++				printf("SWEET VNET: bogus TX used id %u len %u\n",
++				    id, e.len);
++			}
++			continue;
++		}
++		mbuf_freem(vn.tx_mbuf[id]);
++		vn.tx_mbuf[id] = NULL;
++		vn.tx_free++;
++	}
++	lck_mtx_unlock(&vnet_lock);
++}
++
++/* Hand received frames to the BSD stack, then re-arm the descriptors. */
++static void
++vnet_poll_rx(void)
++{
++	uint16_t used;
++	bool readded = false;
++
++	FlushPoC_DcacheRegion(vn.dma + VNET_OFF_RX_USED, 0x1000);
++	vnet_barrier();
++	used = VNET_RX_USED_IDX;
++
++	while (vn.rx_seen != used) {
++		struct vnet_used_elem e =
++		    VNET_USED_EL(VNET_OFF_RX_USED, vn.rx_seen);
++		uint16_t id = (uint16_t)e.id;
++		vm_offset_t buf;
++		uint32_t flen;
++
++		vn.rx_seen++;
++		if (id >= VNET_QSIZE) {
++			vn.rx_errors++;
++			if (vn.rx_errors <= 8) {
++				printf("SWEET VNET: bogus RX used id %u\n", id);
++			}
++			continue;
++		}
++
++		buf = vn.dma + VNET_OFF_RX_BUF + (uint64_t)id * VNET_BUF_SIZE;
++		if (e.len < VNET_HDR_LEN + ETHER_HDR_LEN ||
++		    e.len > VNET_BUF_SIZE) {
++			vn.rx_drops++;
++			if (vn.rx_drops <= 8) {
++				printf("SWEET VNET: RX bad length %u, dropping\n",
++				    e.len);
++			}
++		} else {
++			FlushPoC_DcacheRegion(buf + VNET_HDR_LEN, e.len - VNET_HDR_LEN);
++			vnet_barrier();
++			flen = e.len - VNET_HDR_LEN;
++			if (vn.ifp != NULL) {
++				mbuf_t m = NULL;
++
++				if (mbuf_allocpacket(MBUF_DONTWAIT, flen, NULL, &m) != 0) {
++					if (m != NULL) {
++						mbuf_freem(m);
++					}
++					vn.rx_drops++;
++					if (vn.rx_drops <= 8) {
++						printf("SWEET VNET: RX no mbuf (%u bytes)\n",
++						    flen);
++					}
++				} else if (mbuf_copyback(m, 0, flen,
++				    (const void *)(buf + VNET_HDR_LEN),
++				    MBUF_DONTWAIT) != 0) {
++					mbuf_freem(m);
++					vn.rx_drops++;
++					if (vn.rx_drops <= 8) {
++						printf("SWEET VNET: RX copy failed (%u bytes)\n",
++						    flen);
++					}
++				} else {
++					struct ifnet_stat_increment_param stats;
++					void *frame_header = mbuf_data(m);
++
++					bzero(&stats, sizeof(stats));
++					mbuf_pkthdr_setrcvif(m, vn.ifp);
++					mbuf_pkthdr_setheader(m, frame_header);
++					mbuf_pkthdr_adjustlen(m, -ETHER_HDR_LEN);
++					(void)mbuf_setdata(m,
++					    (char *)mbuf_data(m) + ETHER_HDR_LEN,
++					    mbuf_len(m) - ETHER_HDR_LEN);
++					stats.packets_in = 1;
++					stats.bytes_in = flen;
++					vn.rx_frames++;
++					vn.rx_bytes += flen;
++					if (!vn.first_rx) {
++						uint8_t *f = (uint8_t *)(buf + VNET_HDR_LEN);
++						vn.first_rx = true;
++						printf("SWEET VNET: first RX %u bytes type 0x%04x\n",
++						    flen,
++						    (unsigned)(f[12] << 8 | f[13]));
++					}
++					if (ifnet_input(vn.ifp, m, &stats) != 0) {
++						vn.rx_errors++;
++					}
++				}
++			}
++		}
++
++		/* The buffer is reusable whether the frame was good or not. */
++		VNET_RX_AVAIL_RING(vn.rx_avail) = id;
++		vn.rx_avail++;
++		readded = true;
++	}
++
++	if (readded) {
++		CleanPoC_DcacheRegion(vn.dma + VNET_OFF_RX_AVAIL, 0x1000);
++		vnet_barrier();
++		VNET_RX_AVAIL_IDX = vn.rx_avail;
++		vnet_barrier();
++		vnet_wr(VNET_REG_QUEUE_NOTIFY, 0);
++	}
++}
++
++static void
++vnet_wait(void)
++{
++	uint64_t deadline;
++
++	clock_interval_to_deadline(1, NSEC_PER_MSEC, &deadline);
++	(void)assert_wait_deadline(&vnet_sleep_chan, THREAD_UNINT, deadline);
++	thread_block(THREAD_CONTINUE_NULL);
++}
++
++static void
++vnet_thread(void *arg, wait_result_t result)
++{
++	(void)arg;
++	(void)result;
++
++	for (;;) {
++		vnet_poll_rx();
++		vnet_poll_tx();
++		if (++vn.ticks % 60000 == 0) {
++			printf("SWEET VNET: rx %llu tx %llu frames, "
++			    "drops rx %u tx %u, errors rx %u tx %u\n",
++			    (unsigned long long)vn.rx_frames,
++			    (unsigned long long)vn.tx_frames,
++			    vn.rx_drops, vn.tx_drops,
++			    vn.rx_errors, vn.tx_errors);
++		}
++		vnet_wait();
++	}
++}
++
++/* ---- BSD interface ------------------------------------------------------- */
++
++static errno_t
++vnet_if_ioctl(ifnet_t ifp, unsigned long cmd, __unused void *data)
++{
++	switch (cmd) {
++	case SIOCSIFADDR:
++	case SIOCAIFADDR:
++		(void)ifnet_set_flags(ifp, IFF_UP, IFF_UP);
++		return 0;
++	case SIOCSIFFLAGS:
++	case SIOCADDMULTI:
++	case SIOCDELMULTI:
++		return 0;
++	default:
++		return EOPNOTSUPP;
++	}
++}
++
++static void
++vnet_if_detach(__unused ifnet_t ifp)
++{
++}
++
++/* Post the link event configd listens for (same shape as if_fake/if_headless). */
++struct vnet_link_event_data {
++	u_int32_t ifnet_family;
++	u_int32_t unit;
++	char if_name[IFNAMSIZ];
++};
++
++static void
++vnet_link_event(ifnet_t ifp, u_int32_t event_code)
++{
++	_Alignas(struct kern_event_msg) char message[sizeof(struct kern_event_msg) +
++	    sizeof(struct vnet_link_event_data)] = { 0 };
++	struct kern_event_msg *header = (struct kern_event_msg *)message;
++	struct vnet_link_event_data *payload = (void *)(header + 1);
++
++	header->total_size = sizeof(message);
++	header->vendor_code = KEV_VENDOR_APPLE;
++	header->kev_class = KEV_NETWORK_CLASS;
++	header->kev_subclass = KEV_DL_SUBCLASS;
++	header->event_code = event_code;
++	payload->ifnet_family = ifnet_family(ifp);
++	payload->unit = (u_int32_t)ifnet_unit(ifp);
++	strlcpy(payload->if_name, ifnet_name(ifp), IFNAMSIZ);
++	(void)ifnet_event(ifp, header);
++}
++
++static int
++vnet_if_create(const uint8_t *mac)
++{
++	struct ifnet_init_eparams init;
++	errno_t error;
++
++	bzero(&init, sizeof(init));
++	init.ver = IFNET_INIT_CURRENT_VERSION;
++	init.len = sizeof(init);
++	init.flags = IFNET_INIT_LEGACY;
++	init.uniqueid = "sweet-vnet";
++	init.uniqueid_len = sizeof("sweet-vnet") - 1;
++	init.name = "vnet";
++	init.unit = 0;
++	init.family = IFNET_FAMILY_ETHERNET;
++	init.type = IFT_ETHER;
++	init.output = vnet_if_output;
++	init.demux = ether_demux;
++	init.add_proto = ether_add_proto;
++	init.del_proto = ether_del_proto;
++	init.check_multi = ether_check_multi;
++	init.framer_extended = ether_frameout_extended;
++	init.ioctl = vnet_if_ioctl;
++	init.detach = vnet_if_detach;
++	init.broadcast_addr = etherbroadcastaddr;
++	init.broadcast_len = ETHER_ADDR_LEN;
++
++	error = ifnet_allocate_extended(&init, &vn.ifp);
++	if (error != 0) {
++		printf("SWEET VNET: ifnet_allocate_extended failed (%d)\n", error);
++		vn.ifp = NULL;
++		return error;
++	}
++	(void)ifnet_set_addrlen(vn.ifp, ETHER_ADDR_LEN);
++	(void)ifnet_set_hdrlen(vn.ifp, ETHER_HDR_LEN);
++	(void)ifnet_set_mtu(vn.ifp, ETHERMTU);
++	(void)ifnet_set_baudrate(vn.ifp, 1000000000ULL);
++	(void)ifnet_set_offload(vn.ifp, 0);   /* checksums stay in software */
++	(void)ifnet_set_flags(vn.ifp,
++	    IFF_BROADCAST | IFF_SIMPLEX | IFF_MULTICAST, 0xffff);
++
++	error = ifnet_attach(vn.ifp, NULL);
++	if (error != 0) {
++		printf("SWEET VNET: ifnet_attach failed (%d)\n", error);
++		vn.ifp = NULL;
++		return error;
++	}
++	(void)ifnet_set_lladdr(vn.ifp, mac, ETHER_ADDR_LEN);
++
++	/* BPF taps are how a userland DHCP client usually sees raw frames. */
++	bpfattach(vn.ifp, DLT_EN10MB, sizeof(struct ether_header));
++
++	/* Make IPv4 available for the userland DHCP client.  A plumb failure
++	 * is not fatal: the interface is still usable by a raw-socket client. */
++	error = proto_plumb(PF_INET, vn.ifp);
++	if (error != 0) {
++		printf("SWEET VNET: proto_plumb(PF_INET) failed (%d)\n", error);
++	}
++
++	(void)ifnet_set_flags(vn.ifp, IFF_UP | IFF_RUNNING,
++	    IFF_UP | IFF_RUNNING);
++	vnet_link_event(vn.ifp, KEV_DL_LINK_ON);
++	printf("SWEET VNET: vnet0 attached, mtu %u, flags 0x%x\n",
++	    ETHERMTU, IFF_UP | IFF_RUNNING);
++	return 0;
++}
++
++static int
++vnet_attach(void)
++{
++	DTEntry node;
++	uintptr_t const *reg = NULL;
++	unsigned int size = 0;
++	thread_t thread;
++	uint32_t enable = 0;
++	bool found = false;
++	int error;
++
++	/*
++	 * SWEET VNET is opt-in: without sweetnet=1 the driver leaves the
++	 * device untouched (and therefore does not consume a virtio slot).
++	 */
++	if (!PE_parse_boot_argn("sweetnet", &enable, sizeof(enable)) ||
++	    enable != 1) {
++		return 0;
++	}
++	if (vn.ready) {
++		return 0;
++	}
++	printf("SWEET VNET: sweetnet=1, probing virtio-mmio\n");
++
++	if (SecureDTLookupEntry(NULL, "/sweet-virtio", &node) != kSuccess ||
++	    SecureDTGetProperty(node, "reg", (void const **)&reg, &size) != kSuccess ||
++	    size < 2 * sizeof(uintptr_t)) {
++		printf("SWEET VNET: no /sweet-virtio node in the device tree\n");
++		return ENXIO;
++	}
++
++	/* QEMU puts the device on the last free transport, so scan. */
++	for (uint32_t slot = 0; slot < reg[1] / VNET_STRIDE; slot++) {
++		vn.regs = ml_io_map(reg[0] + slot * VNET_STRIDE, VNET_STRIDE);
++		if (vnet_rd(VNET_REG_MAGIC) == VNET_SIG_MAGIC &&
++		    vnet_rd(VNET_REG_VERSION) == VNET_MMIO_VERSION &&
++		    vnet_rd(VNET_REG_DEVICE_ID) == VNET_DEV_ID_NET) {
++			printf("SWEET VNET: virtio-net at transport %u (%#x)\n",
++			    slot, (uint32_t)(reg[0] + slot * VNET_STRIDE));
++			found = true;
++			break;
++		}
++	}
++	if (!found) {
++		vn.regs = 0;
++		printf("SWEET VNET: no virtio-mmio transport with a net device found\n");
++		return ENXIO;
++	}
++
++	if (kmem_alloc_contig(kernel_map, &vn.dma, VNET_DMA_SIZE, PAGE_MASK, 0, 0,
++	    KMA_DATA | KMA_ZERO | KMA_PERMANENT,
++	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
++		printf("SWEET VNET: no contiguous DMA memory (%u bytes)\n",
++		    VNET_DMA_SIZE);
++		return ENOMEM;
++	}
++	ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)vn.dma);
++	if (!pn) {
++		printf("SWEET VNET: no physical address for the DMA region\n");
++		return ENOMEM;
++	}
++	vn.dma_pa = ptoa_64(pn);
++
++	vnet_init_rings();
++	error = vnet_transport_setup();
++	if (error != 0) {
++		printf("SWEET VNET: transport setup failed (%d)\n", error);
++		return error;
++	}
++	vnet_read_mac();
++
++	/* The interface can transmit as soon as it is created; the poll thread
++	 * only reclaims TX slots and feeds RX into the stack. */
++	vn.ready = true;
++	error = vnet_if_create(vn.mac);
++	if (error != 0) {
++		vn.ready = false;
++		return error;
++	}
++
++	if (kernel_thread_start(vnet_thread, NULL, &thread) == KERN_SUCCESS) {
++		thread_deallocate(thread);
++	} else {
++		printf("SWEET VNET: kernel_thread_start failed\n");
++		return ENOMEM;
++	}
++
++	printf("SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via 10.0.2.2, "
++	    "dns 10.0.2.3\n");
++	return 0;
++}
++
++static void
++sweet_vnet_net_init(void)
++{
++	int error = vnet_attach();
++
++	if (error != 0) {
++		printf("SWEET VNET: attach failed (%d)\n", error);
++	}
++}
++
++/*
++ * xnu-8796 compiles SYSINIT() away: bsd/sys/systm.h defines it as an empty
++ * macro, so a SYSINIT in this file would never call anything.  The network
++ * stack's own init list is the live equivalent: net_init_run() at the end of
++ * bsd_init() invokes net_init_add() clients after ether_family_init() has
++ * registered ether_demux/ether_frameout_extended.  ip_init() uses the same
++ * hook.
++ *
++ * This constructor runs from OSRuntimeInitializeCPP() during PE_init_iokit(),
++ * while interrupts are still disabled, so it must not allocate.  A one-tick
++ * timeout hands the net_init_add() call to a thread call, which runs with
++ * interrupts enabled; if the network init list has already run by then,
++ * attach directly instead of losing the driver.
++ */
++static void sweet_vnet_register_deferred(void *arg);
++
++static void sweet_vnet_register(void) __attribute__((constructor));
++
++static void
++sweet_vnet_register(void)
++{
++	timeout(sweet_vnet_register_deferred, NULL, 1);
++}
++
++static void
++sweet_vnet_register_deferred(void *arg)
++{
++	errno_t error;
++
++	(void)arg;
++	error = net_init_add(sweet_vnet_net_init);
++	if (error == EALREADY) {
++		/* net_init_run() already ran; the stack is up, attach now. */
++		sweet_vnet_net_init();
++	} else if (error != 0) {
++		printf("SWEET VNET: net_init_add failed (%d)\n", error);
++	}
++}
++#endif /* ARM64_BOARD_CONFIG_SWEET */
