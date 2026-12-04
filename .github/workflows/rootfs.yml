@@ -226,7 +226,6 @@ jobs:
           TWEAK_ARGS=()
           if [ "${{ inputs.net }}" = "virtio" ]; then
             TWEAK_ARGS+=(--resolv-conf)
-            TWEAK_ARGS+=(--install-vnet-up)
           fi
           if [ -f tools/sweetbridge ]; then
             TWEAK_ARGS+=(--install-bridge)
@@ -803,20 +802,105 @@ jobs:
           # fail the build on >20% regression (PLAN-V2 section 7).
           # tap_ms / scroll_fps were recorded live in the smoke step.
           python3 - <<'PY'
-          import hashlib, json, os, re
+          import json, os, re, struct, zlib
           out = 'qemu-out/metrics.json'
           data = json.load(open(out)) if os.path.exists(out) else {}
           def put(name, value, unit):
               data[name] = {'value': value, 'unit': unit}
-          # boot_to_home: first fb snapshot whose sha differs from the
-          # first (blank) snapshot. Coarse: snap_every granularity.
-          snaps = sorted(__import__('glob').glob('qemu-out/fb-[0-9]*s.png'))
-          if snaps:
-              first = hashlib.sha256(open(snaps[0], 'rb').read()).hexdigest()
-              for s in snaps:
-                  if hashlib.sha256(open(s, 'rb').read()).hexdigest() != first:
-                      put('boot_to_home', float(re.search(r'fb-([0-9]+)s\.png', s).group(1)), 's')
+          # boot_to_home: the first fb snapshot whose lit fraction is
+          # inside the home band (20-45%, the same band the wait-guest
+          # probe in tools/sweet-wait-guest.sh polls for). It used to
+          # be the first snapshot whose sha differed from the first
+          # one, and run 47326410902 proved that wrong: fb-120s was
+          # 1.2% lit and fb-240s differed from it only because the
+          # console-noise lines differed, so boot_to_home=120.0 was
+          # recorded for a guest that never drew, and the gate passed
+          # it (2280 -> 120, -94.7% PASS). A sha change between two
+          # black frames is not a boot. Snapshots are ordered by the
+          # seconds in their name, not lexicographically: fb-1200s
+          # sorts before fb-120s as a string, so the old code compared
+          # against the wrong frame as well. If no snapshot is in
+          # band, boot_to_home is left out entirely: the gate skips a
+          # missing performance metric by design, so it can no longer
+          # pass on a black frame.
+          def png_lit_fraction(path, threshold=16, step=8):
+              """Lit fraction of a launcher fb PNG: the share of
+              sampled pixels with any channel above threshold. Stdlib
+              only. The launcher writes 8-bit RGB(A) with filter 0
+              per row (tools/qemu-sweet.py write_png); every PNG
+              filter type is unfiltered here so a differently
+              encoded frame is still read right, and anything else
+              is refused loudly rather than decoded wrong."""
+              raw = open(path, 'rb').read()
+              if raw[:8] != b'\x89PNG\r\n\x1a\n':
+                  raise ValueError(f'{path}: not a PNG')
+              pos, idat, width, height, ctype = 8, b'', 0, 0, 0
+              while pos < len(raw):
+                  ln, typ = struct.unpack_from('>I4s', raw, pos)
+                  chunk = raw[pos + 8:pos + 8 + ln]
+                  if typ == b'IHDR':
+                      width, height, depth, ctype, _, _, _ = struct.unpack('>IIBBBBB', chunk)
+                      if depth != 8 or ctype not in (2, 6):
+                          raise ValueError(f'{path}: unsupported PNG (depth {depth}, colour {ctype})')
+                  elif typ == b'IDAT':
+                      idat += chunk
+                  elif typ == b'IEND':
                       break
+                  pos += 12 + ln
+              channels = 3 if ctype == 2 else 4
+              stride = width * channels
+              scan = zlib.decompress(idat)
+              lit = total = 0
+              prev = bytearray(stride)
+              for y in range(height):
+                  base = y * (stride + 1)
+                  row = bytearray(scan[base + 1:base + 1 + stride])
+                  f = scan[base]
+                  if f == 1:
+                      for i in range(channels, stride):
+                          row[i] = (row[i] + row[i - channels]) & 0xff
+                  elif f == 2:
+                      for i in range(stride):
+                          row[i] = (row[i] + prev[i]) & 0xff
+                  elif f == 3:
+                      for i in range(stride):
+                          a = row[i - channels] if i >= channels else 0
+                          row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xff
+                  elif f == 4:
+                      for i in range(stride):
+                          a = row[i - channels] if i >= channels else 0
+                          b = prev[i]
+                          c = prev[i - channels] if i >= channels else 0
+                          p = a + b - c
+                          pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                          pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                          row[i] = (row[i] + pr) & 0xff
+                  elif f != 0:
+                      raise ValueError(f'{path}: unknown PNG filter {f} on row {y}')
+                  if y % step == 0:
+                      for x in range(0, width, step):
+                          o = x * channels
+                          if row[o] > threshold or row[o + 1] > threshold or row[o + 2] > threshold:
+                              lit += 1
+                          total += 1
+                  prev = row
+              return 100.0 * lit / max(1, total)
+          def snap_secs(name):
+              return int(re.search(r'fb-([0-9]+)s\.png', name).group(1))
+          snaps = sorted(__import__('glob').glob('qemu-out/fb-[0-9]*s.png'), key=snap_secs)
+          for s in snaps:
+              try:
+                  lit = png_lit_fraction(s)
+              except Exception as e:
+                  print(f'fb lit: {s} unreadable: {e}')
+                  continue
+              print(f'fb lit: {s} {lit:.3f}%')
+              if 20.0 <= lit <= 45.0:
+                  put('boot_to_home', float(snap_secs(s)), 's')
+                  break
+          else:
+              if snaps:
+                  print('boot_to_home not measured: no snapshot in the 20-45% home band')
           # panic_count / hfs_errors from the run's own outputs.
           try:
               result = json.load(open('qemu-out/result.json'))
