@@ -941,16 +941,24 @@ jobs:
               if snaps:
                   print('boot_to_home not measured: no snapshot in the 20-45% home band')
           # panic_count / hfs_errors from the run's own outputs.
+          data.pop('panic_count', None)  # Do not carry a previous zero into a replay.
           try:
-              result = json.load(open('qemu-out/result.json'))
-              put('panic_count', 1 if result.get('status') == 'panic' else 0, '')
-          except Exception:
-              pass
+              with open('qemu-out/result.json') as f:
+                  result = json.load(f)
+              status = result.get('status') if isinstance(result, dict) else None
+          except (OSError, ValueError):
+              status = None
           try:
-              log = open('sweetlog.txt', 'rb').read()
+              with open('sweetlog.txt', 'rb') as f:
+                  log = f.read()
               put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
-          except Exception:
-              pass
+          except OSError:
+              log = b''
+          if status == 'panic' or re.search(
+                  rb'\bpanic\(cpu\s+\d+|SWEET EARLY PANIC:|Debugger called:\s*<panic>', log, re.I):
+              put('panic_count', 1, '')
+          elif status == 'no_panic_observed' and log.strip():
+              put('panic_count', 0, '')
           # soak_s: the run length the smoke was asked for. The Soak
           # report step below reads it for its coverage check (R8);
           # the metric gate ignores it (not a gated metric).
