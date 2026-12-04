@@ -176,7 +176,10 @@ jobs:
           mkdir -p out
           cp -R dxb/fakeroot/System/Library/Kernels/. out/ 2>/dev/null || true
           ls -la out
-          (cd out && shasum -a 256 kernel.* > SHA256SUMS) || true
+          (cd out && { shasum -a 256 kernel.*; \
+            [ -f sweetbridge ] && shasum -a 256 sweetbridge; \
+            [ -f sweet-vnet-up ] && shasum -a 256 sweet-vnet-up; } \
+            > SHA256SUMS) || true
 
       - name: Publish kernel to the rolling release
         if: always()
@@ -192,7 +195,7 @@ jobs:
           # before SHA256SUMS on purpose: the loop's exit status is the
           # last iteration's, and SHA256SUMS always exists, so a missing
           # helper cannot fail this step.
-          for f in out/kernel.*.sweet out/sweetbridge out/SHA256SUMS; do
+          for f in out/kernel.*.sweet out/sweetbridge out/sweet-vnet-up out/SHA256SUMS; do
             [ -f "$f" ] && gh release upload kernel-latest "$f" --clobber
           done
 
