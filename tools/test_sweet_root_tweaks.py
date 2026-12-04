@@ -710,7 +710,7 @@ def main():
         with open(script, 'w', encoding='utf-8') as f:
             f.write(text)
         return subprocess.run(['sh', script], capture_output=True,
-                              text=True, timeout=30)
+                              text=True, encoding='utf-8', errors='replace', timeout=30)
 
     def route_stub(add_code, gateway=None):
         # A fake `route`: `add` exits add_code; `-n get default`

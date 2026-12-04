@@ -1,5 +1,10 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-04 - vnet fixture decoding (#99)
+
+Local Linux checks on base 8883fcf passed with explicit UTF-8 decoding:
+25/25 suite hygiene and 60/60 root tweaks. Windows CI is unverified.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
