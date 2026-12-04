@@ -197,11 +197,12 @@ old runner never silently reads a newer settings file.
   names.
 - CI does not build the installer today. `host-tools.yml` runs
   `tools/test_sweet_packaging.py`, which compiles the real script
-  whenever Inno Setup 6.3+ is on the host and prints a loud SKIP when
-  it is not (both CI runners). The unsigned release artifact is built
-  on the owner's machine and signed there (signing happens only there
-  — `docs/LICENSING.md`). An unsigned installer is never published as
-  a release.
+  whenever Inno Setup 6.3+ is on the host: the `windows-latest` runner
+  has it (so the compile runs there), the `ubuntu-latest` one does not
+  (it prints two loud SKIPs instead). The unsigned release artifact is
+  still built on the owner's machine and signed there (signing happens
+  only there — `docs/LICENSING.md`). An unsigned installer is never
+  published as a release.
 - Building it needs Inno Setup **6.3 or newer**: `x64os` and BOM-less
   UTF-8 `.iss` support both start in 6.3.
 
