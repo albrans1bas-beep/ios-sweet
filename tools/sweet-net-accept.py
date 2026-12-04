@@ -8,7 +8,7 @@
 
 #5 asked for a falsifiable test so that "networking works" can never again be a
 doc claim. It named the three rows, in this order, and this tool is those rows
-and nothing else:
+plus a controlled Safari load check (#108):
 
 1. NIC attached      for the usb / none paths (and the default --mode auto)
                      the launch record (result.json) says `network` is
@@ -27,6 +27,8 @@ and nothing else:
 3. The body drew     at least two framebuffer frames and the later one is lit,
                      in the coarse block grid, well above the earlier blank one:
                      the blank page -> drawn page change #5 asks to see.
+
+4. Page loaded       the per-run page sent its Safari load callback to the host probe.
 
 Exit 0 accepted, 1 refused, 2 usage, 3 unknown.
 
@@ -57,6 +59,7 @@ import glob
 import importlib.util
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -281,6 +284,21 @@ def rung_body(outdir, min_lift, min_blocks):
     return False, 'the page did not draw: ' + detail
 
 
+def rung_page(outdir):
+    try:
+        with open(os.path.join(outdir, 'safari-probe.json'), encoding='utf-8') as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None, 'controlled Safari probe evidence missing or unreadable'
+    if isinstance(record, dict):
+        url = record.get('url')
+        callback = record.get('safari_load_callback')
+        if (isinstance(url, str) and re.fullmatch(r'http://10\.0\.2\.2:[0-9]+/[0-9a-f]{32}', url)
+                and isinstance(callback, bool)):
+            return callback, f'{url} Safari load callback {"received" if callback else "timed out"}'
+    return None, 'invalid controlled Safari probe record'
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Issue #5 network acceptance test.')
     ap.add_argument('outdir', help='directory holding result.json, logs and fb-*.png')
@@ -310,12 +328,15 @@ def main(argv=None):
     rows = [(first_rung, rung_nic(a.outdir, a.mode)),
             ('webkit', rung_webkit(a.outdir)),
             ('body', rung_body(a.outdir, a.min_lift, a.min_blocks))]
+    page = rung_page(a.outdir)
     if any(v is None for _n, (v, _d) in rows):
         verdict, code = 'unknown', 3
     elif all(v for _n, (v, _d) in rows):
-        verdict, code = 'accepted', 0
+        verdict, code = {True: ('accepted', 0), False: ('refused', 1),
+                         None: ('unknown', 3)}[page[0]]
     else:
         verdict, code = 'refused', 1
+    rows.append(('page', page))
     result = {'app': a.app, 'verdict': verdict, 'exit': code,
               'rows': [{'rung': n, 'ok': v, 'detail': d} for n, (v, d) in rows]}
     if a.json:

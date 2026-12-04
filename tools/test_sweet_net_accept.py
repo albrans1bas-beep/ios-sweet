@@ -14,13 +14,17 @@ line (#97: probe and failure lines share the prefix and must not count),
 while usb / none keep the old rule.
 """
 
+import http.client
 import importlib.util
 import json
 import os
+import re
+import runpy
 import struct
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -90,9 +94,13 @@ VNET_READY_LINE = ('SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via '
 
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
                 frames=(blank, blank), filt=0, vnet=False,
-                vnet_line=VNET_READY_LINE):
+                vnet_line=VNET_READY_LINE, page=True):
     out = os.path.join(tmp, 'stage-logs')
     os.makedirs(out, exist_ok=True)
+    if page is not None:
+        with open(os.path.join(out, 'safari-probe.json'), 'w') as f:
+            json.dump({'url': 'http://10.0.2.2:1234/' + 'a' * 32,
+                       'safari_load_callback': page}, f)
     if record:
         with open(os.path.join(out, 'result.json'), 'w', encoding='utf-8',
                   newline='\n') as f:
@@ -129,6 +137,40 @@ def verdict_of(stdout):
 def main():
     tool = load_tool()
 
+    # Exercise the same response and receipt handler the workflow runs. Only
+    # the guest is simulated. The receipt must come from the returned body.
+    probe = runpy.run_path(os.path.join(HERE, 'sweet-safari-probe.py'))['probe']
+    safari = {'User-Agent': 'Version/16.0 Mobile/15E148 Safari/604.1'}
+
+    def browser(url):
+        parsed = urlsplit(url)
+        conn = http.client.HTTPConnection('127.0.0.1', parsed.port, timeout=2)
+        try:
+            conn.request('GET', parsed.path, headers=safari)
+            response = conn.getresponse()
+            body = response.read().decode()
+            receipt = re.search(r'fetch\("(/[a-f0-9]{32})"', body).group(1)
+            for path, headers, expected in [(parsed.path, safari, 404),
+                                            (receipt, {}, 404), (receipt, safari, 204)]:
+                conn.request('POST', path, headers=headers)
+                response = conn.getresponse()
+                response.read()
+                check(f'controlled page callback returns {expected}', response.status == expected)
+        finally:
+            conn.close()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, vnet=True, frames=(blank, drawn), page=None)
+        rc, so, _ = run(out, '--mode', 'virtio', '--expect', 'accepted')
+        check('unrelated bright UI and WebKit startup without a probe stay unknown',
+              rc == 3 and verdict_of(so) == 'unknown')
+        for evidence, verdict, code in [(probe(lambda url: None, 0), 'refused', 1),
+                                       (probe(browser, 1), 'accepted', 0)]:
+            with open(os.path.join(out, 'safari-probe.json'), 'w') as f:
+                json.dump(evidence, f)
+            rc, so, _ = run(out, '--mode', 'virtio')
+            check(f'probe replay returns {verdict}', rc == code and verdict_of(so) == verdict)
+
     # --- the decoder refuses what it cannot decode -------------------------
     check('the tool loads', callable(tool.main), TOOL)
     with tempfile.TemporaryDirectory() as tmp:
@@ -147,7 +189,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, frames=(blank, drawn))
         rc, so, se = run(out)
-        check('all three rows hold -> accepted, exit 0',
+        check('all four rows hold -> accepted, exit 0',
               rc == 0 and verdict_of(so) == 'accepted',
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
@@ -282,7 +324,7 @@ def main():
             pass
         check('virtio --json names the first rung vnet and keeps the others',
               doc is not None
-              and [r['rung'] for r in doc['rows']] == ['vnet', 'webkit', 'body'],
+              and [r['rung'] for r in doc['rows']] == ['vnet', 'webkit', 'body', 'page'],
               'rows=%s' % (doc and [r['rung'] for r in doc['rows']]))
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -304,7 +346,7 @@ def main():
         check('--json parses and agrees with the exit code',
               doc is not None and doc['verdict'] == 'accepted'
               and doc['exit'] == rc == 0
-              and [r['rung'] for r in doc['rows']] == ['nic', 'webkit', 'body'],
+              and [r['rung'] for r in doc['rows']] == ['nic', 'webkit', 'body', 'page'],
               'rows=%s' % (doc and [r['rung'] for r in doc['rows']]))
 
     # --- --expect is the assertion CI makes -------------------------------
