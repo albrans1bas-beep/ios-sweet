@@ -7,8 +7,6 @@
 # that no longer fails (fixed), so this list can only shrink. Remove a line as
 # soon as its check passes.
 test_sweet_patch_ios_dsc::EXIT1
-test_sweet_rollback::EXIT1
-test_sweet_rollback::refused QMP connection lets the rollback proceed
 test_sweet_root_tweaks::EXIT1
 test_sweet_root_tweaks::activation seeds the data ark with Activated / 20H392
 test_sweet_root_tweaks::containers leaves an existing dir (and its contents) alone
