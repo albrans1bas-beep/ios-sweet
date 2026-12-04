@@ -9,12 +9,12 @@
  *      default route via 10.0.2.2
  *
  * It talks to the kernel directly with SIOCAIFADDR / SIOCSIFFLAGS /
- * SIOCADDRT, so it needs no userland tools. QEMU's user-mode NAT is
+ * a PF_ROUTE socket, so it needs no userland tools. QEMU's user-mode NAT is
  * static (10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3), which is why
  * a fixed address is correct here; there is no DHCP client in the image.
  *
  * Success is reported only when the address is verifiably set and the
- * route was added (or already exists, EEXIST). Any other failure prints
+ * route was added (or was verified after EEXIST). Any other failure prints
  * a diagnostic and exits 1, so a guest that cannot configure its link
  * never reports a working gateway (issue #98's rule).
  *
@@ -31,6 +31,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 static void
@@ -44,13 +45,76 @@ console_output(void)
 	}
 }
 
+/* Both requests describe the IPv4 default prefix. Darwin routing sockets
+ * report ADD errors synchronously from write(). GET returns the route's
+ * interface index in the header, followed by the requested sockaddrs. */
+static int
+default_route(int fd, int type)
+{
+	struct {
+		struct rt_msghdr hdr;
+		struct sockaddr_in dst, gateway, mask;
+	} msg = {0};
+	msg.hdr.rtm_version = RTM_VERSION;
+	msg.hdr.rtm_type = type;
+	msg.hdr.rtm_seq = type;
+	msg.hdr.rtm_flags = RTF_UP | RTF_GATEWAY;
+	msg.hdr.rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
+	msg.dst.sin_len = sizeof(msg.dst);
+	msg.dst.sin_family = AF_INET;
+	msg.mask = msg.gateway = msg.dst;
+	msg.gateway.sin_addr.s_addr = inet_addr("10.0.2.2");
+	if (type == RTM_GET) {
+		msg.hdr.rtm_addrs = RTA_DST | RTA_NETMASK;
+		msg.gateway = msg.mask;
+	}
+	msg.hdr.rtm_msglen = sizeof(msg.hdr) +
+	    (type == RTM_GET ? 2 : 3) * sizeof(msg.dst);
+	return write(fd, &msg, msg.hdr.rtm_msglen) == msg.hdr.rtm_msglen ? 0 : -1;
+}
+
+static int
+existing_route_matches(int fd)
+{
+	struct timeval timeout = { 2, 0 };
+	unsigned int index = if_nametoindex("vnet0");
+	if (!index || setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
+	    default_route(fd, RTM_GET))
+		return 0;
+
+	for (;;) {
+		struct {
+			struct rt_msghdr hdr;
+			unsigned char addresses[2048];
+		} reply;
+		ssize_t size = read(fd, &reply, sizeof(reply));
+		if (size < (ssize_t)sizeof(reply.hdr))
+			return 0;
+		if (reply.hdr.rtm_pid != getpid() || reply.hdr.rtm_seq != RTM_GET ||
+		    reply.hdr.rtm_type != RTM_GET)
+			continue;
+		/* DST and GATEWAY are the first two entries in RTAX order. */
+		struct sockaddr_in dst, gateway;
+		if (reply.hdr.rtm_version != RTM_VERSION || reply.hdr.rtm_errno ||
+		    reply.hdr.rtm_msglen != size || reply.hdr.rtm_index != index ||
+		    (reply.hdr.rtm_flags & (RTF_GATEWAY | RTF_HOST)) != RTF_GATEWAY ||
+		    (reply.hdr.rtm_addrs & (RTA_DST | RTA_GATEWAY)) != (RTA_DST | RTA_GATEWAY) ||
+		    size < (ssize_t)(sizeof(reply.hdr) + sizeof(dst) + sizeof(gateway)))
+			return 0;
+		memcpy(&dst, reply.addresses, sizeof(dst));
+		memcpy(&gateway, reply.addresses + sizeof(dst), sizeof(gateway));
+		return dst.sin_len == sizeof(dst) && dst.sin_family == AF_INET &&
+		    dst.sin_addr.s_addr == INADDR_ANY && gateway.sin_len == sizeof(gateway) &&
+		    gateway.sin_family == AF_INET && gateway.sin_addr.s_addr == inet_addr("10.0.2.2");
+	}
+}
+
 int
 main(void)
 {
 	int s;
 	struct ifaliasreq ifra;
 	struct ifreq ifr;
-	struct rtentry rt;
 	struct sockaddr_in *sin;
 	char current[INET_ADDRSTRLEN] = "";
 
@@ -121,24 +185,14 @@ main(void)
 	}
 
 	/* Default route via the slirp gateway. */
-	memset(&rt, 0, sizeof(rt));
-	sin = (struct sockaddr_in *)&rt.rt_dst;
-	sin->sin_len = sizeof(*sin);
-	sin->sin_family = AF_INET;
-	sin->sin_addr.s_addr = htonl(INADDR_ANY);
-	sin = (struct sockaddr_in *)&rt.rt_genmask;
-	sin->sin_len = sizeof(*sin);
-	sin->sin_family = AF_INET;
-	sin->sin_addr.s_addr = htonl(INADDR_ANY);
-	sin = (struct sockaddr_in *)&rt.rt_gateway;
-	sin->sin_len = sizeof(*sin);
-	sin->sin_family = AF_INET;
-	inet_pton(AF_INET, "10.0.2.2", &sin->sin_addr);
-	rt.rt_flags = RTF_UP | RTF_GATEWAY;
-
-	if (ioctl(s, SIOCADDRT, &rt) != 0 && errno != EEXIST) {
-		printf("SWEET VNET: SIOCADDRT default via 10.0.2.2 failed: %s\n",
-		    strerror(errno));
+	close(s);
+	s = socket(PF_ROUTE, SOCK_RAW, AF_INET);
+	if (s < 0) {
+		perror("SWEET VNET: route socket");
+		return 1;
+	}
+	if (default_route(s, RTM_ADD) && (errno != EEXIST || !existing_route_matches(s))) {
+		fprintf(stderr, "SWEET VNET: cannot confirm default via 10.0.2.2 on vnet0\n");
 		close(s);
 		return 1;
 	}

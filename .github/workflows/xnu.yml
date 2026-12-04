@@ -118,9 +118,10 @@ jobs:
         # helper failure cannot block the kernel.
         continue-on-error: true
         run: |
-          mkdir -p out
+          mkdir -p out vnet-include/net
+          cp dxb/xnu/bsd/net/route.h vnet-include/net/
           xcrun -sdk iphoneos clang -arch arm64e -O2 -Wall -Wextra \
-            -o out/sweet-vnet-up tools/sweet-vnet-up.c
+            -I vnet-include -o out/sweet-vnet-up tools/sweet-vnet-up.c
           ls -la out/sweet-vnet-up
       - name: Summarize build errors
         if: always()

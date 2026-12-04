@@ -1,5 +1,9 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Verify the native vnet default route after EEXIST (#98)
+
+The arm64e helper cross-linked against iPhoneOS 16.5 and the XNU route header. Five route verdict fixtures and 56 staging checks passed. Guest routing remains unverified.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
