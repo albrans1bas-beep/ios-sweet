@@ -206,6 +206,7 @@ def main():
           f'rc={rc} metrics={metrics}')
     check('replay: the gate says the metric was not measured',
           'boot_to_home not measured: no snapshot in the 20-45% home band' in out)
+    out = out.replace('\\', "/")
     order = [int(x) for x in re.findall(r'fb lit: qemu-out/fb-(\d+)s\.png', out)]
     check('replay: snapshots are read in chronological order, not lexicographic',
           order == [120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200],

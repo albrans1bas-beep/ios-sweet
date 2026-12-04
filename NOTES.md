@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-04 - virtio staging, acceptance and metric replay (#95–97)
+
+Branch checks on base 200de25 passed for root tweaks (54/54), M0 wiring
+(51/51), network acceptance (30/30), and boot-to-home replay (16/16 with
+each path spelling). Guest utilities and connectivity still need image and
+boot verification. Windows separators were replayed on Linux.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

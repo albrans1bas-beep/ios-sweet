@@ -246,6 +246,14 @@ def gate_checks(text):
     # never launches (#80). The stock check runs only for a stock smoke;
     # the vphone smoke checks the fork binary after its build; an
     # image-only dispatch runs neither.
+    tweak_steps = steps_named(rootfs, 'Apply SWEET root tweaks')
+    virtio_args = ('if [ "${{ inputs.net }}" = "virtio" ]; then\n'
+                   '            TWEAK_ARGS+=(--resolv-conf --install-vnet-up)\n'
+                   '          fi')
+    has('rootfs stages address configuration only for virtio (#95)',
+        len(tweak_steps) == 1 and virtio_args in tweak_steps[0]
+        and tweak_steps[0].count('--install-vnet-up') == 1
+        and 'sweet-root-tweaks.py "${TWEAK_ARGS[@]}"' in tweak_steps[0])
     display_steps = steps_named(rootfs, 'Check the requested display backend exists')
     has('image job checks the stock display backend only for a stock smoke (#80)',
         len(display_steps) == 2

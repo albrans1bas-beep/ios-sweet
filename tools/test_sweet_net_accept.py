@@ -94,7 +94,7 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
     if logs is None:
         logs = ['boot\n', 'exec com.apple.WebKit.Networking\n']
         if vnet:
-            logs.append('SWEET VNET: vnet0 rx ring ready\n')
+            logs.append('SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via 10.0.2.2\n')
     if logs is not False:
         with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
                   newline='\n') as f:
@@ -210,6 +210,17 @@ def main():
         check('virtio mode accepts SWEET VNET ring evidence plus a drawn page',
               rc == 0 and verdict_of(so) == 'accepted' and 'SWEET VNET:' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    for diagnostic in ('sweetnet=1, probing virtio-mmio',
+                       'no virtio-mmio transport with a net device found',
+                       'ifnet_attach failed (1)'):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = make_outdir(tmp, network='virtio-net', frames=(blank, drawn),
+                              logs=['SWEET VNET: ' + diagnostic + '\n',
+                                    'exec com.apple.WebKit.Networking\n'])
+            rc, so, _ = run(out, '--mode', 'virtio', '--expect', 'accepted')
+            check('virtio refuses ' + diagnostic,
+                  rc == 1 and verdict_of(so) == 'refused', so)
 
     with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, network='virtio-net')
