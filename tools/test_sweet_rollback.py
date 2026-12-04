@@ -763,40 +763,61 @@ def main():
 
         # 28. the resolver override (issue #85): SWEET_QEMU_IMG_DIRS
         # replaces the Windows install-directory list, and an empty
-        # string disables it. Pinned in-process with os.name as 'nt'
-        # and a fake install tree under a temp cwd (C:/... is a
-        # relative path on POSIX, so the same code runs here).
+        # string disables it. Pinned in-process with os.name as 'nt'.
+        #
+        # The override branch is proved with a fake install tree
+        # inside tempfile.mkdtemp(), using plain relative names
+        # only (issue #87). The old fixture joined the tempdir with
+        # the literal 'C:/Program Files/...' path, which
+        # os.path.join drops on Windows, so the write landed on the
+        # real QEMU install: a PermissionError on a non-admin host,
+        # a clobbered qemu-img.exe on an admin runner.
+        #
+        # The default branch (no override) is proved by inspecting
+        # the directory list itself, never by creating files at the
+        # literal install paths: that is a claim about the list,
+        # not about the filesystem.
         tool = load_tool_module()
         fake_root = tempfile.mkdtemp()
-        for rel in ('C:/Program Files/QEMU/qemu-img.exe',
-                    'D:/custom/qemu-img.exe'):
-            path = os.path.join(fake_root, rel)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, 'w') as f:
+        fake_qemu_dir = os.path.join(fake_root, 'fake-qemu')
+        os.makedirs(fake_qemu_dir, exist_ok=True)
+        fake_qemu_img = os.path.join(fake_qemu_dir, 'qemu-img.exe')
+        # Blocked-path guard (issue #87): refuse to write anywhere
+        # that is not inside the tempdir instead of trusting the
+        # join. If this ever trips it is a named FAIL, not a
+        # traceback and not a write to the host.
+        inside = (os.path.commonpath(
+            [os.path.abspath(fake_root),
+             os.path.abspath(fake_qemu_img)])
+            == os.path.abspath(fake_root))
+        check('fixture writes only inside its tempdir',
+              inside, f'path={fake_qemu_img!r} root={fake_root!r}')
+        if inside:
+            with open(fake_qemu_img, 'w') as f:
                 f.write('fake')
         saved_name = os.name
         saved_sep = os.pathsep
         saved_path = os.environ.get('PATH')
         saved_qemu_img = os.environ.pop('QEMU_IMG', None)
         saved_override = os.environ.pop('SWEET_QEMU_IMG_DIRS', None)
-        saved_cwd = os.getcwd()
         try:
             os.name = 'nt'
             # The override is pathsep-separated, and on Windows the
-            # separator is ';' - without this, 'D:/custom' splits on
-            # the drive colon, which is a POSIX-only artefact of the
-            # simulation, not the tool.
+            # separator is ';' - without this, a drive-letter path
+            # splits on the colon, which is a POSIX-only artefact
+            # of the simulation, not the tool.
             os.pathsep = ';'
             os.environ['PATH'] = tempfile.mkdtemp()
-            os.chdir(fake_root)
             os.environ.pop('SWEET_QEMU_IMG_DIRS', None)
+            got_dirs = tool.qemu_img_install_dirs()
             got_default = tool.find_qemu_img()
             os.environ['SWEET_QEMU_IMG_DIRS'] = ''
+            got_empty_dirs = tool.qemu_img_install_dirs()
             got_empty = tool.find_qemu_img()
-            os.environ['SWEET_QEMU_IMG_DIRS'] = 'D:/custom'
+            os.environ['SWEET_QEMU_IMG_DIRS'] = fake_qemu_dir
+            got_custom_dirs = tool.qemu_img_install_dirs()
             got_custom = tool.find_qemu_img()
         finally:
-            os.chdir(saved_cwd)
             os.name = saved_name
             os.pathsep = saved_sep
             if saved_path is None:
@@ -811,16 +832,22 @@ def main():
                 os.environ.pop('SWEET_QEMU_IMG_DIRS', None)
             else:
                 os.environ['SWEET_QEMU_IMG_DIRS'] = saved_override
-        check('resolver probes the install dirs without an override',
-              got_default == os.path.join(
-                  'C:/Program Files/QEMU', 'qemu-img.exe'),
-              f'got={got_default!r}')
+        check('without an override the resolver lists the install dirs',
+              got_dirs == ('C:/Program Files/QEMU',
+                           'C:/Program Files/qemu',
+                           'C:/Program Files (x86)/QEMU'),
+              f'got={got_dirs!r}')
+        check('without an override the resolver only returns a listed path',
+              got_default == 'qemu-img.exe' or got_default in [
+                  os.path.join(d, 'qemu-img.exe') for d in got_dirs],
+              f'got={got_default!r} dirs={got_dirs!r}')
         check('SWEET_QEMU_IMG_DIRS empty disables the fallback',
-              got_empty == 'qemu-img.exe',
-              f'got={got_empty!r}')
+              got_empty_dirs == () and got_empty == 'qemu-img.exe',
+              f'dirs={got_empty_dirs!r} got={got_empty!r}')
         check('SWEET_QEMU_IMG_DIRS names the directories to probe',
-              got_custom == os.path.join('D:/custom', 'qemu-img.exe'),
-              f'got={got_custom!r}')
+              got_custom_dirs == (fake_qemu_dir,)
+              and got_custom == fake_qemu_img,
+              f'dirs={got_custom_dirs!r} got={got_custom!r}')
 
         # 29. the fixture accepts what the tool depends on (issue
         # #85): refused_port() returns a candidate that times out
