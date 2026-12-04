@@ -601,6 +601,47 @@ jobs:
             echo "WARNING: qemu-nbd unavailable -- post-smoke diagnostics will read the PRE-BOOT base image, not the booted state"
           fi
 
+      # issue #69: the identity is its own step, unconditionally, because the
+      # one it replaces was gated on SNAPSHOT_TAKEN == 1 - so a run that could
+      # not draw was exactly the run that printed nothing about what it booted.
+      # Moving the echo above the no-snapshot exit was not enough: the whole
+      # step was skipped (measured: "Snapshot artifact key = skipped" on run
+      # 47258595072, display=none, SNAPSHOT_TAKEN empty).
+      - name: Record what this run launched
+        if: always() && !inputs.skip_smoke
+        run: |
+          KERNEL_SHA=$(sha256sum kernel/kernel.development.sweet 2>/dev/null | cut -c1-12)
+          ROOTFS_SHA=$(sha256sum "$BIG"/rootfs.img 2>/dev/null | cut -c1-12)
+          PAYLOAD_SHA=$(sha256sum "$BIG"/payload.bin 2>/dev/null | cut -c1-12)
+          if [ "${{ inputs.qemu_vphone }}" = "true" ] && [ -d "$BIG/qemu-vphone" ]; then
+            QEMU_SHA=$(git -C "$BIG"/qemu-vphone rev-parse --short=12 HEAD 2>/dev/null)
+          else
+            QEMU_SHA=$(qemu-system-aarch64 --version 2>/dev/null | head -1 | sha256sum | cut -c1-12)
+          fi
+          for v in KERNEL_SHA ROOTFS_SHA PAYLOAD_SHA QEMU_SHA; do
+            echo "$v=${!v}" >> "$GITHUB_ENV"
+          done
+          {
+            echo "### What this run launched"
+            echo
+            echo '```'
+            echo "kernel   $KERNEL_SHA"
+            echo "payload  $PAYLOAD_SHA"
+            echo "rootfs   $ROOTFS_SHA"
+            echo "emulator $QEMU_SHA"
+            echo "version  $(qemu-system-aarch64 --version 2>/dev/null | head -1)"
+            echo "which    $(command -v qemu-system-aarch64 2>/dev/null)"
+            echo "display  ${{ inputs.display }}"
+            echo '```'
+            # A host with no glxinfo is "GL provider unknown", not "no GL":
+            # the two are different causes with opposite fixes (#69).
+            if command -v glxinfo >/dev/null 2>&1; then
+              glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version' || true
+            else
+              echo 'glxinfo not installed -- GL provider unknown, not none'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Snapshot artifact key
         id: snapkey
         if: always() && !inputs.skip_smoke && env.SNAPSHOT_TAKEN == '1'
@@ -612,6 +653,7 @@ jobs:
           # The overlay's backing file is the base image, so the gate
           # job must also download the ios-rootfs artifact and
           # `qemu-img rebase -b` the overlay onto it before --resume.
+
           ls -la qemu-out/rootfs-overlay.qcow2
           if command -v qemu-img >/dev/null 2>&1; then
             qemu-img snapshot -l qemu-out/rootfs-overlay.qcow2 || true
@@ -626,14 +668,6 @@ jobs:
             echo "WARNING: qemu-img not on PATH -- publishing on the strength of the save call alone"
           fi
           sudo chmod 644 qemu-out/rootfs-overlay.qcow2 || true
-          KERNEL_SHA=$(sha256sum kernel/kernel.development.sweet | cut -c1-12)
-          ROOTFS_SHA=$(sha256sum "$BIG"/rootfs.img | cut -c1-12)
-          PAYLOAD_SHA=$(sha256sum "$BIG"/payload.bin | cut -c1-12)
-          if [ "${{ inputs.qemu_vphone }}" = "true" ] && [ -d "$BIG/qemu-vphone" ]; then
-            QEMU_SHA=$(git -C "$BIG"/qemu-vphone rev-parse --short=12 HEAD)
-          else
-            QEMU_SHA=$(qemu-system-aarch64 --version 2>/dev/null | head -1 | sha256sum | cut -c1-12)
-          fi
           SNAP_NAME="sweet-snapshot-${KERNEL_SHA}-${ROOTFS_SHA}-${QEMU_SHA}-${PAYLOAD_SHA}"
           echo "SNAP_NAME=$SNAP_NAME" >> "$GITHUB_ENV"
           echo "snapshot artifact: $SNAP_NAME"
