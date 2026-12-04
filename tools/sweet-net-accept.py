@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Network acceptance test — issue #5, docs/VIRTIO-NET.md.
+
+    python tools/sweet-net-accept.py stage-logs
+    python tools/sweet-net-accept.py stage-logs --app Safari --json
+    NET_VERDICT=accepted|refused|unknown
+
+#5 asked for a falsifiable test so that "networking works" can never again be a
+doc claim. It named the three rows, in this order, and this tool is those rows
+and nothing else:
+
+1. NIC attached      the launch record (result.json) says `network == 'usb-net'`
+                     - what QEMU was started with, not what the note says.
+2. Reached the stack the captured log contains `exec com.apple.WebKit.Networking`
+                     - Safari's networking service actually started.
+3. The body drew     at least two framebuffer frames and the later one is lit,
+                     in the coarse block grid, well above the earlier blank one:
+                     the blank page -> drawn page change #5 asks to see.
+
+Exit 0 accepted, 1 refused, 2 usage, 3 unknown.
+
+Unknown is not a pass (the policy this repo keeps re-learning, #84/#85/#87). A
+missing launch record, a run with no logs, a single framebuffer frame, or a PNG
+whose rows use a filter this reader does not implement - each of those answers
+"cannot tell", and "cannot tell" is exit 3 with the rung named. A tool that
+called any of them accepted would be #69's defect with a new name: an
+unmeasured run logged as a measured one.
+
+Row 3 reuses tools/sweet-shot.py's lit_fraction and tools/sweet-latency.py's
+block-grid idea rather than inventing a second notion of "the screen changed".
+If sweet-shot.py cannot be loaded the tool answers unknown instead of falling
+back to a different definition - two definitions of "lit" is how the same frame
+reads as drawn here and blank on the runner.
+"""
+
+import argparse
+import glob
+import importlib.util
+import json
+import os
+import struct
+import sys
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEBKIT_RE = 'exec com.apple.WebKit.Networking'
+LOG_NAMES = ('sweetlog.txt', 'serial.txt', 'qemu.log', 'console.txt')
+BX, BY, TOP = 8, 16, 120          # sweet-latency.py's coarse grid, same numbers
+
+
+def load_shot():
+    """tools/sweet-shot.py, or None: no fallback definition of 'lit'."""
+    path = os.path.join(HERE, 'sweet-shot.py')
+    try:
+        spec = importlib.util.spec_from_file_location('sweet_shot', path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
+def read_png(path):
+    """(width, height, bgra bytes, stride) for filter-0 rows, else None.
+
+
+    sweet-shot.py's write_png writes 8-bit RGB with filter 0 on every row; that
+    is what this reads. Any other filter is None, not a guess: decoding a Sub
+    row as if it were None yields a plausible picture of the wrong frame, and a
+    plausible wrong picture is worse than "cannot tell".
+    """
+    try:
+        data = open(path, 'rb').read()
+    except OSError:
+        return None
+    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return None
+    pos, idat, size = 8, [], None
+    while pos + 8 <= len(data):
+        (n,) = struct.unpack('>I', data[pos:pos + 4])
+        kind = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + n]
+        if len(body) != n:
+            return None
+        if kind == b'IHDR':
+            if len(body) != 13:
+                return None
+            size = struct.unpack('>IIBBBBB', body)
+        elif kind == b'IDAT':
+            idat.append(body)
+        elif kind == b'IEND':
+            break
+        pos += 12 + n
+    if size is None or not idat:
+        return None
+    w, h, depth, colour, _c, _f, interlace = size
+    if (depth, colour, interlace) != (8, 2, 0):      # 8-bit RGB, not interlaced
+        return None
+    try:
+        raw = zlib.decompress(b''.join(idat))
+    except zlib.error:
+        return None
+    stride = w * 3
+    if len(raw) < h * (stride + 1):
+        return None
+    out = bytearray()
+    for y in range(h):
+        row = raw[y * (stride + 1):(y + 1) * (stride + 1)]
+        if row[0] != 0:
+            return None
+        line = row[1:]
+        px = bytearray(w * 4)                 # b g r 0, the framebuffer's order
+        px[0::4], px[1::4], px[2::4] = line[2::3], line[1::3], line[0::3]
+        out += px
+    return w, h, bytes(out), w * 4
+
+
+def grid(w, h, rgb, stride):       # the order read_png returns
+    """8x16 block-luminance grid, TOP band skipped (sweet-latency.py's shape).
+
+    Only the block movement is measured here; the lit fraction comes from
+    sweet-shot.py's lit_fraction so this tool cannot hold a second definition
+    of "lit" that disagrees with the screenshot tool on the same frame.
+    """
+    usable_h = max(1, h - TOP)
+    cells = []
+    for by in range(BY):
+        y0 = TOP + by * usable_h // BY
+        y1 = TOP + (by + 1) * usable_h // BY
+        for bx in range(BX):
+            x0 = bx * w // BX
+            x1 = (bx + 1) * w // BX
+            acc = n = 0
+            for y in range(y0, y1, 21):
+                off = y * stride
+                for x in range(x0, x1, 60):
+                    o = off + x * 4
+                    if o + 2 >= len(rgb):
+                        continue
+                    r, g, b = rgb[o + 2], rgb[o + 1], rgb[o]
+                    acc += (r + g + b) // 3
+                    n += 1
+            cells.append(acc // max(1, n))
+    return cells
+
+
+def rung_nic(outdir):
+    path = os.path.join(outdir, 'result.json')
+    if not os.path.isfile(path):
+        return None, 'no launch record (result.json) - cannot tell what QEMU was started with'
+    try:
+        rec = json.load(open(path, encoding='utf-8', errors='replace'))
+    except (OSError, ValueError) as e:
+        return None, 'result.json does not parse: %s' % e
+    net = rec.get('network') if isinstance(rec, dict) else None
+    if net == 'usb-net':
+        return True, 'usb-net'
+    if net == 'none':
+        return False, ('guest has no NIC (docs/VIRTIO-NET.md) - a blank Safari page is '
+                       'expected here and is not a render bug')
+    return None, 'result.json has no network field'
+
+
+def rung_webkit(outdir):
+    seen = []
+    for name in LOG_NAMES:
+        path = os.path.join(outdir, name)
+        if not os.path.isfile(path):
+            continue
+        seen.append(name)
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if WEBKIT_RE in line:
+                        return True, '%s: %s' % (name, WEBKIT_RE)
+        except OSError:
+            continue
+    if not seen:
+        return None, 'no captured logs (%s) - cannot tell' % ', '.join(LOG_NAMES)
+    return False, 'none of %s contains %r' % (', '.join(seen), WEBKIT_RE)
+
+
+def rung_body(outdir, min_lift, min_blocks):
+    shot = load_shot()
+    if shot is None:
+        return None, ('tools/sweet-shot.py will not load - no agreed definition of "lit" '
+                      'to measure the frame with')
+    frames = sorted(glob.glob(os.path.join(outdir, 'fb-*.png')))
+    if len(frames) < 2:
+        return None, 'only %d framebuffer frame(s) - blank->drawn is not measurable' % len(frames)
+    first = read_png(frames[0])
+    last = read_png(frames[-1])
+    if first is None or last is None:
+        return None, 'could not decode %s' % (
+            os.path.basename(frames[0] if first is None else frames[-1]))
+    ga, gb = grid(*first), grid(*last)   # (w, h, buf, stride)
+    moved = sum(1 for x, y in zip(ga, gb) if abs(x - y) >= 18)
+    la = 100.0 * shot.lit_fraction(first[2])
+    lb = 100.0 * shot.lit_fraction(last[2])
+    detail = ('%s lit=%.1f%% -> %s lit=%.1f%% lift=%+.1f blocks_moved=%d'
+              % (os.path.basename(frames[0]), la, os.path.basename(frames[-1]), lb,
+                 lb - la, moved))
+    if (lb - la) >= min_lift and moved >= min_blocks:
+        return True, detail
+    return False, 'the page did not draw: ' + detail
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Issue #5 network acceptance test.')
+    ap.add_argument('outdir', help='directory holding result.json, logs and fb-*.png')
+    ap.add_argument('--app', default='Safari', help='app under test (default Safari)')
+    ap.add_argument('--min-lift', type=float, default=3.0,
+                    help='lit-percent rise from first to last frame (default 3.0)')
+    ap.add_argument('--min-blocks', type=int, default=4,
+                    help='coarse blocks that must move (default 4)')
+    ap.add_argument('--json', action='store_true', help='print the verdict as JSON')
+    ap.add_argument('--expect', choices=('accepted', 'refused'),
+                    help='also assert the verdict: exit 1 when it differs, so CI can '
+                         'require refused on the documented no-NIC path and accepted '
+                         'on the usb-net path. unknown still fails either way')
+    a = ap.parse_args(argv)
+    if not os.path.isdir(a.outdir):
+        print('sweet-net-accept: not a directory: %s' % a.outdir, file=sys.stderr)
+        return 2
+
+    rows = [('nic', rung_nic(a.outdir)),
+            ('webkit', rung_webkit(a.outdir)),
+            ('body', rung_body(a.outdir, a.min_lift, a.min_blocks))]
+    if any(v is None for _n, (v, _d) in rows):
+        verdict, code = 'unknown', 3
+    elif all(v for _n, (v, _d) in rows):
+        verdict, code = 'accepted', 0
+    else:
+        verdict, code = 'refused', 1
+    result = {'app': a.app, 'verdict': verdict, 'exit': code,
+              'rows': [{'rung': n, 'ok': v, 'detail': d} for n, (v, d) in rows]}
+    if a.json:
+        print(json.dumps(result, indent=2))
+    else:
+        for n, (v, d) in rows:
+            mark = {True: 'ok', False: 'FAIL', None: 'unknown'}[v]
+            print('  %-6s %-7s %s' % (n, mark, d))
+        print('NET_VERDICT=%s (%s)' % (verdict, a.app))
+    if a.expect:
+        # The assertion form: exit 0 means the expectation held, whatever the
+        # verdict was. The bare form keeps refused=1 so a person reading the
+        # terminal sees which way the measurement went; CI uses --expect so a
+        # documented no-NIC run is green and a run that lies about networking
+        # is not. unknown fails in both forms - an unmeasured run is not an
+        # expectation met.
+        if verdict != a.expect:
+            print('sweet-net-accept: expected %s, measured %s'
+                  % (a.expect, verdict), file=sys.stderr)
+            return 3 if verdict == 'unknown' else 1
+        return 0
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())
