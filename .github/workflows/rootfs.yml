@@ -732,7 +732,7 @@ jobs:
           if [ "${{ inputs.qemu_vphone }}" = "true" ] && [ -d "$BIG/qemu-vphone" ]; then
             QEMU_SHA=$(git -C "$BIG"/qemu-vphone rev-parse --short=12 HEAD 2>/dev/null)
           else
-            QEMU_SHA=$(qemu-system-aarch64 --version 2>/dev/null | head -1 | sha256sum | cut -c1-12)
+            QEMU_SHA=$("${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}" --version 2>/dev/null | head -1 | sha256sum | cut -c1-12)
           fi
           for v in KERNEL_SHA ROOTFS_SHA PAYLOAD_SHA QEMU_SHA; do
             echo "$v=${!v}" >> "$GITHUB_ENV"
@@ -745,8 +745,8 @@ jobs:
             echo "payload  $PAYLOAD_SHA"
             echo "rootfs   $ROOTFS_SHA"
             echo "emulator $QEMU_SHA"
-            echo "version  $(qemu-system-aarch64 --version 2>/dev/null | head -1)"
-            echo "which    $(command -v qemu-system-aarch64 2>/dev/null)"
+            echo "version  $("${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}" --version 2>/dev/null | head -1)"
+            echo "which    $(command -v "${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}" 2>/dev/null)"
             echo "display  ${{ inputs.display }}"
             case "${{ inputs.net }}" in
               none) echo "network  none - guest has no NIC, see docs/VIRTIO-NET.md" ;;
