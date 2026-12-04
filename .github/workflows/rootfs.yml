@@ -351,7 +351,15 @@ jobs:
               assert got == patch, 'verify: %#x still %s, patch missing' % (vaddr, got.hex())
               print('VERIFIED %#x patched in %s' % (vaddr, path))
           print('PATCH-STEP-OK patched=2 verified=2')
-          " > /tmp/patch-dsc.log 2>&1
+          # If the python dies, bash -e used to abort the step before `cat`
+          # ran, so the traceback died with the runner and the job log
+          # showed silence (run 47298945326, issue #69). Print the log
+          # first, then fail — a silent patch death must never happen again.
+          " > /tmp/patch-dsc.log 2>&1 || {
+            echo 'PATCH-STEP-FAILED: patch python exited non-zero; its output follows'
+            cat /tmp/patch-dsc.log
+            exit 1
+          }
           cat /tmp/patch-dsc.log
           grep -q 'VERIFIED 0x189089614' /tmp/patch-dsc.log
           grep -q 'VERIFIED 0x19c57c430' /tmp/patch-dsc.log
