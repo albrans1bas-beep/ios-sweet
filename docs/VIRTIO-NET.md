@@ -14,19 +14,15 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   `sweetnet=1` into the payload cmdline, writes `/etc/resolv.conf`
   with `nameserver 10.0.2.3` into the image, installs a
   `com.sweet.vnet` LaunchDaemon that runs the `sweet-vnet-up` helper
-  (built from `tools/sweet-vnet-up.c`): it sets `vnet0` to
-  10.0.2.15/24 with `SIOCAIFADDR`/`SIOCSIFFLAGS` (the default route is
-  still pending: the iOS SDK ships no `net/route.h`, so `SIOCADDRT`
-  cannot be declared against it; 10.0.2.2/10.0.2.3 are on-link), because
-  the staged image ships no `ifconfig` or `route` (the driver attaches
-  the link but owns no address, and iOS has no DHCP client for a raw
-  KPI ifnet), and runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
+  (built from `tools/sweet-vnet-up.c`) as the userland fallback. The
+  driver attempts IPv4 address setup and a default route via 10.0.2.2
+  at attach. The staged image ships neither `ifconfig` nor `route`.
+  The workflow runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
   --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
   line as its first rung (any `SWEET VNET:` line used to count, including
   failure diagnostics — #97 fixed that: probe and failure lines share
   the prefix and never count).
-  **No booted guest has run this path, and no result here proves
-  networking works.**
+  **Off-subnet connectivity still needs a successful guest fetch.**
 - **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
   Patch `xnu/patches/0075-sweet-usb-ecm.patch` (`bsd/dev/sweet_usb.c`)
   implements the **phone as a USB device**: the DWC device controller
@@ -118,8 +114,7 @@ What exists on the host/rootfs side today:
   with the same prefix do not count (#97). Rungs 2 (WebKit.Networking
   exec) and 3 (blank → drawn frame) are unchanged.
 
-None of those is proof. The missing pieces are the driver binding the
-mmio transport, a configured address on `vnet0`, and a real fetch.
+Use the guest checks below to verify address setup and an off-subnet fetch.
 
 ## Battery / thermal / power stubs
 
@@ -148,14 +143,18 @@ samples and drops them, instead of blocking on a missing device.
 3. Look for the helper's console line in the ring dump:
    `SWEET VNET: configured vnet0 10.0.2.15/24 (default route pending)`.
    The helper emits it after raising the interface and reading back 10.0.2.15.
-4. Run `cat /etc/resolv.conf` and look for `nameserver 10.0.2.3`.
+   The suffix describes the helper, which does not install a route.
+4. Check the driver's separate `SWEET VNET: default route 10.0.2.2 rc`
+   line. Zero means XNU accepted the route-add request. Record a nonzero
+   code or a missing line separately from the helper result.
+5. Run `cat /etc/resolv.conf` and look for `nameserver 10.0.2.3`.
    This checks the staged resolver setting. The DNS server is on-link.
-5. Run `ping -c 2 10.0.2.2`. A reply verifies on-link reachability
+6. Run `ping -c 2 10.0.2.2`. A reply verifies on-link reachability
    to the NAT gateway.
-6. Once the guest has a route off-subnet, open `http://example.com` in
-   Safari and check that the page renders. The helper leaves the default
-   route pending, so record this check as pending if routing is unavailable.
-7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
+7. Open `http://example.com` in Safari and verify that the guest fetches
+   and renders the page. Record off-subnet connectivity as unverified
+   until that check succeeds.
+8. Ring dump for the first 5 minutes shows no hardware-query timeouts.
 
 The usb checks (`ifconfig ue0`) only apply if approach 1 is ever
 revived with a guest-side USB host/CDC-ECM driver.

@@ -2,9 +2,9 @@
 
 ### Virtio guest checklist (#102, 2026-12-04)
 
-Checked the address marker against the helper at `de1810a`. Network acceptance,
-rootfs staging and hygiene passed (30/30, 56/56 and 25/25). Guest connectivity
-still needs a booted run.
+Checked the helper's address readback and the driver's separate default-route
+return code against `d990c8c`. Network acceptance, rootfs staging and hygiene
+passed (30/30, 56/56 and 25/25). An off-subnet guest fetch remains unverified.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 

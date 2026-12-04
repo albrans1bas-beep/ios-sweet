@@ -242,8 +242,8 @@ jobs:
           # user NAT's DNS (10.0.2.3); the guest bring-up has no
           # DHCP-learned resolver for the virtio-net interface yet.
           # It also installs the com.sweet.vnet LaunchDaemon, which
-          # configures vnet0 as 10.0.2.15/24 at boot. The gateway and
-          # DNS server are on-link; the default route is still pending.
+          # configures vnet0 as 10.0.2.15/24 at boot. The driver separately
+          # attempts the default route via 10.0.2.2.
           # Issue #95: 42b2568 dropped that flag and
           # virtio staged DNS alone, so keep it on this branch.
           TWEAK_ARGS=()
@@ -609,6 +609,16 @@ jobs:
               python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
               sleep 25
               python3 tools/sweet-latency.py --mon "$MON" --probe || true
+              # W2 virtio-net: the network acceptance needs Safari to run.
+              # The M0 tap above leaves the guest in Settings, so go Home
+              # and tap the dock's second slot (Safari) before the
+              # acceptance step reads the ring/frames.
+              if [ "${{ inputs.net }}" = "virtio" ]; then
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
+                sleep 5
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 432 2210 || true
+                sleep 25
+              fi
             fi
             # #1: a probe that could not see the screen is a different
             # failure from a late guest -- say so once at the end, so a
