@@ -57,6 +57,7 @@ import glob
 import importlib.util
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -261,20 +262,26 @@ def rung_body(outdir, min_lift, min_blocks):
     if shot is None:
         return None, ('tools/sweet-shot.py will not load - no agreed definition of "lit" '
                       'to measure the frame with')
-    frames = sorted(glob.glob(os.path.join(outdir, 'fb-*.png')))
+    frames = []
+    for path in glob.glob(os.path.join(outdir, 'fb-*.png')):
+        match = re.fullmatch(r'fb-([0-9]+)s\.png', os.path.basename(path))
+        if match and os.path.isfile(path):
+            frames.append((int(match.group(1)), path))
+    frames.sort()
     if len(frames) < 2:
-        return None, 'only %d framebuffer frame(s) - blank->drawn is not measurable' % len(frames)
-    first = read_png(frames[0])
-    last = read_png(frames[-1])
+        return None, 'only %d timed framebuffer frame(s) - blank->drawn is not measurable' % len(frames)
+    first_path, last_path = frames[0][1], frames[-1][1]
+    first = read_png(first_path)
+    last = read_png(last_path)
     if first is None or last is None:
         return None, 'could not decode %s' % (
-            os.path.basename(frames[0] if first is None else frames[-1]))
+            os.path.basename(first_path if first is None else last_path))
     ga, gb = grid(*first), grid(*last)   # (w, h, buf, stride)
     moved = sum(1 for x, y in zip(ga, gb) if abs(x - y) >= 18)
     la = 100.0 * shot.lit_fraction(first[2])
     lb = 100.0 * shot.lit_fraction(last[2])
     detail = ('%s lit=%.1f%% -> %s lit=%.1f%% lift=%+.1f blocks_moved=%d'
-              % (os.path.basename(frames[0]), la, os.path.basename(frames[-1]), lb,
+              % (os.path.basename(first_path), la, os.path.basename(last_path), lb,
                  lb - la, moved))
     if (lb - la) >= min_lift and moved >= min_blocks:
         return True, detail

@@ -2122,3 +2122,10 @@ Second trap found the same night: `--resume` uses the payload/kernel you pass no
 snapshot from a different kernel sha makes the ring dump addresses wrong.  A gate that
 only greps for `SWEET ` must therefore FAIL on an empty ring instead of warning.
 
+## Network acceptance screenshot order (#106)
+
+On d990c8c the CLI picked 1080s and 960s from synthetic captures at 120, 960,
+1080 and 2280 seconds. With numeric ordering it compares 120s and 2280s:
+only 2280s lit gives accepted, only 960s lit gives refused. One timed capture
+plus an untimed image gives unknown. All 33 network acceptance checks passed
+locally with synthetic inputs.

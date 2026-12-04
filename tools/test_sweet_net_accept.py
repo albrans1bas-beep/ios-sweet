@@ -174,6 +174,25 @@ def main():
               and 'did not draw' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
+    # The launcher pads seconds to a minimum of three digits (#106).
+    for lit_second, expected, code in ((2280, 'accepted', 0), (960, 'refused', 1)):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = make_outdir(tmp, frames=(), network='virtio-net', vnet=True)
+            for second in (120, 960, 1080, 2280):
+                write_png(os.path.join(out, 'fb-%03ds.png' % second), PANEL_W, PANEL_H,
+                          drawn if second == lit_second else blank)
+            rc, so, _ = run(out, '--mode', 'virtio')
+            check('only the %ds frame is lit -> %s' % (lit_second, expected),
+                  rc == code and verdict_of(so) == expected
+                  and 'fb-120s.png lit=' in so and '-> fb-2280s.png lit=' in so, so)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(blank,))
+        write_png(os.path.join(out, 'fb-finals.png'), PANEL_W, PANEL_H, drawn)
+        rc, so, _ = run(out)
+        check('one timed frame plus an untimed image -> unknown',
+              rc == 3 and verdict_of(so) == 'unknown', so)
+
     # --- the fail-closed half ---------------------------------------------
     with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, record=False)
