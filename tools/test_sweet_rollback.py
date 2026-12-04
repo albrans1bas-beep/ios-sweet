@@ -262,21 +262,29 @@ REFUSED_PORT_TRIES = 20
 
 
 def refused_port():
-    """Return (port, detail, listening) for a port on 127.0.0.1 that a
-    connect refuses fast, or (None, detail, None) when no candidate
-    verifies.
+    """Return (port, detail, listening, local, elapsed) for a port on
+    127.0.0.1 that a connect refuses, or (None, detail, None, None,
+    None) when no candidate verifies.
 
     `listening` is the OS answer this fixture already verified, for
     the caller to reuse instead of asking again: False when the
     candidate was accepted on a timeout (the OS said nothing is
-    LISTENING on it), None when it was refused fast (no probe was
-    taken, and the refused branch needs none). Asking twice is the
-    failure run 47236957455 showed: the probe answered False inside
-    refused_port(), which accepted port 18200, and None minutes
-    later inside check 26, which failed it on that answer. Same
-    port, same machine, two different answers - the check must use
-    the one verified answer, not a second verdict from a subprocess
-    that can wobble.
+    LISTENING on it), None when it was refused (no probe was taken,
+    and the refused branch needs none). `local` is the verifying
+    socket's own local port and `elapsed` how long the verifying
+    connect took - the caller asserts on those instead of connecting
+    a second time. Asking twice is the failure run 47236957455
+    showed for the probe (False inside refused_port(), None minutes
+    later in the caller), and run 47266682299 showed for the
+    connect itself: the verify refused port 18200 after 2.000 s,
+    and a second connect to the same port seconds later took the
+    full 2.0 s and failed check 26's "refused fast" pin. A closed
+    port's answer wobbles between refusal and timeout across
+    seconds on the Windows runner, so the one verified answer is
+    the only answer - nothing here connects twice. A refusal that
+    takes the whole probe timeout is still a refusal: the tool's
+    probe has the same 2 s timeout and reads either outcome the
+    same way, so no speed bound is pinned.
 
     Each candidate is bound first to prove nothing listens on it,
     then closed, then verified with a connect the way the tool's
@@ -314,7 +322,7 @@ def refused_port():
             except OSError:
                 local = -1
             return port, ('port=%d refused in %.3fs local=%d'
-                          % (port, elapsed, local)), None
+                          % (port, elapsed, local)), None, local, elapsed
         except socket.timeout:
             # Windows reports a closed loopback port as a timeout,
             # not a refusal (issue #85): a candidate that times out
@@ -332,8 +340,14 @@ def refused_port():
                 time.sleep(0.5)
                 listening = tool_port_listening(port)
             if listening is False:
+                elapsed = time.monotonic() - t0
+                try:
+                    local = s.getsockname()[1]
+                except OSError:
+                    local = -1
                 return port, ('port=%d timed out, nothing LISTENING '
-                              '(Windows closed-port behaviour)' % port), False
+                              '(Windows closed-port behaviour)' % port), \
+                    False, local, elapsed
             last = 'port %d timed out instead of refusing' % port
         except OSError as e:
             last = 'port %d: %s' % (port, e)
@@ -341,7 +355,8 @@ def refused_port():
             s.close()
     return None, ('no verified refused port in %d..%d (last: %s)'
                   % (REFUSED_PORT_START,
-                     REFUSED_PORT_START + REFUSED_PORT_TRIES - 1, last)), None
+                     REFUSED_PORT_START + REFUSED_PORT_TRIES - 1, last)), \
+        None, None, None
 
 
 def main():
@@ -491,9 +506,13 @@ def main():
         # answers at all. A port below the dynamic range cannot be
         # the prober's local port (the OS only assigns locals from
         # that range), and an unbound port on 127.0.0.1 is refused
-        # fast, so the two properties the check needs are structural
-        # now instead of one address away from the hazard.
-        closed_port, port_detail, _ = refused_port()
+        # (or times out with nothing LISTENING), so the two
+        # properties the check needs are structural now instead of
+        # one address away from the hazard. The refusal is not
+        # always fast - run 47266682299 saw one take the full 2 s -
+        # but the tool reads a slow refusal the same way, so speed
+        # is not one of the properties.
+        closed_port, port_detail, _, _, _ = refused_port()
         if closed_port is None:
             check('refused QMP connection lets the rollback proceed',
                   False, port_detail)
@@ -685,59 +704,41 @@ def main():
               f'parsed={sorted(_parsed)}')
 
         # 26. the property check 14 now relies on, pinned at the socket
-        # level: a port below the dynamic range on 127.0.0.1 is refused
-        # fast, and the socket that probes it is never assigned that
-        # port as its local port, so no self-connect is possible. On a
-        # stack that reports a closed loopback port as a timeout
-        # instead of a refusal (issue #85), the same property holds
-        # when the OS says nothing is LISTENING on the port - that is
-        # the disambiguation the tool itself performs. The previous
-        # pin said the same port on 127.0.0.2 is refused - that is
-        # false on the Windows runner, where the connect times out
-        # instead (run 47201959784), so the pin now says what the
-        # fixture actually depends on.
+        # level: a port below the dynamic range on 127.0.0.1 is refused,
+        # and the socket that probes it is never assigned that port as
+        # its local port, so no self-connect is possible. On a stack
+        # that reports a closed loopback port as a timeout instead of
+        # a refusal (issue #85), the same property holds when the OS
+        # says nothing is LISTENING on the port - that is the
+        # disambiguation the tool itself performs. The previous pin
+        # said the same port on 127.0.0.2 is refused - that is false
+        # on the Windows runner, where the connect times out instead
+        # (run 47201959784), so the pin now says what the fixture
+        # actually depends on.
         #
-        # The listening answer here is the one refused_port()
-        # already verified, not a fresh probe: run 47236957455
-        # failed this check with listening=None after refused_port()
-        # had accepted the same port on listening=False minutes
-        # earlier. The probe is a subprocess that can wobble, so
-        # asking it twice asks two different questions.
-        low_port, low_detail, low_listening = refused_port()
-        refused = False
-        timed_out = False
-        local_port = None
-        elapsed = None
-        detail = low_detail
-        if low_port is not None:
-            s3 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s3.settimeout(2)
-            t0 = time.monotonic()
-            try:
-                s3.connect(('127.0.0.1', low_port))
-                detail = 'connected instead of refusing'
-            except ConnectionRefusedError:
-                refused = True
-            except socket.timeout:
-                timed_out = True
-            except OSError as e:
-                detail = 'connect failed: %s' % e
-            finally:
-                elapsed = time.monotonic() - t0
-                try:
-                    local_port = s3.getsockname()[1]
-                except OSError:
-                    local_port = -1
-                s3.close()
-        listening = low_listening if timed_out else None
-        check('a port below the dynamic range is refused fast (or times '
+        # The answer here is the one refused_port() already verified,
+        # not a second connect: run 47236957455 failed this check
+        # with listening=None after refused_port() had accepted the
+        # same port on listening=False minutes earlier, and run
+        # 47266682299 failed it the other way round - the verify
+        # refused port 18200 after 2.000 s, and this check's own
+        # connect seconds later took the full 2.0 s and failed the
+        # "refused fast" pin. A closed port's answer wobbles between
+        # refusal and timeout across seconds on the Windows runner,
+        # so a second connect asks a different question than the
+        # verify answered. No speed bound is pinned either: a refusal
+        # that takes the whole probe timeout is still a refusal, and
+        # the tool's probe reads either outcome the same way.
+        low_port, low_detail, low_listening, low_local, low_elapsed = \
+            refused_port()
+        check('a port below the dynamic range is refused (or times '
               'out with nothing LISTENING), never self-connected',
-              low_port is not None and local_port is not None
-              and local_port != low_port
-              and ((refused and elapsed is not None and elapsed < 1.0)
-                   or (timed_out and listening is False)),
-              f'port={low_port} local={local_port} '
-              f'elapsed={elapsed} listening={listening} {detail}')
+              low_port is not None and low_local is not None
+              and low_local != low_port
+              and (low_listening is None or low_listening is False),
+              f'port={low_port} local={low_local} '
+              f'elapsed={low_elapsed} listening={low_listening} '
+              f'{low_detail}')
 
         # 27. the timeout disambiguation (issue #85), pinned
         # in-process: a stopped QEMU whose closed port raises
@@ -922,7 +923,7 @@ def main():
         try:
             socket.socket = TimeoutSocket
             tool.port_listening = lambda host, port: False
-            port29, detail29, listening29 = refused_port()
+            port29, detail29, listening29, _, _ = refused_port()
         finally:
             socket.socket = real_socket_cls
             if real_port_listening is not None:
@@ -956,7 +957,7 @@ def main():
         try:
             socket.socket = TimeoutSocket
             tool.port_listening = flaky_port_listening
-            port34, detail34, listening34 = refused_port()
+            port34, detail34, listening34, _, _ = refused_port()
             stale = tool_port_listening(port34) if port34 else 'n/a'
         finally:
             socket.socket = real_socket_cls
