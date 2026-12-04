@@ -443,6 +443,8 @@ jobs:
         run: python3 tools/test_sweet_m0_gate.py
       - name: QEMU cmdline tests (2 checks, real QEMU, no guest)
         run: python3 tools/test_qemu_cmdline.py
+      - name: Framebuffer stride tests (8 checks, synthetic rings, no guest)
+        run: python3 tools/test_sweet_fb_stride.py
       - name: Installer script tests (51 checks, compiles under ISCC when present, no guest)
         run: python3 tools/test_sweet_packaging.py
       - name: Licence staging tests (28 checks, fake sources, no guest)

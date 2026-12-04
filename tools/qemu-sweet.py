@@ -46,7 +46,7 @@ and moves the closed file to qemu.log.1, so one forgotten -d flag can
 never cost 15 GB again (issue #7). The cap is best-effort: a failed
 rotation warns once and is not retried, and the run continues.
 """
-import argparse, importlib.util, json, os, platform, shlex, shutil, socket, struct, subprocess, sys, time, zlib
+import argparse, importlib.util, json, os, platform, re, shlex, shutil, socket, struct, subprocess, sys, time, zlib
 
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
@@ -85,10 +85,11 @@ def stub(ba_pa, entry_pa):
     return struct.pack('<4I2Q', 0x58000080, 0x580000a1, 0xd61f0020, 0xd503201f, ba_pa, entry_pa)
 
 
-def write_png(path, raw):
+def write_png(path, raw, stride=None):
+    stride = FB_STRIDE if stride is None else stride
     rows = []
     for y in range(FB_H):
-        line = raw[y * FB_STRIDE:(y + 1) * FB_STRIDE]
+        line = raw[y * stride:y * stride + FB_W * 4]
         rgb = bytearray(FB_W * 3)	# a8r8g8b8 little endian = B G R A in memory
         rgb[0::3], rgb[1::3], rgb[2::3] = line[2::4], line[1::4], line[0::4]
         rows.append(b'\0' + bytes(rgb))
@@ -96,6 +97,45 @@ def write_png(path, raw):
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', FB_W, FB_H, 8, 2, 0, 0, 0))
     png += chunk(b'IDAT', zlib.compress(b''.join(rows), 6)) + chunk(b'IEND', b'')
     open(path, 'wb').write(png)
+
+
+def ring_text(ring, total):
+    """Reconstruct the kernel log text from pmemsave bytes (sweetlog-extract)."""
+    if not ring or len(total) < 8:
+        return ''
+    n = struct.unpack('<Q', total[:8])[0]
+    span = min(n, len(ring))
+    start = (n - span) % len(ring)
+    data = ring[start:start + span]
+    if len(data) < span:
+        data += ring[:span - len(data)]
+    return data.decode('utf-8', 'replace')
+
+
+def fb_stride(outdir, tag=''):
+    """Row stride of the surface the guest is presenting now.
+
+    The boot surface starts at FB_W*4 (4500), but after `SWEET FB: display on`
+    backboardd swaps to surfaces whose log line reports `bpr 4608` - a
+    padded row. Decoding those with 4500 shifts every row and reads a
+    black panel even though the guest drew (issue #69, rootfs run 101:
+    SpringBoard ran, the ring had six swaps with bpr 4608, and fb.png was
+    0.55 % lit). The ring is pmemsaved next to every framebuffer, so read
+    the last bpr it reports; fall back to the boot stride when there is
+    no swap yet. The range check refuses a nonsense value from a torn ring.
+    """
+    try:
+        ring = open(f'{outdir}/sweet_log_ring{tag}.bin', 'rb').read()
+        total = open(f'{outdir}/sweet_log_total{tag}.bin', 'rb').read()
+    except OSError:
+        return FB_STRIDE
+    swaps = re.findall(r'SWEET FB: swap \d+ layer \d+ surface \d+ '
+                       r'\d+x\d+ fmt 0x[0-9a-fA-F]+ bpr (\d+)',
+                       ring_text(ring, total))
+    if not swaps:
+        return FB_STRIDE
+    stride = int(swaps[-1])
+    return stride if FB_W * 4 <= stride <= FB_W * 8 else FB_STRIDE
 
 
 def payload_data(payload, va, size):
@@ -109,8 +149,9 @@ def payload_data(payload, va, size):
     raise ValueError(f'VA {va:#x}+{size:#x} not in initialized payload segments')
 
 
-def decode_screen(raw, font):
+def decode_screen(raw, font, stride=None):
     """Exact glyph matching for pe_serial.c's 2x, white-on-black fbcon."""
+    stride = FB_STRIDE if stride is None else stride
     glyphs = {font[c * 16:(c + 1) * 16]: chr(c) for c in range(32, 127)}
     rows, unknown = [], 0
     for row in range(FB_H // 32):
@@ -118,7 +159,7 @@ def decode_screen(raw, font):
         for col in range(FB_W // 16):
             glyph = bytearray(16)
             for y in range(16):
-                offset = (row * 32 + y * 2) * FB_STRIDE + col * 16 * 4
+                offset = (row * 32 + y * 2) * stride + col * 16 * 4
                 for x in range(8):
                     if raw[offset + x * 8:offset + x * 8 + 4] == b'\xff' * 4:
                         glyph[y] |= 1 << x
@@ -950,21 +991,30 @@ def main():
             buf = f'{out}/fb-snap.raw'
             # Dump the kernel log ring with every snapshot: a run that is killed
             # (server restart, crash) then still leaves a readable boot log.
-            saves = [(FB_BASE, FB_STRIDE * FB_H, buf)]
-            saves += [(va + phys_base - virt_base, size, f'{out}/{name}-{int(next_snap):03d}s.bin')
+            # Read far enough for a padded row (bpr 4608 for a 1125 panel),
+            # then decode with the bpr the guest last reported (#69).
+            ring_tag = f'-{int(next_snap):03d}s'
+            stride_max = max(FB_STRIDE, ((FB_W + 15) // 16) * 16 * 4)
+            saves = [(FB_BASE, stride_max * FB_H, buf)]
+            saves += [(va + phys_base - virt_base, size,
+                       f'{out}/{name}{ring_tag}.bin')
                       for name, va, size in dumps]
             try:
                 qmp(mon, 'stop', pmemsaves=saves)
                 qmp(mon, 'cont')
-                write_png(f'{out}/fb-{int(next_snap):03d}s.png', open(buf, 'rb').read())
-                print(f'snapshot fb-{int(next_snap):03d}s.png', file=sys.stderr)
+                stride = fb_stride(out, ring_tag)
+                write_png(f'{out}/fb-{int(next_snap):03d}s.png',
+                          open(buf, 'rb').read(), stride)
+                print(f'snapshot fb-{int(next_snap):03d}s.png '
+                      f'(stride {stride})', file=sys.stderr)
                 os.unlink(buf)
             except OSError as e:
                 print(f'snapshot failed: {e}', file=sys.stderr)
             next_snap += a.snap_every
     result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
     if p.poll() is None:
-        saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
+        stride_max = max(FB_STRIDE, ((FB_W + 15) // 16) * 16 * 4)
+        saves = [(FB_BASE, stride_max * FB_H, f'{out}/fb.raw')]
         saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
                   for name, va, size in dumps]
         _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
@@ -972,10 +1022,11 @@ def main():
         p.kill()
         p.wait()
         raw = open(f'{out}/fb.raw', 'rb').read()
-        write_png(f'{out}/fb.png', raw)
-        result = {'status': 'not_decoded'}
+        stride = fb_stride(out)
+        write_png(f'{out}/fb.png', raw, stride)
+        result = {'status': 'not_decoded', 'fb_stride': stride}
         if font is not None:
-            screen, unknown = decode_screen(raw, font)
+            screen, unknown = decode_screen(raw, font, stride)
             open(f'{out}/fb.txt', 'w').write(screen)
             result = screen_result(screen, unknown)
         os.unlink(f'{out}/fb.raw')
