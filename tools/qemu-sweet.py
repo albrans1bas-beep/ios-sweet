@@ -700,10 +700,11 @@ def main():
         # and the shutdown dump -- failed to resolve. mon.txt below is
         # the canonical endpoint consumers already read.
         mon = f'127.0.0.1;{mon_port}'
+        sock_path = None
     else:
         mon_arg = f'unix:{mon},server,nowait'
-    sock_path = mon.split(';')[0]
-    if os.path.exists(sock_path):
+        sock_path = mon
+    if sock_path and os.path.exists(sock_path):
         os.unlink(sock_path)
     # Host-side tools attach through this file.  Write the CANONICAL endpoint,
     # never QEMU's chardev argument: 'unix:/path,server,nowait' would make
