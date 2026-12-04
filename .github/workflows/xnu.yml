@@ -187,12 +187,12 @@ jobs:
             gh release create kernel-latest --prerelease --title kernel-latest \
               --notes "Rolling SWEET kernel build (xnu.yml); not a product release."
           find out -maxdepth 1 -type f -print
-          # sweetbridge is only here when its build step succeeded (it is
+          # Each guest helper is only here when its build step succeeded (it is
           # report-only); the [ -f ] guard skips it otherwise. It sits
           # before SHA256SUMS on purpose: the loop's exit status is the
           # last iteration's, and SHA256SUMS always exists, so a missing
           # helper cannot fail this step.
-          for f in out/kernel.*.sweet out/sweetbridge out/SHA256SUMS; do
+          for f in out/kernel.*.sweet out/sweetbridge out/sweet-vnet-up out/SHA256SUMS; do
             [ -f "$f" ] && gh release upload kernel-latest "$f" --clobber
           done
 
