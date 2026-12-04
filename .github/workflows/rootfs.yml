@@ -488,6 +488,8 @@ jobs:
 
       - name: QEMU smoke test
         if: ${{ !inputs.skip_smoke }}
+        env:
+          SMOKE_SECS: ${{ inputs.secs }}
         run: |
           # sweetpanel= must match the ADT built just above (mkadt.py
           # --qemu defaults to 1125x2436) and the launcher --panel
@@ -527,6 +529,7 @@ jobs:
           # savevm needs qcow2 (a raw disk cannot hold an internal
           # snapshot), and the base image stays pristine for the gate
           # job, which downloads it as the overlay's backing file.
+          smoke_start=$SECONDS
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
@@ -544,10 +547,9 @@ jobs:
           [ -e qemu-out/qemu.log ] || : > qemu-out/qemu.log
           python3 tools/sweet-log-growth.py --log qemu-out/qemu.log             --interval 60 --samples 90 --max-mb 64             --jsonl qemu-out/log-growth.jsonl > qemu-out/log-growth.log 2>&1 &
           echo $! > qemu-out/growth.pid
-          # On a full-length run, drive the UI once it should be interactive:
-          # unlock, tap the first home-screen icon, then assert the app exec'd
-          # (the launch used to die in xpcproxy).
-          if [ "${{ inputs.secs }}" -ge 2400 ]; then
+          # Both the full UI drive and the shorter virtio drive need the monitor.
+          MON=""
+          if [ "$SMOKE_SECS" -ge 2400 ] || [ "${{ inputs.net }}" = virtio ]; then
             for i in $(seq 1 60); do
               grep -qE '^(tcp:127|unix:)' qemu-out/mon.txt 2>/dev/null && break
               sleep 2
@@ -576,6 +578,16 @@ jobs:
             else
             echo "mon.txt had no endpoint: $(cat qemu-out/mon.txt 2>/dev/null | head -1)"
             fi
+          fi
+
+          drive_safari() {
+            timeout 15s python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || echo "Safari drive: Home gesture failed"
+            sleep 5
+            timeout 15s python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 432 2210 || echo "Safari drive: dock tap failed"
+            sleep 25
+          }
+
+          if [ "$SMOKE_SECS" -ge 2400 ]; then
             # Wait for the guest instead of scheduling two passes (issue #1,
             # item 3 of #30). Run 46942612833 read 0.8 % lit at both fixed
             # fractions (33.75 and 41.4 min) -- the guest was still on the Apple
@@ -614,10 +626,7 @@ jobs:
               # and tap the dock's second slot (Safari) before the
               # acceptance step reads the ring/frames.
               if [ "${{ inputs.net }}" = "virtio" ]; then
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
-                sleep 5
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 432 2210 || true
-                sleep 25
+                drive_safari
               fi
             fi
             # #1: a probe that could not see the screen is a different
@@ -638,6 +647,22 @@ jobs:
             if [ -n "$MON" ]; then
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
+            fi
+          elif [ "${{ inputs.net }}" = virtio ] && [ -n "$MON" ]; then
+            # Budget from launch, including monitor setup. Reserve 60s for
+            # the gestures and settle time, plus 5s of scheduling margin.
+            budget=$((10#$SMOKE_SECS - (SECONDS - smoke_start) - 65))
+            if (( budget > 0 )); then
+              timeout "${budget}s" bash tools/sweet-wait-guest.sh --mon "$MON" --outdir qemu-out \
+                --deadline "$budget" --start "$((budget / 3))" --poll 60 ||
+                echo "Safari drive: home screen unconfirmed; attempting the dock tap anyway"
+              if kill -0 "$QPID" 2>/dev/null; then
+                drive_safari
+              else
+                echo "Safari drive skipped: QEMU exited before input"
+              fi
+            else
+              echo "Safari drive skipped: insufficient smoke time after monitor setup"
             fi
           fi
           # W8 rung 2, checklist item 5: probe the guest bridge while
