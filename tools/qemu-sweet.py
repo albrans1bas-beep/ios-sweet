@@ -50,6 +50,12 @@ import argparse, importlib.util, json, os, platform, re, shlex, shutil, socket, 
 
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
+# Widest row fb_stride() will ever accept (its range check caps at FB_W*8).
+# A pmemsave must read this many bytes per row: the guest aligns rows to
+# 256 bytes (4500 -> 4608 for a 1125 panel), and a save sized for a
+# narrower stride leaves the last rows short and write_png dies on them
+# (issue #69, rootfs run 47319157477).
+FB_STRIDE_MAX = FB_W * 8
 PAGE = 0x4000
 STUB_PA = 0x40200000	# above the dtb QEMU places at RAM base
 BOOT_LINE_LENGTH = 608
@@ -761,10 +767,11 @@ def main():
         # real size, the settings file only asks for at least this much.
         ram_gib = max(ram_gib, settings['ram_gib'])
     qemu = find_qemu()
-    global FB_W, FB_H, FB_STRIDE
+    global FB_W, FB_H, FB_STRIDE, FB_STRIDE_MAX
     if a.panel:
         _w, _h = a.panel.lower().split('x')
         FB_W, FB_H, FB_STRIDE = int(_w), int(_h), int(_w) * 4
+        FB_STRIDE_MAX = int(_w) * 8
         print(f'panel {FB_W}x{FB_H} stride {FB_STRIDE}', flush=True)
     if a.display == 'gtk':
         # QEMU rescales the panel itself (zoom-to-fit): no per-frame copy
@@ -991,11 +998,12 @@ def main():
             buf = f'{out}/fb-snap.raw'
             # Dump the kernel log ring with every snapshot: a run that is killed
             # (server restart, crash) then still leaves a readable boot log.
-            # Read far enough for a padded row (bpr 4608 for a 1125 panel),
-            # then decode with the bpr the guest last reported (#69).
+            # Read far enough for the widest row fb_stride() can return
+            # (FB_STRIDE_MAX = FB_W*8: the guest aligns rows to 256 bytes,
+            # 4500 -> 4608 for a 1125 panel), then decode with the bpr the
+            # guest last reported (#69).
             ring_tag = f'-{int(next_snap):03d}s'
-            stride_max = max(FB_STRIDE, ((FB_W + 15) // 16) * 16 * 4)
-            saves = [(FB_BASE, stride_max * FB_H, buf)]
+            saves = [(FB_BASE, FB_STRIDE_MAX * FB_H, buf)]
             saves += [(va + phys_base - virt_base, size,
                        f'{out}/{name}{ring_tag}.bin')
                       for name, va, size in dumps]
@@ -1013,8 +1021,7 @@ def main():
             next_snap += a.snap_every
     result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
     if p.poll() is None:
-        stride_max = max(FB_STRIDE, ((FB_W + 15) // 16) * 16 * 4)
-        saves = [(FB_BASE, stride_max * FB_H, f'{out}/fb.raw')]
+        saves = [(FB_BASE, FB_STRIDE_MAX * FB_H, f'{out}/fb.raw')]
         saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
                   for name, va, size in dumps]
         _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
