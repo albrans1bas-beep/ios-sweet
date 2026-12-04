@@ -36,8 +36,12 @@ checks pin the rules that matter:
     before the tool ever sees the port, and accepts a candidate
     that times out when the OS says nothing is LISTENING on it -
     that is the same closed-port behaviour the tool disambiguates,
-    so the fixture verifies what the tool depends on. Three
-    fixtures failed before this one, each in a different way:
+    so the fixture verifies what the tool depends on. The verified
+    listening answer travels with the port: the check reuses it
+    instead of asking the OS twice, because run 47236957455 showed
+    the probe answering False once and None minutes later for the
+    same port. Three fixtures failed before this one, each in a
+    different way:
     bind-then-close on 127.0.0.1 (self-connect), holding the port
     bound (the connect times out on Windows), and 127.0.0.2 (not
     a loopback the Windows runner answers - the connect times out
@@ -254,8 +258,21 @@ REFUSED_PORT_TRIES = 20
 
 
 def refused_port():
-    """Return (port, detail) for a port on 127.0.0.1 that a connect
-    refuses fast, or (None, detail) when no candidate verifies.
+    """Return (port, detail, listening) for a port on 127.0.0.1 that a
+    connect refuses fast, or (None, detail, None) when no candidate
+    verifies.
+
+    `listening` is the OS answer this fixture already verified, for
+    the caller to reuse instead of asking again: False when the
+    candidate was accepted on a timeout (the OS said nothing is
+    LISTENING on it), None when it was refused fast (no probe was
+    taken, and the refused branch needs none). Asking twice is the
+    failure run 47236957455 showed: the probe answered False inside
+    refused_port(), which accepted port 18200, and None minutes
+    later inside check 26, which failed it on that answer. Same
+    port, same machine, two different answers - the check must use
+    the one verified answer, not a second verdict from a subprocess
+    that can wobble.
 
     Each candidate is bound first to prove nothing listens on it,
     then closed, then verified with a connect the way the tool's
@@ -293,7 +310,7 @@ def refused_port():
             except OSError:
                 local = -1
             return port, ('port=%d refused in %.3fs local=%d'
-                          % (port, elapsed, local))
+                          % (port, elapsed, local)), None
         except socket.timeout:
             # Windows reports a closed loopback port as a timeout,
             # not a refusal (issue #85): a candidate that times out
@@ -301,9 +318,18 @@ def refused_port():
             # on it - the tool's probe sees the same timeout and
             # disambiguates the same way, so the fixture verifies
             # what the tool depends on. Anything else is skipped.
-            if tool_port_listening(port) is False:
+            # The probe itself can wobble (one None between two
+            # False answers, run 47236957455), so a None gets one
+            # retry after a short pause before the candidate is
+            # skipped - a single failed netstat must not burn a
+            # port the OS has already said is empty.
+            listening = tool_port_listening(port)
+            if listening is None:
+                time.sleep(0.5)
+                listening = tool_port_listening(port)
+            if listening is False:
                 return port, ('port=%d timed out, nothing LISTENING '
-                              '(Windows closed-port behaviour)' % port)
+                              '(Windows closed-port behaviour)' % port), False
             last = 'port %d timed out instead of refusing' % port
         except OSError as e:
             last = 'port %d: %s' % (port, e)
@@ -311,7 +337,7 @@ def refused_port():
             s.close()
     return None, ('no verified refused port in %d..%d (last: %s)'
                   % (REFUSED_PORT_START,
-                     REFUSED_PORT_START + REFUSED_PORT_TRIES - 1, last))
+                     REFUSED_PORT_START + REFUSED_PORT_TRIES - 1, last)), None
 
 
 def main():
@@ -463,7 +489,7 @@ def main():
         # that range), and an unbound port on 127.0.0.1 is refused
         # fast, so the two properties the check needs are structural
         # now instead of one address away from the hazard.
-        closed_port, port_detail = refused_port()
+        closed_port, port_detail, _ = refused_port()
         if closed_port is None:
             check('refused QMP connection lets the rollback proceed',
                   False, port_detail)
@@ -626,7 +652,14 @@ def main():
         # false on the Windows runner, where the connect times out
         # instead (run 47201959784), so the pin now says what the
         # fixture actually depends on.
-        low_port, low_detail = refused_port()
+        #
+        # The listening answer here is the one refused_port()
+        # already verified, not a fresh probe: run 47236957455
+        # failed this check with listening=None after refused_port()
+        # had accepted the same port on listening=False minutes
+        # earlier. The probe is a subprocess that can wobble, so
+        # asking it twice asks two different questions.
+        low_port, low_detail, low_listening = refused_port()
         refused = False
         timed_out = False
         local_port = None
@@ -652,8 +685,7 @@ def main():
                 except OSError:
                     local_port = -1
                 s3.close()
-        listening = (tool_port_listening(low_port)
-                     if timed_out and low_port is not None else None)
+        listening = low_listening if timed_out else None
         check('a port below the dynamic range is refused fast (or times '
               'out with nothing LISTENING), never self-connected',
               low_port is not None and local_port is not None
@@ -819,7 +851,7 @@ def main():
         try:
             socket.socket = TimeoutSocket
             tool.port_listening = lambda host, port: False
-            port29, detail29 = refused_port()
+            port29, detail29, listening29 = refused_port()
         finally:
             socket.socket = real_socket_cls
             if real_port_listening is not None:
@@ -829,8 +861,44 @@ def main():
         check('refused_port accepts a port that times out with nothing '
               'LISTENING',
               port29 is not None and 18200 <= port29 < 18220
-              and 'nothing LISTENING' in detail29,
-              f'port={port29} detail={detail29}')
+              and 'nothing LISTENING' in detail29
+              and listening29 is False,
+              f'port={port29} detail={detail29} '
+              f'listening={listening29}')
+
+        # 34. the verified answer survives the probe going stale
+        # (issue #85, run 47236957455): refused_port() hands check 26
+        # the listening answer it verified, so the check must not
+        # re-ask. Pinned by making every connect time out while the
+        # probe answers False once and then None - the exact wobble
+        # that failed check 26. The returned answer must stay
+        # False even after a fresh probe says it cannot tell.
+        tool = load_tool_module()
+        real_socket_cls = socket.socket
+        real_port_listening = getattr(tool, 'port_listening', None)
+        probe_calls = []
+
+        def flaky_port_listening(host, port):
+            probe_calls.append(port)
+            return False if len(probe_calls) == 1 else None
+
+        try:
+            socket.socket = TimeoutSocket
+            tool.port_listening = flaky_port_listening
+            port34, detail34, listening34 = refused_port()
+            stale = tool_port_listening(port34) if port34 else 'n/a'
+        finally:
+            socket.socket = real_socket_cls
+            if real_port_listening is not None:
+                tool.port_listening = real_port_listening
+            elif hasattr(tool, 'port_listening'):
+                del tool.port_listening
+        check('refused_port hands back a listening answer that survives '
+              'the probe going stale',
+              port34 is not None and listening34 is False
+              and stale is None,
+              f'port={port34} detail={detail34} '
+              f'listening={listening34} stale={stale}')
     finally:
         fake.cleanup()
 
