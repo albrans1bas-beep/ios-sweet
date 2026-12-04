@@ -694,7 +694,12 @@ def main():
         mon_port = probe.getsockname()[1]
         probe.close()
         mon_arg = f'tcp:127.0.0.1:{mon_port},server,nowait'
-        mon = f'{mon};{mon_port}'
+        # qmp_session() reads this as the 'host;port' TCP form. Keeping
+        # the outdir path in front (the old spelling) made the host a
+        # filesystem path, so every QMP call -- including log rotation
+        # and the shutdown dump -- failed to resolve. mon.txt below is
+        # the canonical endpoint consumers already read.
+        mon = f'127.0.0.1;{mon_port}'
     else:
         mon_arg = f'unix:{mon},server,nowait'
     sock_path = mon.split(';')[0]

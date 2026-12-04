@@ -14,15 +14,16 @@ backend — rootfs run 46870937857 died in the smoke test with
 chardev; only the endpoint sweetctl connects to (`tcp:127.0.0.1:PORT` in
 bridge.txt) is spelled `tcp:`.
 
-The fake QEMU is a shebang script, which Windows cannot execute through
-the launcher's native CreateProcess (WinError 193) — the same harness
-limitation test_qemu_settings.py probes for (issue #9). The stub half
-(checks 2-14, 17, 22, 23) is probed first and skipped with a SKIP line
-where the fake cannot start; the build_image check and the rotate_log
-stub checks still run everywhere, and the suite stays green on the
-Windows sweep instead of dying on the missing argv.jsonl. The probe is
-pinned by two checks of its own, so a probe that cannot fail cannot
-ship.
+The fake QEMU is written as a Python script; on Windows a sibling
+`qemu-system-aarch64.cmd` invokes the interpreter, because the launcher's
+native CreateProcess cannot start a shebang script (WinError 193) — the
+same harness limitation test_qemu_settings.py probes for (issue #9). The
+wrapper keeps the script's name, so the recorded argv[0] still ends in
+qemu-system-aarch64 and every check reads the same on both hosts. The
+stub half (checks 2-14, 17, 22, 23) is probed first and skipped with a
+SKIP line only where neither form can start; the build_image check and
+the rotate_log stub checks run everywhere. The probe is pinned by two
+checks of its own, so a probe that cannot fail cannot ship.
 
 Checks:
  1. build_image accepts a minimal fake SWEETXNU payload;
@@ -32,8 +33,9 @@ Checks:
  4. bridge.txt holds `tcp:127.0.0.1:PORT` and the port matches the chardev;
  5. the virtserialport device names chardev=sweetbridge, org.sweet.bridge;
  6. without --bridge there is no sweetbridge chardev/device and no bridge.txt;
- 7. the monitor is a unix: QMP socket on Linux and mon.txt holds the bare
-    unix path, not the QMP argument;
+ 7. the monitor is a unix: QMP socket on POSIX and a TCP loopback socket on
+    Windows; either way mon.txt holds the canonical endpoint, not the QMP
+    argument with ,server,nowait glued on;
  8. --tb-size 4096 on x86-64 becomes `-accel tcg,tb-size=2048` (QEMU 11.1.3
     clamps the code-gen buffer to 2 GiB; docs/TCG-TUNING.md section 3);
  9. --tb-size 1024 stays 1024;
@@ -87,6 +89,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'qemu-sweet.py')
+IS_WINDOWS = os.name == 'nt'
 
 results = []
 
@@ -133,13 +136,38 @@ class FakeQemu:
         self.bindir = os.path.join(tmp, 'bin')
         os.makedirs(self.bindir, exist_ok=True)
         self.log = os.path.join(tmp, 'argv.jsonl')
-        path = os.path.join(self.bindir, 'qemu-system-aarch64')
-        with open(path, 'w') as fh:
-            fh.write(FAKE_QEMU)
-        os.chmod(path, 0o755)
+        self.script = os.path.join(self.bindir, 'qemu-system-aarch64')
+        self._install(FAKE_QEMU)
         self.env = dict(os.environ)
+        # The fake must win over a real installation on the developer's
+        # host: QEMU_SYSTEM_AARCH64 bypasses PATH in find_qemu().
+        self.env.pop('QEMU_SYSTEM_AARCH64', None)
         self.env['PATH'] = self.bindir + os.pathsep + self.env.get('PATH', '')
         self.env['FAKE_QEMU_ARGV_LOG'] = self.log
+
+    def _install(self, source):
+        """Write the fake's source and make it runnable on this host.
+
+        Windows cannot start a shebang script through CreateProcess, so a
+        .cmd wrapper calls the interpreter on the same script. `self.exe`
+        is what find_qemu() discovers through PATH.
+        """
+        with open(self.script, 'w', encoding='utf-8') as fh:
+            fh.write(source)
+        if IS_WINDOWS:
+            wrapper = self.script + '.cmd'
+            # Keep the batch file ASCII-only: cmd.exe parses it in the OEM
+            # code page, so a literal accented path would arrive mangled.
+            # %~dp0 expands the wrapper's own directory at run time, after
+            # the code page has done its work, so an accented outdir (the
+            # issue #73 check) still reaches the interpreter intact.
+            with open(wrapper, 'w', encoding='ascii', newline='') as fh:
+                fh.write(f'@echo off\r\n"{sys.executable}" '
+                         f'"%~dp0qemu-system-aarch64" %*\r\n')
+            self.exe = wrapper
+        else:
+            os.chmod(self.script, 0o755)
+            self.exe = self.script
 
     def argv(self):
         with open(self.log) as fh:
@@ -157,12 +185,11 @@ class FakeQemu:
 def _probe_runs(exe, env):
     """True when the program at exe starts and exits 0 here.
 
-    The probe is how the stub half decides whether to run: the fake
-    QEMU is a shebang script, and on Windows the launcher's native
-    CreateProcess cannot start it at all (WinError 193), so probing
-    once keeps the suite from dying on the missing argv.jsonl for a
-    harness limitation. stdin is closed: a bare interpreter with no
-    script would otherwise wait on it.
+    The probe is how the stub half decides whether to run. The fake is
+    a Python script plus, on Windows, a .cmd wrapper; if neither form
+    can start here, probing once keeps the suite from dying on the
+    missing argv.jsonl for a harness limitation. stdin is closed: a
+    bare interpreter with no script would otherwise wait on it.
     """
     try:
         r = subprocess.run([exe], encoding='utf-8', errors='replace',
@@ -232,10 +259,7 @@ class FakeQemuVersioned(FakeQemu):
 
     def __init__(self, tmp):
         super().__init__(tmp)
-        path = os.path.join(self.bindir, 'qemu-system-aarch64')
-        with open(path, 'w') as fh:
-            fh.write(FAKE_QEMU_VERSIONED)
-        os.chmod(path, 0o755)
+        self._install(FAKE_QEMU_VERSIONED)
 
 
 FAKE_QEMU_SLEEPING = '''#!/usr/bin/env python3
@@ -252,15 +276,28 @@ import json, os, socket, sys, time
 argv = sys.argv[1:]
 log_path = argv[argv.index('-D') + 1]
 qmp_arg = argv[argv.index('-qmp') + 1]
-sock_path = qmp_arg[len('unix:'):].split(',server,nowait')[0]
 cmds_log = os.environ['FAKE_QEMU_CMDS_LOG']
 with open(log_path, 'wb') as fh:
     fh.write(b'Taking exception 5 [IRQ] on CPU 0\\n' * 40000)  # ~1.1 MB
-srv = socket.socket(socket.AF_UNIX)
-srv.bind(sock_path)
+if qmp_arg.startswith('unix:'):
+    # POSIX: unix:/path,server,nowait.
+    sock_path = qmp_arg[len('unix:'):].split(',server,nowait')[0]
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(sock_path)
+else:
+    # Windows: tcp:127.0.0.1:PORT,server,nowait -- be QEMU's server.
+    hostport = qmp_arg[len('tcp:'):].split(',')[0]
+    host, port = hostport.rsplit(':', 1)
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((host, int(port)))
 srv.listen(5)
 srv.settimeout(0.5)
-while True:
+# Safety net: a fake that outlives a crashed launcher also holds the
+# launcher's inherited stdout/stderr pipes, which hangs the test's
+# capture forever. QEMU is killed long before this in a healthy run.
+deadline = time.time() + 60
+while time.time() < deadline:
     try:
         conn, _ = srv.accept()
     except socket.timeout:
@@ -309,10 +346,7 @@ class FakeQemuSleeping(FakeQemu):
     def __init__(self, tmp):
         super().__init__(tmp)
         self.cmds = os.path.join(tmp, 'cmds.log')
-        path = os.path.join(self.bindir, 'qemu-system-aarch64')
-        with open(path, 'w') as fh:
-            fh.write(FAKE_QEMU_SLEEPING)
-        os.chmod(path, 0o755)
+        self._install(FAKE_QEMU_SLEEPING)
         self.env['FAKE_QEMU_CMDS_LOG'] = self.cmds
 
     def commands(self):
@@ -423,9 +457,7 @@ def main():
         check('probe: a missing program is detected as unrunnable',
               not _probe_runs(os.path.join(HERE, 'no-such-program'),
                               dict(os.environ)))
-        qemu_runs = _probe_runs(os.path.join(fake.bindir,
-                                             'qemu-system-aarch64'),
-                                fake.env)
+        qemu_runs = _probe_runs(fake.exe, fake.env)
         # The probe runs the fake once with no arguments, which leaves
         # a one-line recording behind; clear it so the first real run
         # reads only its own argv.
@@ -433,8 +465,7 @@ def main():
             os.unlink(fake.log)
         if not qemu_runs:
             print('SKIP - bridge/chardev/tb-size/net/log-cap checks: the '
-                  'fake QEMU cannot start on this host (shebang script, '
-                  'no native executable)')
+                  'fake QEMU cannot start on this host')
         else:
             r, outdir = run_launcher(tmp, fake, ['--bridge'])
             argv = fake.argv()
@@ -486,8 +517,10 @@ def main():
             check('without --bridge there is no bridge.txt',
                   not os.path.exists(os.path.join(outdir2, 'bridge.txt')))
 
-            # 7: the monitor is a unix: QMP socket on Linux (a -qmp value, not
-            # a -chardev), and mon.txt holds the bare path, not the QMP argument
+            # 7: the monitor is a unix: QMP socket on POSIX and a TCP
+            # loopback socket on Windows (no usable AF_UNIX in those QEMU
+            # builds); either way mon.txt holds the canonical endpoint,
+            # not the QEMU chardev argument with ,server,nowait glued on.
             qmp = [argv[i + 1] for i, a in enumerate(argv)
                    if a == '-qmp' and i + 1 < len(argv)]
             mon_txt = ''
@@ -495,10 +528,20 @@ def main():
                 mon_txt = open(os.path.join(outdir, 'mon.txt')).read().strip()
             except OSError:
                 pass
-            ok = (len(qmp) == 1 and qmp[0] == f'unix:{outdir}/mon.sock,server,nowait'
-                  and mon_txt == f'unix:{outdir}/mon.sock')
-            check('monitor is a unix QMP socket; mon.txt holds the bare path',
-                  ok, f'qmp={qmp!r} mon.txt={mon_txt!r}')
+            if IS_WINDOWS:
+                suffix = ',server,nowait'
+                ok = (len(qmp) == 1 and qmp[0].startswith('tcp:127.0.0.1:')
+                      and qmp[0].endswith(suffix)
+                      and mon_txt == qmp[0][:-len(suffix)])
+                label = ('monitor is a TCP loopback QMP socket on Windows; '
+                         'mon.txt holds the canonical endpoint')
+            else:
+                ok = (len(qmp) == 1
+                      and qmp[0] == f'unix:{outdir}/mon.sock,server,nowait'
+                      and mon_txt == f'unix:{outdir}/mon.sock')
+                label = ('monitor is a unix QMP socket; mon.txt holds the '
+                         'bare path')
+            check(label, ok, f'qmp={qmp!r} mon.txt={mon_txt!r}')
 
             # 8 + 9: tb-size is clamped to 2048 on x86-64, honoured below it
             r3, _ = run_launcher(tmp, fake, ['--tb-size', '4096'], 'out-tb4096')
@@ -644,8 +687,7 @@ def main():
 
         if not qemu_runs:
             print('SKIP - live log-rotation check: the fake QEMU cannot '
-                  'start on this host (shebang script, no native '
-                  'executable)')
+                  'start on this host')
         else:
             # 17: end to end — a live fake QEMU growing qemu.log past 1 MB is
             # rotated once by the launcher loop under --max-log 1
@@ -794,8 +836,7 @@ def main():
 
         if not qemu_runs:
             print('SKIP - CP1252/accented-path diagnostic checks: the '
-                  'fake QEMU cannot start on this host (shebang script, '
-                  'no native executable)')
+                  'fake QEMU cannot start on this host')
         else:
             # 22: the startup diagnostic survives a CP1252 stdout when the
             # version banner holds a CP1252 byte (issue #73) — the old code
