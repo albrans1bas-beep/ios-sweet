@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Tests for the boot_to_home derivation in .github/workflows/rootfs.yml (issue #69).
+
+Run 47326410902 was green while the guest never drew: fb-120s was
+1.2% lit and fb-240s differed from it only because the console-noise
+lines differed, so the old sha-diff derivation recorded
+boot_to_home=120.0 and the gate passed it (2280 -> 120, -94.7% PASS).
+These checks pin the fix: boot_to_home is the first snapshot whose
+lit fraction is inside the 20-45% home band, and a run with no
+in-band snapshot records no boot_to_home at all -- the gate skips a
+missing performance metric, so it can no longer pass on a black
+frame. Snapshots are also ordered by the seconds in their name, not
+lexicographically: fb-1200s sorts before fb-120s as a string, so the
+old code compared against the wrong frame as well.
+
+The derivation lives inline in the workflow, so the test extracts
+the Metric gate python block from rootfs.yml and runs that exact
+code against synthetic fb PNGs in the launcher's own format (8-bit
+RGB, filter 0 per row) -- no guest, no QEMU, no network.
+
+Run: python tools/test_sweet_boot_to_home.py
+Exit status is 0 when every check passes.
+"""
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import textwrap
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORKFLOW = os.path.join(HERE, '..', '.github', 'workflows', 'rootfs.yml')
+
+results = []
+
+
+def check(name, ok, detail=''):
+    results.append((name, ok))
+    print(f'{"PASS" if ok else "FAIL"} - {name}' + (f'  [{detail}]' if detail else ''))
+
+
+def extract_gate_block():
+    """The Metric gate python block, exactly as it ships in rootfs.yml."""
+    text = open(WORKFLOW, encoding='utf-8').read()
+    start = text.index('- name: Metric gate')
+    end = text.index('- name:', start + 1)
+    lines = text[start:end].splitlines()
+    begin = next(i for i, l in enumerate(lines) if l.strip() == "python3 - <<'PY'")
+    close = next(i for i, l in enumerate(lines) if l.strip() == 'PY' and i > begin)
+    body = textwrap.dedent('\n'.join(lines[begin + 1:close]))
+    return body.replace('${{ inputs.secs }}', '1200')
+
+
+def paeth(left, up, upleft):
+    p = left + up - upleft
+    pa, pb, pc = abs(p - left), abs(p - up), abs(p - upleft)
+    return left if (pa <= pb and pa <= pc) else (up if pb <= pc else upleft)
+
+
+def apply_filter(f, raw, prev, channels):
+    """Encode one row with PNG filter f, the inverse of the unfiltering."""
+    out = bytearray(len(raw))
+    for i in range(len(raw)):
+        left = raw[i - channels] if i >= channels else 0
+        up = prev[i]
+        upleft = prev[i - channels] if i >= channels else 0
+        if f == 0:
+            pred = 0
+        elif f == 1:
+            pred = left
+        elif f == 2:
+            pred = up
+        elif f == 3:
+            pred = (left + up) // 2
+        else:
+            pred = paeth(left, up, upleft)
+        out[i] = (raw[i] - pred) & 0xff
+    return bytes(out)
+
+
+def write_frame(path, width, height, white_rows=(), white_spans=(),
+                colour=2, filters=None):
+    """A launcher-format fb PNG: 8-bit RGB(A), one filter byte per row.
+
+    white_rows are fully white; white_spans are (y, x0, x1) white runs
+    on an otherwise black row. filters maps a row to a PNG filter type
+    (0 when absent). Pixel bytes are built with multiplication, not
+    per-pixel loops, so a full 1125x2436 frame is cheap.
+    """
+    channels = 3 if colour == 2 else 4
+    black = bytes(width * channels)
+    white = b'\xff' * (width * channels)
+    spans = {}
+    for y, x0, x1 in white_spans:
+        spans.setdefault(y, []).append((x0, x1))
+    rows = []
+    prev = bytes(width * channels)
+    for y in range(height):
+        if y in white_rows:
+            raw = white
+        elif y in spans:
+            row = bytearray(black)
+            for x0, x1 in spans[y]:
+                row[x0 * channels:x1 * channels] = b'\xff' * ((x1 - x0) * channels)
+            raw = bytes(row)
+        else:
+            raw = black
+        f = (filters or {}).get(y, 0)
+        rows.append(bytes([f]) + apply_filter(f, raw, prev, channels))
+        prev = raw
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    png = b'\x89PNG\r\n\x1a\n'
+    png += chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, colour, 0, 0, 0))
+    png += chunk(b'IDAT', zlib.compress(b''.join(rows), 6))
+    png += chunk(b'IEND', b'')
+    with open(path, 'wb') as fh:
+        fh.write(png)
+
+
+def run_block(tmpdir):
+    """Run the shipped gate block in tmpdir; return (rc, output, metrics)."""
+    script = os.path.join(tmpdir, 'gate.py')
+    with open(script, 'w', encoding='utf-8') as f:
+        f.write(extract_gate_block())
+    r = subprocess.run([sys.executable, script], cwd=tmpdir,
+                       capture_output=True, text=True,
+                       encoding='utf-8', errors='replace')
+    metrics_path = os.path.join(tmpdir, 'qemu-out', 'metrics.json')
+    metrics = None
+    if os.path.exists(metrics_path):
+        with open(metrics_path, encoding='utf-8') as f:
+            metrics = json.load(f)
+    return r.returncode, r.stdout + r.stderr, metrics
+
+
+def old_boot_to_home(tmpdir):
+    """The retired sha-diff derivation, run on the same fixtures."""
+    snaps = sorted(__import__('glob').glob(os.path.join(tmpdir, 'qemu-out', 'fb-[0-9]*s.png')))
+    if not snaps:
+        return None
+    first = hashlib.sha256(open(snaps[0], 'rb').read()).hexdigest()
+    for s in snaps:
+        if hashlib.sha256(open(s, 'rb').read()).hexdigest() != first:
+            return float(re.search(r'fb-([0-9]+)s\.png', s).group(1))
+    return None
+
+
+def load_decoder():
+    """png_lit_fraction from the shipped block, exec'd in an empty dir."""
+    tmp = tempfile.mkdtemp()
+    os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
+    ns = {}
+    cwd = os.getcwd()
+    try:
+        os.chdir(tmp)
+        exec(compile(extract_gate_block(), 'gate-block', 'exec'), ns)
+    finally:
+        os.chdir(cwd)
+    return ns['png_lit_fraction']
+
+
+def replay_47326410902(tmpdir):
+    """The run's frames at the real panel size: black with console
+    noise (~1% lit), fb-720s pure black, fb-1080s and fb-1200s
+    byte-identical (the static lines stopped changing), so the old
+    derivation recorded 120.0 from them."""
+    outdir = os.path.join(tmpdir, 'qemu-out')
+    os.makedirs(outdir, exist_ok=True)
+    width, height = 1125, 2436
+    noise = {120: (0, 8, 16), 240: (24, 32, 40), 360: (48, 56, 64),
+             480: (72, 80, 88), 600: (96, 104, 112), 720: (),
+             840: (120, 128, 136), 960: (144, 152, 160),
+             1080: (800, 808, 816), 1200: (800, 808, 816)}
+    for secs, rows in noise.items():
+        write_frame(os.path.join(outdir, f'fb-{secs:03d}s.png'),
+                    width, height, white_rows=set(rows))
+    return outdir
+
+
+def small_frames(tmpdir, spec):
+    """Small 160x120 frames; spec maps secs -> lit share of rows."""
+    outdir = os.path.join(tmpdir, 'qemu-out')
+    os.makedirs(outdir, exist_ok=True)
+    for secs, share in spec.items():
+        rows = set(range(int(120 * share))) if share else set()
+        write_frame(os.path.join(outdir, f'fb-{secs:03d}s.png'),
+                    160, 120, white_rows=rows)
+    return outdir
+
+
+def main():
+    block = extract_gate_block()
+    check('the shipped block is the lit-band derivation, not the sha-diff',
+          'png_lit_fraction' in block and 'hashlib.sha256' not in block)
+
+    # Replay of run 47326410902.
+    tmp = tempfile.mkdtemp()
+    replay_47326410902(tmp)
+    rc, out, metrics = run_block(tmp)
+    check('replay: no boot_to_home is recorded for a guest that never drew',
+          rc == 0 and metrics is not None and 'boot_to_home' not in metrics,
+          f'rc={rc} metrics={metrics}')
+    check('replay: the gate says the metric was not measured',
+          'boot_to_home not measured: no snapshot in the 20-45% home band' in out)
+    order = [int(x) for x in re.findall(r'fb lit: qemu-out/fb-(\d+)s\.png', out)]
+    check('replay: snapshots are read in chronological order, not lexicographic',
+          order == [120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200],
+          f'order={order}')
+    check('replay: the old sha-diff derivation records 120.0 from the same frames',
+          old_boot_to_home(tmp) == 120.0,
+          f'old={old_boot_to_home(tmp)}')
+    lits = [float(x) for x in re.findall(r'fb lit: qemu-out/fb-\d+s\.png ([0-9.]+)%', out)]
+    check('replay: every frame reads ~1% lit or black, none in band',
+          len(lits) == 10 and max(lits) < 2.0 and lits[5] == 0.0,
+          f'lits={lits}')
+
+    # A real boot: black frames, then a 33% frame at 600 s.
+    tmp = tempfile.mkdtemp()
+    small_frames(tmp, {120: 0.0, 240: 0.0, 360: 0.0, 600: 0.30})
+    rc, out, metrics = run_block(tmp)
+    check('a first in-band frame sets boot_to_home to its time',
+          rc == 0 and metrics.get('boot_to_home', {}).get('value') == 600.0,
+          f'rc={rc} metrics={metrics}')
+
+    # The first frame itself in band.
+    tmp = tempfile.mkdtemp()
+    small_frames(tmp, {120: 0.30, 240: 0.0})
+    rc, out, metrics = run_block(tmp)
+    check('an in-band first frame sets boot_to_home to its own time',
+          rc == 0 and metrics.get('boot_to_home', {}).get('value') == 120.0,
+          f'rc={rc} metrics={metrics}')
+
+    # A 93% white flash is above the band and does not count.
+    tmp = tempfile.mkdtemp()
+    small_frames(tmp, {120: 0.0, 300: 0.93, 600: 0.30})
+    rc, out, metrics = run_block(tmp)
+    check('a white flash above the band does not set boot_to_home',
+          rc == 0 and metrics.get('boot_to_home', {}).get('value') == 600.0,
+          f'rc={rc} metrics={metrics}')
+
+    # A corrupt frame is reported and skipped, not fatal.
+    tmp = tempfile.mkdtemp()
+    outdir = small_frames(tmp, {120: 0.0, 600: 0.30})
+    with open(os.path.join(outdir, 'fb-300s.png'), 'wb') as f:
+        f.write(b'this is not a png')
+    rc, out, metrics = run_block(tmp)
+    check('an unreadable frame is reported and skipped, the boot is still found',
+          rc == 0 and 'fb-300s.png unreadable' in out
+          and metrics.get('boot_to_home', {}).get('value') == 600.0,
+          f'rc={rc} out={out[-200:]} metrics={metrics}')
+
+    # No snapshots at all: rc 0, no boot_to_home, metrics still written.
+    tmp = tempfile.mkdtemp()
+    os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
+    rc, out, metrics = run_block(tmp)
+    check('no snapshots: the gate still runs and records no boot_to_home',
+          rc == 0 and metrics is not None and 'boot_to_home' not in metrics
+          and metrics.get('soak_s', {}).get('value') == 1200,
+          f'rc={rc} metrics={metrics}')
+
+    # The PNG decoder itself, against small fixtures.
+    lit = load_decoder()
+    tmp = tempfile.mkdtemp()
+    path = os.path.join(tmp, 'mixed.png')
+    write_frame(path, 16, 8, white_rows={0, 1, 2, 3},
+                filters={0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 1, 6: 2, 7: 3})
+    check('decoder: mixed filter types 0-4 read the same frame',
+          lit(path, step=1) == 50.0, f'lit={lit(path, step=1)}')
+    path = os.path.join(tmp, 'rgba-white.png')
+    write_frame(path, 8, 8, white_rows=set(range(8)), colour=6)
+    check('decoder: RGBA white is lit regardless of alpha',
+          lit(path, step=1) == 100.0, f'lit={lit(path, step=1)}')
+    path = os.path.join(tmp, 'rgba-black.png')
+    write_frame(path, 8, 8, white_rows=set(), colour=6)
+    check('decoder: RGBA black with opaque alpha is unlit',
+          lit(path, step=1) == 0.0, f'lit={lit(path, step=1)}')
+    path = os.path.join(tmp, 'notpng.bin')
+    with open(path, 'wb') as f:
+        f.write(b'not a png')
+    try:
+        lit(path, step=1)
+        raised = False
+    except ValueError:
+        raised = True
+    check('decoder: a non-PNG is refused loudly', raised)
+    path = os.path.join(tmp, 'grey.png')
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    grey = b'\x89PNG\r\n\x1a\n'
+    grey += chunk(b'IHDR', struct.pack('>IIBBBBB', 8, 8, 8, 0, 0, 0, 0))
+    grey += chunk(b'IDAT', zlib.compress(b''.join(b'\x00' + b'\x00' * 8 for _ in range(8)), 6))
+    grey += chunk(b'IEND', b'')
+    with open(path, 'wb') as f:
+        f.write(grey)
+    try:
+        lit(path, step=1)
+        raised = False
+    except ValueError:
+        raised = True
+    check('decoder: an unsupported colour type is refused loudly', raised)
+
+    ok = sum(1 for _, p in results if p)
+    print(f'\n{ok}/{len(results)} checks passed')
+    return 0 if ok == len(results) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
