@@ -761,20 +761,6 @@ jobs:
           echo "snapshot_taken=1" >> "$GITHUB_OUTPUT"
           echo "snapshot_name=$SNAP_NAME" >> "$GITHUB_OUTPUT"
 
-      # issue #5: 'networking works' is measured here or it is not claimed. With
-      # net=true the three rows must all hold; with net=false the documented
-      # outcome is a blank Safari page, so refused is the expected verdict and a
-      # run that somehow draws anyway fails rather than passing quietly. unknown
-      # (missing record, no logs, one frame, an undecodable PNG) fails in both
-      # directions - an unmeasured run never reads as an expectation met.
-      - name: Network acceptance (issue #5)
-        if: always() && !inputs.skip_smoke
-        shell: bash
-        run: |
-          want=$([ "${{ inputs.net }}" = "true" ] && echo accepted || echo refused)
-          python3 tools/sweet-net-accept.py stage-logs --app Safari \
-            --expect "$want" | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Metric gate
         if: always() && !inputs.skip_smoke
         run: |
@@ -1253,6 +1239,20 @@ jobs:
           # #1: release the overlay device now that the diagnostics are
           # done; the snapshot artifact upload below reads the file.
           [ -n "$POSTBOOT_IMG" ] && sudo qemu-nbd --disconnect "$POSTBOOT_IMG" 2>/dev/null || true
+
+      # issue #5: 'networking works' is measured here or it is not claimed. With
+      # net=true the three rows must all hold; with net=false the documented
+      # outcome is a blank Safari page, so refused is the expected verdict and a
+      # run that somehow draws anyway fails rather than passing quietly. unknown
+      # (missing record, no logs, one frame, an undecodable PNG) fails in both
+      # directions - an unmeasured run never reads as an expectation met.
+      - name: Network acceptance (issue #5)
+        if: always() && !inputs.skip_smoke
+        shell: bash
+        run: |
+          want=$([ "${{ inputs.net }}" = "true" ] && echo accepted || echo refused)
+          python3 tools/sweet-net-accept.py stage-logs --app Safari \
+            --expect "$want" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # #1: the image rides along whenever a snapshot was taken, not
       # only when keep_image is set -- the snapshot artifact is an
