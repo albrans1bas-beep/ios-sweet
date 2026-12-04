@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..10da6a6
+index 0000000..d1da35a
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,926 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -49,6 +49,7 @@ index 0000000..10da6a6
 +#include <sys/sockio.h>
 +#include <sys/kern_event.h>
 +#include <sys/kpi_mbuf.h>
++#include <sys/kpi_socket.h>
 +#include <net/if.h>
 +#include <net/if_types.h>
 +#include <net/ethernet.h>
@@ -741,7 +742,10 @@ index 0000000..10da6a6
 +static void
 +vnet_set_address(void)
 +{
++	const in_addr_t address = htonl(0x0a00020f);
 +	struct ifaliasreq ifra;
++	struct ifreq ifr = { 0 };
++	socket_t so;
 +	struct sockaddr_in *sin;
 +	int err;
 +
@@ -750,7 +754,7 @@ index 0000000..10da6a6
 +	sin = (struct sockaddr_in *)&ifra.ifra_addr;
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
-+	sin->sin_addr.s_addr = htonl(0x0a00020f);
++	sin->sin_addr.s_addr = address;
 +	sin = (struct sockaddr_in *)&ifra.ifra_mask;
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
@@ -759,8 +763,40 @@ index 0000000..10da6a6
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
 +	sin->sin_addr.s_addr = htonl(0x0a0002ff);
-+	err = ifnet_ioctl(vn.ifp, PF_INET, SIOCAIFADDR, &ifra);
-+	printf("SWEET VNET: SIOCAIFADDR vnet0 10.0.2.15 rc %d\n", err);
++	err = sock_socket(PF_INET, SOCK_DGRAM, 0, NULL, NULL, &so);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 IPv4 socket failed (%d)\n", err);
++		return;
++	}
++	err = sock_ioctl(so, SIOCAIFADDR, &ifra);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 SIOCAIFADDR failed (%d)\n", err);
++		goto out;
++	}
++
++	/* Select this alias even if vnet0 already has another IPv4 address. */
++	strlcpy(ifr.ifr_name, ifra.ifra_name, sizeof(ifr.ifr_name));
++	ifr.ifr_addr = ifra.ifra_addr;
++	sin = (struct sockaddr_in *)&ifr.ifr_addr;
++	err = sock_ioctl(so, SIOCGIFADDR, &ifr);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 SIOCGIFADDR failed (%d)\n", err);
++		goto out;
++	}
++	if (sin->sin_family != AF_INET || sin->sin_addr.s_addr != address) {
++		printf("SWEET VNET: vnet0 IPv4 readback differs from 10.0.2.15\n");
++		goto out;
++	}
++	err = sock_ioctl(so, SIOCGIFNETMASK, &ifr);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 SIOCGIFNETMASK failed (%d)\n", err);
++	} else if (sin->sin_addr.s_addr != htonl(0xffffff00)) {
++		printf("SWEET VNET: vnet0 netmask readback differs from /24\n");
++	} else {
++		printf("SWEET VNET: verified vnet0 10.0.2.15/24\n");
++	}
++out:
++	sock_close(so);
 +}
 +
 +static int

@@ -1,5 +1,14 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-04 — virtio IPv4 assignment (#103)
+
+On base `b2d864c`, patch 0098 now assigns the alias through a kernel IPv4
+socket. Look for `SWEET VNET: verified vnet0 10.0.2.15/24` after the link-ready
+line. The driver emits it after reading back the address and netmask.
+The driver compiled to an arm64 object with the build tree and command from
+XNU run 47375722169. Eight host socket-fixture cases and 39 host networking
+checks passed. Full kernel link and booted-guest readback are still pending.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
