@@ -87,6 +87,23 @@ BRIDGE_BIN_REL = 'usr/local/bin/sweetbridge'
 BRIDGE_PLIST_REL = 'Library/LaunchDaemons/com.sweet.bridge.plist'
 BRIDGE_CACHE_KEY = '/Library/LaunchDaemons/com.sweet.bridge.plist'
 
+# W2 virtio-net bring-up (issue #5): the driver only attaches the link,
+# so a LaunchDaemon sets the slirp address and default route at boot.
+VNET_LABEL = 'com.sweet.vnet'
+VNET_SCRIPT_REL = 'usr/local/bin/sweet-vnet-up.sh'
+VNET_PLIST_REL = 'Library/LaunchDaemons/com.sweet.vnet.plist'
+VNET_CACHE_KEY = '/Library/LaunchDaemons/com.sweet.vnet.plist'
+VNET_SCRIPT = '''#!/bin/sh
+# W2 virtio-net (boot arg sweetnet=1): no DHCP client is assumed for a
+# raw KPI ifnet, so set QEMU's user-NAT address and route directly.
+# The kernel driver logs "SWEET VNET:" when the link attaches; this
+# script makes the interface usable by Safari/WebKit.
+[ -w /dev/console ] && exec >/dev/console 2>&1
+/sbin/ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up || exit 1
+/sbin/route add default 10.0.2.2 2>/dev/null || true
+echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2"
+'''
+
 
 def load(path):
     with open(path, 'rb') as f:
@@ -397,6 +414,63 @@ def resolv_conf(root):
     print('resolv.conf', os.path.relpath(path, root))
 
 
+def vnet_up(root):
+    """W2 virtio-net (opt-in, --install-vnet-up only): address the link.
+
+    The kernel driver attaches `vnet0` and marks it up, but it does not
+    own an IPv4 address and iOS has no DHCP client for a raw KPI ifnet.
+    QEMU's user NAT is static, so a small LaunchDaemon sets it:
+
+        ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up
+        route add default 10.0.2.2
+
+    Writes /usr/local/bin/sweet-vnet-up.sh (root:root 0755) and
+    /Library/LaunchDaemons/com.sweet.vnet.plist (0644, RunAtLoad), and
+    inserts the job into the compiled launchd cache by its exact plist
+    path - launchd reads its job set from the cache, not the plists
+    (the same rule the bridge install documents). Fails before writing
+    anything when /sbin/ifconfig is absent or the cache has no
+    LaunchDaemons parent, so a half-configured image cannot ship.
+    Idempotent: the script and the one cache entry are replaced, not
+    duplicated. Unproven in a booted guest.
+    """
+    ifconfig = os.path.join(root, 'sbin/ifconfig')
+    if not os.path.isfile(ifconfig):
+        print(f'error: no /sbin/ifconfig at {ifconfig}; the guest cannot '
+              'address vnet0', file=sys.stderr)
+        sys.exit(1)
+    cache_path = os.path.join(root, 'System/Library/xpc/launchd.plist')
+    if not os.path.isfile(cache_path):
+        print(f'error: no compiled launchd cache at {cache_path}; the '
+              'vnet job has nowhere to go', file=sys.stderr)
+        sys.exit(1)
+    cache = load(cache_path)
+    parent = find_daemons_parent(cache)
+    if parent is None:
+        print('error: no LaunchDaemons parent dict in the compiled '
+              'launchd cache; refusing to guess where the vnet job '
+              'belongs', file=sys.stderr)
+        sys.exit(1)
+    script = os.path.join(root, VNET_SCRIPT_REL)
+    os.makedirs(os.path.dirname(script), exist_ok=True)
+    with open(script, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(VNET_SCRIPT)
+    os.chown(script, 0, 0)
+    os.chmod(script, 0o755)
+    print('vnet script', os.path.relpath(script, root))
+    job = {'Label': VNET_LABEL,
+           'ProgramArguments': ['/bin/sh', '/' + VNET_SCRIPT_REL],
+           'RunAtLoad': True}
+    plist_dst = os.path.join(root, VNET_PLIST_REL)
+    os.makedirs(os.path.dirname(plist_dst), exist_ok=True)
+    save(plist_dst, dict(job), 0, 0, 0o644)
+    print('vnet plist', os.path.relpath(plist_dst, root))
+    parent[VNET_CACHE_KEY] = dict(job)
+    st = os.stat(cache_path)
+    save(cache_path, cache, st.st_uid, st.st_gid, st.st_mode & 0o7777)
+    print('vnet job in compiled cache:', VNET_CACHE_KEY)
+
+
 def saved_state(root):
     """Drop SpringBoard's UIKit saved-application state.
 
@@ -421,12 +495,14 @@ def main():
     ls_preseed_flag = '--ls-preseed' in argv
     install_bridge_flag = '--install-bridge' in argv
     resolv_conf_flag = '--resolv-conf' in argv
+    install_vnet_up_flag = '--install-vnet-up' in argv
     bridge_binary = None
     args = []
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ('--ls-preseed', '--install-bridge', '--resolv-conf'):
+        if a in ('--ls-preseed', '--install-bridge', '--resolv-conf',
+                 '--install-vnet-up'):
             i += 1
         elif a == '--bridge-binary' and i + 1 < len(argv):
             bridge_binary = argv[i + 1]
@@ -448,6 +524,8 @@ def main():
         install_bridge(root, bridge_binary)
     if resolv_conf_flag:
         resolv_conf(root)
+    if install_vnet_up_flag:
+        vnet_up(root)
     activation(root)
     audio(root)
     motion_usage(root)

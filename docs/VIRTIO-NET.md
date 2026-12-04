@@ -12,10 +12,15 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   records `network: virtio-net` in `result.json`, and silences the
   no-NIC notice. `rootfs.yml`'s `net: virtio` choice bakes
   `sweetnet=1` into the payload cmdline, writes `/etc/resolv.conf`
-  with `nameserver 10.0.2.3` into the image, and runs the smoke with
-  `--net-virtio`. `tools/sweet-net-accept.py --mode virtio` takes
-  `SWEET VNET:` ring lines as its first rung. **No booted guest has
-  run this path, and no result here proves networking works.**
+  with `nameserver 10.0.2.3` into the image, installs a
+  `com.sweet.vnet` LaunchDaemon that runs
+  `/sbin/ifconfig vnet0 inet 10.0.2.15 netmask 255.255.255.0 up` and
+  `route add default 10.0.2.2` (the driver attaches the link but owns
+  no address, and iOS has no DHCP client for a raw KPI ifnet), and
+  runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
+  --mode virtio` takes `SWEET VNET:` ring lines as its first rung.
+  **No booted guest has run this path, and no result here proves
+  networking works.**
 - **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
   Patch `xnu/patches/0075-sweet-usb-ecm.patch` (`bsd/dev/sweet_usb.c`)
   implements the **phone as a USB device**: the DWC device controller

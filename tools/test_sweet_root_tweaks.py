@@ -608,6 +608,72 @@ def main():
           code == 1 and 'could not write' in err.getvalue(),
           err.getvalue().strip())
 
+    # vnet-up: script + plist + cache entry, idempotent, two loud failures.
+    root = fresh_root(mod)
+    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
+    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
+        f.write('stub\n')
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.vnet_up(root)
+    script = os.path.join(root, 'usr/local/bin/sweet-vnet-up.sh')
+    plist = os.path.join(root, 'Library/LaunchDaemons/com.sweet.vnet.plist')
+    script_text = open(script, encoding='utf-8').read()
+    job = plistlib.load(open(plist, 'rb'))
+    cache = plistlib.load(open(
+        os.path.join(root, 'System/Library/xpc/launchd.plist'), 'rb'))
+    check('vnet-up writes the ifconfig/route script root-owned 0755',
+          'ifconfig vnet0 inet 10.0.2.15' in script_text
+          and 'route add default 10.0.2.2' in script_text
+          and mode_ok(script, 0o755) and chowned(script, 0, 0),
+          script_text.splitlines()[0] if script_text else '')
+    def cache_entry(c):
+        for parent in c.values():
+            if isinstance(parent, dict) and mod.VNET_CACHE_KEY in parent:
+                return parent[mod.VNET_CACHE_KEY]
+        return None
+
+    check('vnet-up writes a RunAtLoad plist and its cache entry',
+          job.get('Label') == mod.VNET_LABEL
+          and job.get('RunAtLoad') is True
+          and job.get('ProgramArguments') == ['/bin/sh', '/' + mod.VNET_SCRIPT_REL]
+          and cache_entry(cache) is not None)
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.vnet_up(root)
+    cache = plistlib.load(open(
+        os.path.join(root, 'System/Library/xpc/launchd.plist'), 'rb'))
+    count = sum(1 for parent in cache.values()
+                if isinstance(parent, dict) and mod.VNET_CACHE_KEY in parent)
+    check('vnet-up re-run leaves one cache entry', count == 1, f'{count}')
+    root = fresh_root(mod)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.vnet_up(root)
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('vnet-up exits 1 and writes nothing without /sbin/ifconfig',
+          code == 1 and 'no /sbin/ifconfig' in err.getvalue()
+          and not os.path.exists(os.path.join(root, 'usr/local/bin')),
+          err.getvalue().strip())
+    root = fresh_root(mod)
+    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
+    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
+        f.write('stub\n')
+    write_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'),
+                {'NotLaunchDaemons': {}})
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.vnet_up(root)
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('vnet-up exits 1 when the cache has no LaunchDaemons parent',
+          code == 1 and 'no LaunchDaemons parent' in err.getvalue()
+          and not os.path.exists(os.path.join(root, 'usr/local/bin')),
+          err.getvalue().strip())
+
     # 36-37. saved state: dirs removed, missing dirs fine.
     root = fresh_root(mod)
     csstore = os.path.join(root, 'private/var/mobile/Library/Saved Application State',
@@ -667,6 +733,16 @@ def main():
     check('CLI --resolv-conf writes the user-NAT resolver',
           code is None and content == mod.RESOLV_CONF,
           f'code={code} content={content!r}')
+    root = fresh_root(mod)
+    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
+    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
+        f.write('stub\n')
+    code, out = run_main(mod, '--install-vnet-up', root)
+    vnet = os.path.join(root, 'usr/local/bin/sweet-vnet-up.sh')
+    check('CLI --install-vnet-up writes the link-up script',
+          code is None and os.path.isfile(vnet)
+          and 'ifconfig vnet0 inet 10.0.2.15' in open(vnet, encoding='utf-8').read(),
+          f'code={code}')
     root = fresh_root(mod)
     binary = fake_bridge_binary(root)
     code, out = run_main(mod, '--ls-preseed', '--install-bridge',

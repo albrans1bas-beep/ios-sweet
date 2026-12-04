@@ -388,7 +388,7 @@ jobs:
         run: python3 tools/test_sweet_rollback.py
       - name: Image fetch tests (22 checks, stubbed gh + transfer, no guest)
         run: python3 tools/test_sweet_image.py
-      - name: Root tweaks tests (48 checks, fake roots, no guest)
+      - name: Root tweaks tests (54 checks, fake roots, no guest)
         run: python3 tools/test_sweet_root_tweaks.py
       - name: Payload packer tests (33 checks, fake Mach-O + ADT, no guest)
         run: python3 tools/test_sweet_mkpayload.py

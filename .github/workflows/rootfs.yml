@@ -226,6 +226,7 @@ jobs:
           TWEAK_ARGS=()
           if [ "${{ inputs.net }}" = "virtio" ]; then
             TWEAK_ARGS+=(--resolv-conf)
+            TWEAK_ARGS+=(--install-vnet-up)
           fi
           if [ -f tools/sweetbridge ]; then
             TWEAK_ARGS+=(--install-bridge)
