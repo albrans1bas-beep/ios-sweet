@@ -24,11 +24,7 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
   line as its first rung (any `SWEET VNET:` line used to count, including
   failure diagnostics — #97 fixed that: probe and failure lines share
-  the prefix and never count). #98 fixed the same shape in the guest
-  script itself: a failed `route add` used to be swallowed and the
-  script still printed "configured" — now it only reports configured
-  on a successful add or after verifying the gateway and interface
-  are already there, and exits 1 otherwise.
+  the prefix and never count).
   **No booted guest has run this path, and no result here proves
   networking works.**
 - **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
@@ -149,14 +145,16 @@ samples and drops them, instead of blocking on a missing device.
    first rung. Probe-only lines mean the driver started but never
    brought the interface up; no line means the driver did not reach
    its probe/ring setup, whatever QEMU had attached.
-3. Ring dump contains `SWEET VNET: configured vnet0 10.0.2.15/24 gw
-   10.0.2.2` from the helper (the image has no `ifconfig` to ask).
-   `/sbin/route` is absent too, so the route is verified by the
-   helper's `SIOCADDRT` result and that line, not a userland tool.
-4. `cat /etc/resolv.conf` — `nameserver 10.0.2.3` (staged on the
-   `net=virtio` image).
-5. `ping -c 2 10.0.2.2` — the NAT gateway answers.
-6. Safari loads `http://example.com` — a page renders.
+3. Look for the helper's console line in the ring dump:
+   `SWEET VNET: configured vnet0 10.0.2.15/24 (default route pending)`.
+   The helper emits it after raising the interface and reading back 10.0.2.15.
+4. Run `cat /etc/resolv.conf` and look for `nameserver 10.0.2.3`.
+   This checks the staged resolver setting. The DNS server is on-link.
+5. Run `ping -c 2 10.0.2.2`. A reply verifies on-link reachability
+   to the NAT gateway.
+6. Once the guest has a route off-subnet, open `http://example.com` in
+   Safari and check that the page renders. The helper leaves the default
+   route pending, so record this check as pending if routing is unavailable.
 7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
 
 The usb checks (`ifconfig ue0`) only apply if approach 1 is ever

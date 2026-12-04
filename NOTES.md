@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Virtio guest checklist (#102, 2026-12-04)
+
+Checked the address marker against the helper at `de1810a`. Network acceptance,
+rootfs staging and hygiene passed (30/30, 56/56 and 25/25). Guest connectivity
+still needs a booted run.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

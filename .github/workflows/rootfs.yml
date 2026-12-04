@@ -242,9 +242,9 @@ jobs:
           # user NAT's DNS (10.0.2.3); the guest bring-up has no
           # DHCP-learned resolver for the virtio-net interface yet.
           # It also installs the com.sweet.vnet LaunchDaemon, which
-          # addresses vnet0 (10.0.2.15) and adds the default route
-          # (10.0.2.2) at boot - the driver attaches the link but owns
-          # no address. Issue #95: 42b2568 dropped that flag and
+          # configures vnet0 as 10.0.2.15/24 at boot. The gateway and
+          # DNS server are on-link; the default route is still pending.
+          # Issue #95: 42b2568 dropped that flag and
           # virtio staged DNS alone, so keep it on this branch.
           TWEAK_ARGS=()
           if [ "${{ inputs.net }}" = "virtio" ]; then
