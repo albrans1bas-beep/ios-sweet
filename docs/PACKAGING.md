@@ -195,11 +195,15 @@ old runner never silently reads a newer settings file.
   `v0.x.y` on `albrans1bas-beep/ios-sweet`, and the tag is the version
   the installer reports, the About box shows, and the written offer
   names.
-- CI builds an **unsigned** installer on every tag so the
-  windows-smoke job can install-test it on `windows-latest`; the
-  release artifact is rebuilt and signed on the owner's machine
-  (signing happens only there — `docs/LICENSING.md`). An unsigned
-  installer is never published as a release.
+- CI does not build the installer today. `host-tools.yml` runs
+  `tools/test_sweet_packaging.py`, which compiles the real script
+  whenever Inno Setup 6.3+ is on the host and prints a loud SKIP when
+  it is not (both CI runners). The unsigned release artifact is built
+  on the owner's machine and signed there (signing happens only there
+  — `docs/LICENSING.md`). An unsigned installer is never published as
+  a release.
+- Building it needs Inno Setup **6.3 or newer**: `x64os` and BOM-less
+  UTF-8 `.iss` support both start in 6.3.
 
 ## What the installer must never do
 
