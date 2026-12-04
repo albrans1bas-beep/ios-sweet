@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-04 - rootfs network-tool inventory (#100)
+
+On base de1810a, the patched inventory listed both a guest-absolute ifconfig
+symlink and a regular route file in a temporary root. Root tweaks passed 56/56
+and suite hygiene passed 25/25. The actual staged image remains unverified.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

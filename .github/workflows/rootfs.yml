@@ -233,7 +233,7 @@ jobs:
           for p in sbin/ifconfig usr/sbin/ifconfig bin/ifconfig \
                    usr/bin/ifconfig sbin/route usr/sbin/route \
                    usr/sbin/ipconfig usr/libexec/ipconfig sbin/ipconfig; do
-            if [ -e "/mnt/iosroot/$p" ]; then ls -l "/mnt/iosroot/$p"; fi
+            if [ -L "/mnt/iosroot/$p" ] || [ -e "/mnt/iosroot/$p" ]; then ls -ld "/mnt/iosroot/$p"; fi
           done
           # W8 rung 2, item 4: install the bridge helper when xnu.yml
           # published one; without it the image simply has no bridge and
