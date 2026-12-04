@@ -115,13 +115,24 @@ Checks:
      are proven by the compiler instead of pinned as text
      (issues #20/#21/#22/#34/#39);
  50. the same compile with no /DForkCommit fails at the #error, so
-     an unnamed fork binary cannot be built (issue #20).
-     Checks 49-50 are skipped, loudly, when ISCC is absent — they
-     never pretend to have run.
+     an unnamed fork binary cannot be built (issue #20);
+ 51. the issue #37 probe hook is present and gated: SWEET_QEMU_PROBE_DIRS
+     replaces the built-in fallback list only when set, and
+     SWEET_QEMU_PROBE_LOG records the path ResolveQemuPath selected;
+ 52. requesting a probe log stops InitializeSetup before Setup copies a
+     file, creates a Start-menu entry or registers an uninstaller, so
+     the runtime fixture leaves nothing behind (issue #37);
+ 53. with ISCC on the host, the compiled installer runs silently against
+     synthetic native and x86 directory trees: the native binary wins,
+     reversing the list flips the answer, and nothing is installed
+     (issue #37).
+     Checks 49-50 and 53 are skipped, loudly, when ISCC is absent —
+     they never pretend to have run.
 
 Run: python tools/test_sweet_packaging.py
 Exit status is 0 when every check passes. Everything except the
-optional compile (checks 49-50) is static, so it runs on Windows too.
+optional compile / probe run (checks 49-50 and 53) is static, so it
+runs on Windows too.
 """
 import io
 import os
@@ -196,6 +207,12 @@ def resolve_qemu_path_body(code):
     first one at column 0 after the header.
     """
     m = re.search(r'(?ms)^function ResolveQemuPath\(\).*?^end;', code)
+    return m.group(0) if m else ''
+
+
+def initialize_setup_body(code):
+    """Text of InitializeSetup, from its header to its closing end."""
+    m = re.search(r'(?ms)^function InitializeSetup\(\): Boolean;.*?^end;', code)
     return m.group(0) if m else ''
 
 
@@ -593,6 +610,77 @@ def run_iscc(iscc, script, version=None, commit=None):
     return r.returncode, (r.stdout or '') + (r.stderr or '')
 
 
+def probe_hook_ok(code):
+    """The #37 hook is gated, and only replaces the fallbacks when set.
+
+    The guard is on the built-in block, not on each branch: any mutation
+    that drops the `not` (or the override's GetEnv) makes this fail, so a
+    future edit cannot silently make the test hook the production path.
+    """
+    body = resolve_qemu_path_body(code)
+    guard = "if (not UseOverride) and (Result = '') then"
+    return (guard in body
+            and "GetEnv('SWEET_QEMU_PROBE_DIRS')" in body
+            and "UseOverride := OverrideDirs <> ''" in body
+            and 'SaveStringToFile(ProbeLog, Result, False)' in body)
+
+
+def run_qemu_probe_fixture(setup, tmp):
+    """Silent-run proof that the fallback loop picks the first existing dir.
+
+    SWEET_QEMU_PROBE_DIRS supplies two synthetic trees (native first, then
+    x86), each with a stub binary. SWEET_QEMU_PROBE_LOG makes the installer
+    write the path ResolveQemuPath selected and stop before Setup copies a
+    file, creates a Start-menu entry or registers an uninstaller, so the
+    fixture leaves nothing behind. A second run with the list reversed must
+    report the x86 stub: the log follows the probe order instead of being a
+    hard-coded answer.
+
+    This proves the real compiled loop executes and honours list order. The
+    mapping of the *built-in* list to native {commonpf64} before any x86
+    path stays a static pin (check 42): Setup's constants cannot name a
+    scratch directory, so the override supplies the order at run time.
+    """
+    native = os.path.join(tmp, 'probe-native', 'QEMU')
+    x86 = os.path.join(tmp, 'probe-x86', 'QEMU')
+    for d in (native, x86):
+        os.makedirs(d)
+        with open(os.path.join(d, 'qemu-system-aarch64.exe'), 'w',
+                  encoding='ascii') as f:
+            f.write('probe stub: never executed\n')
+    native_path = os.path.join(native, 'qemu-system-aarch64.exe')
+    x86_path = os.path.join(x86, 'qemu-system-aarch64.exe')
+    install_dir = os.path.join(tmp, 'probe-install')
+    env = dict(os.environ)
+    env.pop('QEMU_SYSTEM_AARCH64', None)
+    # A QEMU already on PATH would win before the fallbacks; give the probe
+    # a controlled PATH that still contains where.exe (System32).
+    env['PATH'] = os.path.join(os.environ.get('WINDIR', 'C:\\Windows'),
+                               'System32')
+    selected = []
+    details = []
+    for n, order in enumerate(((native, x86), (x86, native))):
+        log = os.path.join(tmp, 'probe-log-' + str(n) + '.txt')
+        env['SWEET_QEMU_PROBE_DIRS'] = ';'.join(order)
+        env['SWEET_QEMU_PROBE_LOG'] = log
+        r = subprocess.run([setup, '/VERYSILENT', '/DIR=' + install_dir],
+                           capture_output=True, text=True,
+                           encoding='utf-8', errors='replace',
+                           timeout=180, env=env)
+        value = ''
+        if os.path.isfile(log):
+            with open(log, encoding='utf-8', errors='replace') as f:
+                value = f.read().strip()
+        selected.append(value)
+        details.append(f'rc={r.returncode} selected={value}')
+    installed = os.path.exists(install_dir)
+    if installed:
+        details.append('install directory was created')
+    ok = (selected[0] == native_path and selected[1] == x86_path
+          and not installed)
+    return ok, '; '.join(details)
+
+
 def main():
     check('installer script exists', os.path.isfile(ISS))
     if not os.path.isfile(ISS):
@@ -848,6 +936,32 @@ def main():
           native_ok,
           f'iss={iss_dirs} sim={sim(both_files)}'
           if not native_ok else '')
+    # Issue #37, runtime proof: the static fixture above pins the default
+    # list, but cannot execute it without an old x86 QEMU under a system
+    # directory. The installer's test hook supplies the directory list at
+    # run time, so a compiled installer can exercise the real probe loop
+    # against scratch trees. Pin both halves of the gating: dropping the
+    # `not` on the built-in block must turn the hook into the default path
+    # and fail here, and the probe log must stop InitializeSetup before it
+    # copies anything, so the fixture cannot leave files or shortcuts.
+    hook_ok = probe_hook_ok(code)
+    hook_control = probe_hook_ok(code.replace(
+        "if (not UseOverride) and (Result = '') then",
+        "if (UseOverride) and (Result = '') then"))
+    check('probe override replaces the fallbacks only when set (issue #37)',
+          hook_ok and not hook_control,
+          'hook missing' if not hook_ok else
+          ('control not caught' if hook_control else ''))
+    init_body = initialize_setup_body(code)
+    probe_at = init_body.find("if GetEnv('SWEET_QEMU_PROBE_LOG') <> '' then")
+    disk_at = init_body.find('DataDrive := ExtractFileDrive')
+    probe_only = (probe_at >= 0 and disk_at > probe_at
+                  and init_body.count("GetEnv('SWEET_QEMU_PROBE_LOG')") == 1
+                  and 'QemuPath := ResolveQemuPath();' in init_body
+                  and 'Result := False;' in init_body)
+    check('probe log stops InitializeSetup before installing (issue #37)',
+          probe_only,
+          f'probe_at={probe_at} disk_at={disk_at}' if not probe_only else '')
     # Issue #38: the #28 precedence checks passed when the installer
     # gave PATH priority over an explicit QEMU_SYSTEM_AARCH64,
     # because resolve_qemu_sim hard-coded env-first — the simulator
@@ -983,14 +1097,18 @@ def main():
     # compile": a Pascal var-parameter type error, an x64os the
     # compiler does not know, or {pf} leaked out of a comment are
     # invisible to a text match. When Inno Setup is on the host,
-    # compile the exact script; when it is not, say so instead of
-    # implying the contract was proven.
+    # compile the exact script and run the probe fixture against that
+    # artefact; when it is not, say so instead of implying the contract
+    # was proven. The probe hook stops Setup in InitializeSetup, so the
+    # run creates no install directory, uninstaller or Start-menu entry.
     iscc = find_iscc()
     if iscc is None:
         print('SKIP - installer compiles, issues #20/#21/#22/#34/#39: '
               'Inno Setup (ISCC) is not installed on this host')
         print('SKIP - empty ForkCommit fails the compile, issue #20: '
               'Inno Setup (ISCC) is not installed on this host')
+        print('SKIP - native x64 QEMU wins in a compiled installer, '
+              'issue #37: Inno Setup (ISCC) is not installed on this host')
     else:
         with tempfile.TemporaryDirectory(prefix='sweet-iss-') as tmp:
             script, err = stage_installer(tmp)
@@ -999,6 +1117,8 @@ def main():
                       False, err)
                 check('empty ForkCommit fails the compile, issue #20',
                       False, err)
+                check('native x64 QEMU wins in a compiled installer, '
+                      'issue #37', False, err)
             else:
                 rc, out = run_iscc(iscc, script, '1.2.3', '0' * 40)
                 setup = os.path.join(tmp, 'release',
@@ -1012,6 +1132,13 @@ def main():
                 refused = rc != 0 and 'ForkCommit is empty' in out
                 check('empty ForkCommit fails the compile, issue #20',
                       refused, f'rc={rc}')
+                if not ok:
+                    check('native x64 QEMU wins in a compiled installer, '
+                          'issue #37', False, 'no compiled installer to run')
+                else:
+                    probe_ok, detail = run_qemu_probe_fixture(setup, tmp)
+                    check('native x64 QEMU wins in a compiled installer, '
+                          'issue #37', probe_ok, detail)
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')

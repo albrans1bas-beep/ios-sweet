@@ -197,27 +197,57 @@ end;
   native one. }
 function ResolveQemuPath(): String;
 var
-  EnvPath, WhereOut, Candidate: String;
-  ResultCode: Integer;
+  EnvPath, WhereOut, Candidate, OverrideDirs, Dir, ProbeLog: String;
+  ResultCode, SepAt: Integer;
+  UseOverride: Boolean;
 begin
   Result := '';
   EnvPath := GetEnv('QEMU_SYSTEM_AARCH64');
   if (EnvPath <> '') and FileExists(EnvPath) then
   begin
     Result := EnvPath;
-    Exit;
   end;
-  WhereOut := ExpandConstant('{tmp}\qemu-where.txt');
-  if Exec(ExpandConstant('{cmd}'), '/c where qemu-system-aarch64.exe > "' + WhereOut + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  if Result = '' then
   begin
-    if (ResultCode = 0) and FileExists(WhereOut) then
+    WhereOut := ExpandConstant('{tmp}\qemu-where.txt');
+    if Exec(ExpandConstant('{cmd}'), '/c where qemu-system-aarch64.exe > "' + WhereOut + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
-      Candidate := FirstLineOfFile(WhereOut);
-      if Candidate <> '' then
+      if (ResultCode = 0) and FileExists(WhereOut) then
       begin
-        Result := Candidate;
-        Exit;
+        Candidate := FirstLineOfFile(WhereOut);
+        if Candidate <> '' then
+        begin
+          Result := Candidate;
+        end;
       end;
+    end;
+  end;
+  { Test hook (issue #37): SWEET_QEMU_PROBE_DIRS, when set, is a
+    semicolon-separated list of fallback directories probed left to
+    right in place of the built-in list below. It lets the packaging
+    suite exercise the real probe loop with synthetic native and x86
+    directories instead of an old x86 QEMU under a system path; with
+    the variable unset the built-in list is the only probe, unchanged. }
+  OverrideDirs := GetEnv('SWEET_QEMU_PROBE_DIRS');
+  UseOverride := OverrideDirs <> '';
+  if (Result = '') and UseOverride then
+  begin
+    while OverrideDirs <> '' do
+    begin
+      SepAt := Pos(';', OverrideDirs);
+      if SepAt > 0 then
+      begin
+        Dir := Copy(OverrideDirs, 1, SepAt - 1);
+        Delete(OverrideDirs, 1, SepAt);
+      end
+      else
+      begin
+        Dir := OverrideDirs;
+        OverrideDirs := '';
+      end;
+      if (Dir <> '') and (Result = '') and
+         FileExists(Dir + '\qemu-system-aarch64.exe') then
+        Result := Dir + '\qemu-system-aarch64.exe';
     end;
   end;
   { Launcher fallback directories, in the launcher's order
@@ -228,31 +258,35 @@ begin
     C:\Program Files\QEMU covers the layout where Program Files
     lives on C: regardless of the configured value. D:\QEMU and
     D:\qemu are the launcher's last resorts. }
-  if FileExists(ExpandConstant('{commonpf64}\QEMU\qemu-system-aarch64.exe')) then
+  if (not UseOverride) and (Result = '') then
   begin
-    Result := ExpandConstant('{commonpf64}\QEMU\qemu-system-aarch64.exe');
-    Exit;
+    if FileExists(ExpandConstant('{commonpf64}\QEMU\qemu-system-aarch64.exe')) then
+    begin
+      Result := ExpandConstant('{commonpf64}\QEMU\qemu-system-aarch64.exe');
+    end;
+    if (Result = '') and FileExists(ExpandConstant('{commonpf64}\qemu\qemu-system-aarch64.exe')) then
+    begin
+      Result := ExpandConstant('{commonpf64}\qemu\qemu-system-aarch64.exe');
+    end;
+    if (Result = '') and FileExists('C:\Program Files\QEMU\qemu-system-aarch64.exe') then
+    begin
+      Result := 'C:\Program Files\QEMU\qemu-system-aarch64.exe';
+    end;
+    if (Result = '') and FileExists('D:\QEMU\qemu-system-aarch64.exe') then
+    begin
+      Result := 'D:\QEMU\qemu-system-aarch64.exe';
+    end;
+    if (Result = '') and FileExists('D:\qemu\qemu-system-aarch64.exe') then
+    begin
+      Result := 'D:\qemu\qemu-system-aarch64.exe';
+    end;
   end;
-  if FileExists(ExpandConstant('{commonpf64}\qemu\qemu-system-aarch64.exe')) then
-  begin
-    Result := ExpandConstant('{commonpf64}\qemu\qemu-system-aarch64.exe');
-    Exit;
-  end;
-  if FileExists('C:\Program Files\QEMU\qemu-system-aarch64.exe') then
-  begin
-    Result := 'C:\Program Files\QEMU\qemu-system-aarch64.exe';
-    Exit;
-  end;
-  if FileExists('D:\QEMU\qemu-system-aarch64.exe') then
-  begin
-    Result := 'D:\QEMU\qemu-system-aarch64.exe';
-    Exit;
-  end;
-  if FileExists('D:\qemu\qemu-system-aarch64.exe') then
-  begin
-    Result := 'D:\qemu\qemu-system-aarch64.exe';
-    Exit;
-  end;
+  { Test hook (issue #37): SWEET_QEMU_PROBE_LOG, when set, names a file
+    that receives the path just selected (empty when nothing matched).
+    Unset, no file is written and Setup behaves exactly as before. }
+  ProbeLog := GetEnv('SWEET_QEMU_PROBE_LOG');
+  if ProbeLog <> '' then
+    SaveStringToFile(ProbeLog, Result, False);
 end;
 
 { True when the binary at Path reports the pinned version.
@@ -299,6 +333,16 @@ var
   QemuPath: String;
 begin
   Result := True;
+  { Test hook (issue #37): when a probe log is requested, answer only
+    the probe and stop before Setup copies a file, creates a Start-menu
+    entry or registers an uninstaller. ResolveQemuPath writes the path
+    it selected to that log. Production runs leave the variable unset. }
+  if GetEnv('SWEET_QEMU_PROBE_LOG') <> '' then
+  begin
+    QemuPath := ResolveQemuPath();
+    Result := False;
+    Exit;
+  end;
   { Disk budget first: refuse plainly, naming the number, before any
     file is copied. }
   DataDrive := ExtractFileDrive(ExpandConstant('{localappdata}'));

@@ -445,7 +445,7 @@ jobs:
         run: python3 tools/test_qemu_cmdline.py
       - name: Framebuffer stride tests (8 checks, synthetic rings, no guest)
         run: python3 tools/test_sweet_fb_stride.py
-      - name: Installer script tests (51 checks, compiles under ISCC when present, no guest)
+      - name: Installer script tests (54 checks, compiles and probes under ISCC when present, no guest)
         run: python3 tools/test_sweet_packaging.py
       - name: Licence staging tests (28 checks, fake sources, no guest)
         run: python3 tools/test_sweet_package_licenses.py
