@@ -615,6 +615,45 @@ def main():
           aborts and finishes,
           f"aborts={aborts} finishes={finishes}")
 
+    # 40. A dependency build in CI may not fail quietly. Run 47264103819 had
+    # the shape: `./configure | tail && make | tail && sudo make install |
+    # tail`. A pipeline reports tail's status, so a failed install returned 0,
+    # the `&&` chain kept going, and the step passed - while `ls
+    # /usr/local/lib/libnettle*` printed "No such file or directory", pkg-config
+    # still answered 3.9.1 (nettle 3.10 was required), the qemu-vphone build died
+    # in meson, the smoke was skipped, and the run meant to answer #69's draw
+    # question never booted a guest. So: no `make install` may be piped into a
+    # command that swallows its exit status unless the step sets pipefail, and no
+    # version probe may end in `|| true` - an unmeasurable probe is not an OK.
+    wf = pathlib.Path(HERE).parent / ".github" / "workflows" / "rootfs.yml"
+    masked, lied = [], []
+    try:
+        wf_lines = wf.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        wf_lines = []
+    for n, line in enumerate(wf_lines, 1):
+        code = line.split("#", 1)[0]
+        if "make install" in code and "|" in code.split("make install", 1)[1]:
+            masked.append(n)
+        if "pkg-config --modversion" in code and code.rstrip().endswith("|| true"):
+            lied.append(n)
+    # The self-host fixture copies the suite into a bare tempdir to prove the
+    # legacy-path rule, so the workflow file is legitimately absent there. That
+    # is "cannot tell", and it says so in those words rather than counting as a
+    # pass - and it is why these two checks are skipped, not asserted, when the
+    # file is missing.
+    have_wf = bool(wf_lines)
+    check("no CI dependency build swallows make install's exit status "
+          "(skipped: no .github/workflows/rootfs.yml here)" if not have_wf
+          else "no CI dependency build swallows make install's exit status",
+          (not masked) if have_wf else True,
+          f"lines={masked}" if masked else ("no workflow file to read" if not have_wf else ""))
+    check("no CI version probe ends in || true (it cannot fail, so it is not a check) "
+          "(skipped: no .github/workflows/rootfs.yml here)" if not have_wf
+          else "no CI version probe ends in || true (it cannot fail, so it is not a check)",
+          (not lied) if have_wf else True,
+          f"lines={lied}" if lied else ("no workflow file to read" if not have_wf else ""))
+
     ok = sum(1 for _, p in results if p)
     print(f"\n{ok}/{len(results)} checks passed")
     return 0 if ok == len(results) else 1
