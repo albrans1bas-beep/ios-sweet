@@ -523,6 +523,7 @@ jobs:
             if [ -f "$f" ]; then sha256sum "$f"; else echo "MISSING: $f"; fi
           done
           mkdir -p qemu-out
+          rm -f qemu-out/safari-probe.json
           # #1: --overlay so the boot writes through a qcow2 overlay:
           # savevm needs qcow2 (a raw disk cannot hold an internal
           # snapshot), and the base image stays pristine for the gate
@@ -609,15 +610,13 @@ jobs:
               python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
               sleep 25
               python3 tools/sweet-latency.py --mon "$MON" --probe || true
-              # W2 virtio-net: the network acceptance needs Safari to run.
-              # The M0 tap above leaves the guest in Settings, so go Home
-              # and tap the dock's second slot (Safari) before the
-              # acceptance step reads the ring/frames.
-              if [ "${{ inputs.net }}" = "virtio" ]; then
+              # Open Safari on both QEMU NAT paths and request the run-specific page.
+              if [[ "${{ inputs.net }}" == virtio || "${{ inputs.net }}" == usb ]]; then
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
                 sleep 5
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 432 2210 || true
-                sleep 25
+                sleep 5
+                python3 tools/sweet-safari-probe.py --mon "$MON" --output qemu-out/safari-probe.json || true
               fi
             fi
             # #1: a probe that could not see the screen is a different
@@ -1348,6 +1347,8 @@ jobs:
         if: always()
         run: |
           mkdir -p stage-logs
+          rm -f stage-logs/safari-probe.json
+          cp qemu-out/safari-probe.json stage-logs/ 2>/dev/null || true
           cp qemu-out/fb.png qemu-out/fb.txt qemu-out/regs.txt \
             qemu-out/result.json qemu-out/serial.txt \
             qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin stage-logs/ 2>/dev/null || true
