@@ -43,6 +43,26 @@ import sys
 OVERLAY_NAME = "rootfs-overlay.qcow2"
 
 
+def qemu_img_install_dirs():
+    """The Windows install directories find_qemu_img probes.
+
+    SWEET_QEMU_IMG_DIRS overrides the list (issue #85); an empty
+    string means no fallback directories at all. Kept on its own
+    so a check can state what the list is without creating files
+    at the literal install paths (issue #87): on Windows,
+    os.path.join(tempdir, 'C:/Program Files/...') drops the
+    tempdir, so a fixture write lands on the real QEMU install.
+    """
+    override = os.environ.get("SWEET_QEMU_IMG_DIRS")
+    if override is None:
+        return ("C:/Program Files/QEMU",
+                "C:/Program Files/qemu",
+                "C:/Program Files (x86)/QEMU")
+    if override == "":
+        return ()
+    return tuple(override.split(os.pathsep))
+
+
 def find_qemu_img(explicit=None):
     """Locate qemu-img the way the rest of the tools do.
 
@@ -68,16 +88,7 @@ def find_qemu_img(explicit=None):
         if found:
             return found
     if os.name == "nt":
-        override = os.environ.get("SWEET_QEMU_IMG_DIRS")
-        if override is None:
-            directories = ("C:/Program Files/QEMU",
-                           "C:/Program Files/qemu",
-                           "C:/Program Files (x86)/QEMU")
-        elif override == "":
-            directories = ()
-        else:
-            directories = override.split(os.pathsep)
-        for directory in directories:
+        for directory in qemu_img_install_dirs():
             candidate = os.path.join(directory, "qemu-img.exe")
             if os.path.isfile(candidate):
                 return candidate
