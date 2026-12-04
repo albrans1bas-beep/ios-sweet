@@ -225,7 +225,8 @@ def main():
             gate = subprocess.run([sys.executable, os.path.join(HERE, 'sweet-metric-gate.py'),
                                    '--current', str(metrics_file), '--baseline',
                                    os.path.join(HERE, '..', 'docs', 'metrics-baseline.json')],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, encoding='utf-8',
+                                  errors='replace')
             measured = metrics.get('panic_count', {}).get('value')
             check(f'#107 {status}, {ring!r}: panic_count={expected}',
                   rc == 0 and measured == expected and gate.returncode == int(expected != 0),
