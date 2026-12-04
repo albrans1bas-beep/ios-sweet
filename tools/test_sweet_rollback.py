@@ -28,6 +28,9 @@ checks pin the rules that matter:
     The tool asks the OS whether anything is LISTENING on the port
     before deciding - nothing there means QEMU is gone, LISTENING
     means wedged, and an answer the OS cannot give fails closed.
+    The kernel-table parse is pinned with a crafted buffer too:
+    the first row starts right after the count, so a listener
+    first in the table is not missed (issue #89's review).
     The refused port lives on 127.0.0.1 below the dynamic range
     (18200+): the prober's socket gets its local port from the OS,
     so a target inside that range can come back as the local port
@@ -70,6 +73,7 @@ import io
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -660,6 +664,25 @@ def main():
         check('the OS says a listening port is listening and a closed one is not',
               _live is True and _closing is False,
               f'live={_live} closed={_closing}')
+
+        # 25c. the kernel-table parse itself (issue #89's review):
+        # the first row starts at offset 4, right after the count.
+        # The merged code started at 4 + 24, so a listener that
+        # happened to be first in the table was silently missed -
+        # on the product OS that reads a stopped QEMU's port as
+        # nothing LISTENING when something is. Pinned with a
+        # crafted buffer, no WinDLL needed: row 0 LISTEN on 53738,
+        # row 1 LISTEN on 53739, row 2 ESTABLISHED on 53740.
+        def _tcp_row(state, port, pid=1234):
+            net = ((port & 0xFF) << 8) | ((port >> 8) & 0xFF)
+            return struct.pack('<6I', state, 0x0100007F, net, 0, 0, pid)
+
+        _table = struct.pack('<I', 3) + _tcp_row(2, 53738) \
+            + _tcp_row(2, 53739) + _tcp_row(5, 53740)
+        _parsed = load_tool_module()._parse_tcp_listener_table(_table)
+        check('the kernel-table parse reads row 0 and only LISTEN rows',
+              _parsed == {53738, 53739},
+              f'parsed={sorted(_parsed)}')
 
         # 26. the property check 14 now relies on, pinned at the socket
         # level: a port below the dynamic range on 127.0.0.1 is refused
