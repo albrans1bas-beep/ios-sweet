@@ -26,10 +26,15 @@ exit code is 4. Same rule as tools/sweet-watchdog.py, wired into the
 launcher so a hung boot does not burn the whole --secs. 0 disables it.
 Does not apply with --gdb.
 With --net, attach a USB CDC-Ethernet adapter on QEMU user NAT (guest
-10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md. Without --net
-the guest has no network device at all and Safari shows a blank page
-(issue #5) — the launcher says so on stderr and records network: none
-in result.json, instead of letting the empty page imply a render bug.
+10.0.2.15) so iOS binds it as ue0; see docs/VIRTIO-NET.md. With
+--net-virtio, attach a virtio-net device on the same user NAT instead,
+for the in-progress guest virtio-net driver (boot arg sweetnet=1,
+interface vnet0); the virt board has no PCI bus, so this is the mmio
+`-device virtio-net-device`, never `-device virtio-net-pci`. Without
+either flag the guest has no network device at all and Safari shows a
+blank page (issue #5) — the launcher says so on stderr and records
+network: none in result.json, instead of letting the empty page imply a
+render bug.
 With --bridge, attach the virtio-console channel the guest bridge
 (sweetbridge helper) talks on, at a TCP loopback endpoint
 (OUTDIR/bridge.txt holds it, tcp:127.0.0.1:PORT); see
@@ -96,6 +101,11 @@ def write_png(path, raw, stride=None):
     rows = []
     for y in range(FB_H):
         line = raw[y * stride:y * stride + FB_W * 4]
+        if len(line) < FB_W * 4:
+            # A killed QEMU or a pmemsave shorter than the stride leaves
+            # the tail short; pad instead of dying on the slice assignment
+            # (run 106 died here and lost the whole smoke step).
+            line = line.ljust(FB_W * 4, b'\0')
         rgb = bytearray(FB_W * 3)	# a8r8g8b8 little endian = B G R A in memory
         rgb[0::3], rgb[1::3], rgb[2::3] = line[2::4], line[1::4], line[0::4]
         rows.append(b'\0' + bytes(rgb))
@@ -619,6 +629,13 @@ def main():
                          'usb-net) on QEMU user NAT, so iOS binds it as ue0 '
                          '(docs/VIRTIO-NET.md approach 1); guest gets '
                          '10.0.2.15, no host setup')
+    ap.add_argument('--net-virtio', action='store_true',
+                    help='attach virtio-net on QEMU user NAT instead of '
+                         'usb-net: -netdev user,id=net0 plus -device '
+                         'virtio-net-device,netdev=net0 (mmio, not '
+                         'virtio-net-pci). Needs the guest driver gated by '
+                         'sweetnet=1; it names the interface vnet0. '
+                         'Mutually exclusive with --net')
     ap.add_argument('--extra-args', metavar='ARGS', default='',
                     help='extra QEMU arguments appended verbatim to the '
                          'command line (shell-style quoting, e.g. '
@@ -674,6 +691,9 @@ def main():
         ap.error('--fail-on-panic requires --kernel')
     if a.dump_symbol and not a.kernel:
         ap.error('--dump-symbol requires --kernel')
+    if a.net and a.net_virtio:
+        ap.error('--net and --net-virtio are mutually exclusive '
+                 '(both use net0)')
     settings = None
     if a.settings:
         if not os.path.exists(a.settings):
@@ -818,6 +838,10 @@ def main():
         _first = '(could not run --version)'
     _print_safe(f'qemu: {qemu} ({_first})')
     _print_safe(f'display: {" ".join(display_args)}')
+    if a.net_virtio:
+        _print_safe('network: virtio-net-device on user NAT (guest '
+                    '10.0.2.15, interface vnet0; needs the sweetnet=1 '
+                    'boot arg)')
     cmd += display_args + [
            '-nodefaults', '-serial', f'file:{q_out}/serial.txt', '-qmp', mon_arg,
            # -d int is gone on purpose (issue #7): it logs every IRQ
@@ -874,7 +898,10 @@ def main():
     if want in ('both', 'keyboard'):
         cmd += ['-device', 'virtio-keyboard-device']
     # Issue #5: a usb-net attached through --extra-args is a NIC too.
-    has_net = a.net or bool(a.extra_args and 'usb-net' in a.extra_args)
+    # --net-virtio is a NIC as well: it must silence the "no network
+    # device" notice even though it does not use AppleUSBEthernet.
+    has_net = (a.net or a.net_virtio
+               or bool(a.extra_args and 'usb-net' in a.extra_args))
     if a.net:
         # W2 (docs/VIRTIO-NET.md approach 1): iOS ships no virtio-net
         # driver, so give the guest a device it already knows — a USB
@@ -886,6 +913,15 @@ def main():
         cmd += ['-device', 'qemu-xhci,id=xhci',
                 '-device', 'usb-net,netdev=net0',
                 '-netdev', 'user,id=net0']
+    if a.net_virtio:
+        # W2, current path: the guest-side virtio-net driver (boot arg
+        # sweetnet=1, interface vnet0) binds this mmio device. The virt
+        # board has no PCI bus, so virtio-net-pci would be refused —
+        # use the -device ...-device form like the other virtio devices
+        # this launcher already attaches. Same -netdev user NAT as
+        # --net: guest 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3.
+        cmd += ['-netdev', 'user,id=net0',
+                '-device', 'virtio-net-device,netdev=net0']
     if not has_net:
         # Issue #5: without a NIC the guest shows Safari's blank page, and
         # a blank page reads like a render bug. Say so where the run starts,
@@ -1003,6 +1039,7 @@ def main():
             # 4500 -> 4608 for a 1125 panel), then decode with the bpr the
             # guest last reported (#69).
             ring_tag = f'-{int(next_snap):03d}s'
+
             saves = [(FB_BASE, FB_STRIDE_MAX * FB_H, buf)]
             saves += [(va + phys_base - virt_base, size,
                        f'{out}/{name}{ring_tag}.bin')
@@ -1021,6 +1058,7 @@ def main():
             next_snap += a.snap_every
     result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
     if p.poll() is None:
+
         saves = [(FB_BASE, FB_STRIDE_MAX * FB_H, f'{out}/fb.raw')]
         saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
                   for name, va, size in dumps]
@@ -1054,7 +1092,8 @@ def main():
                               'ram_gib': ram_gib}
     # Issue #5: the run record says whether the guest had a NIC, so a
     # blank Safari page in the log is traceable to the launch, not the app.
-    result['network'] = 'usb-net' if has_net else 'none'
+    result['network'] = ('virtio-net' if a.net_virtio else
+                         ('usb-net' if has_net else 'none'))
     # Issue #7: the run record says what the log cap was and whether it
     # fired, so a small qemu.log.1 in the artifact is explained.
     result['log_max_mb'] = a.max_log

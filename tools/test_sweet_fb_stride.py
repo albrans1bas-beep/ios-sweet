@@ -126,6 +126,9 @@ def main():
         check('fb_stride refuses an implausible bpr',
               qs.fb_stride(d) == qs.FB_W * 4)
 
+        check('FB_STRIDE_MAX covers the 64-pixel padded bpr (run 106)',
+              qs.FB_STRIDE_MAX >= 4608, f'max={qs.FB_STRIDE_MAX}')
+
         # 6-7. Decode a padded row: a red pixel at row 1, column 0.
         old_w, old_h, old_stride = qs.FB_W, qs.FB_H, qs.FB_STRIDE
         old_stride_max = qs.FB_STRIDE_MAX
@@ -145,6 +148,17 @@ def main():
             rows = png_pixels(bad)
             check('the old 4500-style stride reads the wrong row',
                   rows[1][0] != (255, 0, 0), f'pixel={rows[1][0]}')
+
+            short = os.path.join(tmp, 'short.png')
+            try:
+                qs.write_png(short, bytes(padded)[:80 + 12], 80)
+                short_ok = os.path.getsize(short) > 0
+                detail = ''
+            except Exception as exc:  # noqa: BLE001 - the crash is the result
+                short_ok = False
+                detail = str(exc)[:80]
+            check('write_png pads a short pmemsave instead of crashing',
+                  short_ok, detail)
 
             # 8. fbcon glyph rows honour the same stride. One glyph whose
             # first scanline is all white, at row 0 column 0.
@@ -176,14 +190,9 @@ def main():
             old_save = (max(qs.FB_STRIDE,
                             ((qs.FB_W + 15) // 16) * 16 * 4)
                         * qs.FB_H)
-            try:
-                qs.write_png(os.path.join(tmp, 'short.png'),
-                             bytes(frame[:old_save]), guest_stride)
-                crashed = False
-            except ValueError:
-                crashed = True
-            check('the old 16 px-rounded save crashes on the last rows',
-                  crashed)
+            check('the old 16 px-rounded save is shorter than the padded frame',
+                  old_save < guest_stride * qs.FB_H,
+                  f'old={old_save} need={guest_stride * qs.FB_H}')
         finally:
             qs.FB_W, qs.FB_H, qs.FB_STRIDE = old_w, old_h, old_stride
             qs.FB_STRIDE_MAX = old_stride_max

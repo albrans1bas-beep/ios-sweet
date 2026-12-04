@@ -8,7 +8,9 @@ No QEMU: the fixtures are the same artifacts a smoke run stages (result.json,
 sweetlog.txt, fb-*.png), written into a tempdir. The point of the suite is the
 fail-closed half: every way of *not measuring* must come back unknown (exit 3),
 never accepted, because that is the failure this repository keeps making - an
-unmeasured run logged as a measured one (#84, #85, #87, #69).
+unmeasured run logged as a measured one (#84, #85, #87, #69). It also pins the
+virtio mode, whose first rung is `SWEET VNET:` ring evidence instead of
+result.json's network field, while usb / none keep the old rule.
 """
 
 import importlib.util
@@ -82,7 +84,7 @@ def drawn(x, y):
 
 
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
-                frames=(blank, blank), filt=0):
+                frames=(blank, blank), filt=0, vnet=False):
     out = os.path.join(tmp, 'stage-logs')
     os.makedirs(out, exist_ok=True)
     if record:
@@ -91,6 +93,8 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
             json.dump({'status': 'no_panic_observed', 'network': network}, f)
     if logs is None:
         logs = ['boot\n', 'exec com.apple.WebKit.Networking\n']
+        if vnet:
+            logs.append('SWEET VNET: vnet0 rx ring ready\n')
     if logs is not False:
         with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
                   newline='\n') as f:
@@ -195,7 +199,68 @@ def main():
         out = make_outdir(tmp, network='virtio-net')
         rc, so, se = run(out)
         check('an unrecognised network value -> unknown, not accepted',
+              rc == 3 and verdict_of(so) == 'unknown'
+              and '--mode virtio' in so, 'rc=%d' % rc)
+
+    # --- the virtio mode: ring evidence is the first rung -----------------
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True,
+                          frames=(blank, drawn))
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('virtio mode accepts SWEET VNET ring evidence plus a drawn page',
+              rc == 0 and verdict_of(so) == 'accepted' and 'SWEET VNET:' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net')
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('virtio mode with no SWEET VNET line -> refused, rung named',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'SWEET VNET' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', logs=False)
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('virtio mode with no captured logs -> unknown, not refused',
               rc == 3 and verdict_of(so) == 'unknown', 'rc=%d' % rc)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True,
+                          frames=(drawn,))
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('virtio mode still needs two frames: one frame -> unknown',
+              rc == 3 and verdict_of(so) == 'unknown'
+              and 'not measurable' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, record=False, vnet=True, frames=(blank, drawn))
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('virtio first rung is the ring, not the launch record',
+              rc == 0 and verdict_of(so) == 'accepted',
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True,
+                          frames=(blank, drawn))
+        rc, so, se = run(out, '--mode', 'virtio', '--json')
+        doc = None
+        try:
+            doc = json.loads(so)
+        except ValueError:
+            pass
+        check('virtio --json names the first rung vnet and keeps the others',
+              doc is not None
+              and [r['rung'] for r in doc['rows']] == ['vnet', 'webkit', 'body'],
+              'rows=%s' % (doc and [r['rung'] for r in doc['rows']]))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='none')
+        check('--mode none accepts a no-NIC launch record',
+              tool.rung_nic(out, 'none')[0] is True)
+        check('--mode usb refuses a no-NIC launch record',
+              tool.rung_nic(out, 'usb')[0] is False)
 
     # --- the json shape and usage ----------------------------------------
     with tempfile.TemporaryDirectory() as tmp:

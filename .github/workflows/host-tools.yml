@@ -29,7 +29,8 @@ name: host-tools
 # test_sweet_usbnet.py, test_sweet_log_pull.py,
 # test_sweet_local_build_image.py, test_sweet_mkiosroot.py,
 # test_sweet_adt.py, test_sweet_mgprobe.py, test_sweet_m0_gate.py,
-# test_qemu_cmdline.py, test_sweet_package_licenses.py) only ever ran on the
+# test_qemu_cmdline.py, test_qemu_net_virtio.py,
+# test_sweet_package_licenses.py) only ever ran on the
 # author's host — a regression
 # in a tool the runner prototype shells out to would have shipped
 # silently. The runner UI window tests need a display, so they run under
@@ -387,12 +388,14 @@ jobs:
         run: python3 tools/test_sweet_rollback.py
       - name: Image fetch tests (22 checks, stubbed gh + transfer, no guest)
         run: python3 tools/test_sweet_image.py
-      - name: Root tweaks tests (41 checks, fake roots, no guest)
+      - name: Root tweaks tests (48 checks, fake roots, no guest)
         run: python3 tools/test_sweet_root_tweaks.py
       - name: Payload packer tests (33 checks, fake Mach-O + ADT, no guest)
         run: python3 tools/test_sweet_mkpayload.py
       - name: Launcher tests (20 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_sweet_qemu.py
+      - name: Virtio-net flag tests (11 checks, fake QEMU on PATH, no guest)
+        run: python3 tools/test_qemu_net_virtio.py
       - name: Ring extract tests (23 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
       - name: Ring probe tests (16 checks, fake QMP over TCP, no guest)

@@ -2,7 +2,7 @@
 """Apply the SWEET bring-up changes to an iOS root made by tools/mkiosroot.sh.
 
   sudo sweet-root-tweaks.py [--ls-preseed] [--install-bridge]
-      [--bridge-binary PATH] MOUNTED_ROOT
+      [--bridge-binary PATH] [--resolv-conf] MOUNTED_ROOT
 
 MOUNTED_ROOT is the HFS+ image mounted read-write (Linux: run
 `fsck.hfsplus -fy` on the image, then `mount -t hfsplus -o loop,force`).
@@ -59,11 +59,18 @@ screen (image versions v8-v14 in NOTES.md):
                   an image whose bridge job never runs. Unproven in a
                   booted guest — the virtio-console /dev node is still
                   unknown and the helper's Apple-only code is uncompiled.
+  resolv-conf     W2 virtio-net (opt-in with --resolv-conf): write
+                  /etc/resolv.conf with `nameserver 10.0.2.3`, QEMU user
+                  NAT's DNS. The guest bring-up has no DHCP-learned resolver
+                  yet, so the virtio-net interface needs one before a real URL
+                  fetch can work. Off by default; rootfs.yml passes it only
+                  for net=virtio. Unproven in a booted guest.
 """
 import glob, os, plistlib, shutil, sys
 
 BUILD, VERSION = '20H392', '16.7.16'
 MOBILE = 501
+RESOLV_CONF = 'nameserver 10.0.2.3\n'
 
 # The four apps mkiosroot.sh keeps for first boot (docs/LS-PRESEED.md):
 # (app directory in the image, known CFBundleIdentifier fallback).
@@ -356,6 +363,40 @@ def install_bridge(root, binary=None):
     print('bridge job in compiled cache:', BRIDGE_CACHE_KEY)
 
 
+def resolv_conf(root):
+    """W2 virtio-net (opt-in, --resolv-conf only): give the guest a resolver.
+
+    QEMU's user NAT answers DNS on 10.0.2.3, but the bring-up has no
+    DHCP-learned resolver yet, so a URL fetch can fail at name resolution
+    even when the virtio-net interface is up. This writes the one-line
+    resolver the virtio path needs:
+
+        nameserver 10.0.2.3
+
+    /etc is a symlink to private/etc on iOS; os.path.isdir follows it, and
+    the open below follows it too, so the file lands in the mounted root
+    either way. Off by default: only rootfs.yml's net=virtio choice passes
+    the flag. Fails loudly, before shipping a half-configured image, when
+    /etc is missing or the file cannot be written. Idempotent: the content
+    is replaced, not appended. Unproven in a booted guest.
+    """
+    etc = os.path.join(root, 'etc')
+    if not os.path.isdir(etc):
+        print(f'error: no /etc directory at {etc}; cannot write '
+              'resolv.conf', file=sys.stderr)
+        sys.exit(1)
+    path = os.path.join(etc, 'resolv.conf')
+    try:
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(RESOLV_CONF)
+        os.chown(path, 0, 0)
+        os.chmod(path, 0o644)
+    except OSError as e:
+        print(f'error: could not write {path}: {e}', file=sys.stderr)
+        sys.exit(1)
+    print('resolv.conf', os.path.relpath(path, root))
+
+
 def saved_state(root):
     """Drop SpringBoard's UIKit saved-application state.
 
@@ -379,12 +420,13 @@ def main():
     argv = sys.argv[1:]
     ls_preseed_flag = '--ls-preseed' in argv
     install_bridge_flag = '--install-bridge' in argv
+    resolv_conf_flag = '--resolv-conf' in argv
     bridge_binary = None
     args = []
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ('--ls-preseed', '--install-bridge'):
+        if a in ('--ls-preseed', '--install-bridge', '--resolv-conf'):
             i += 1
         elif a == '--bridge-binary' and i + 1 < len(argv):
             bridge_binary = argv[i + 1]
@@ -404,6 +446,8 @@ def main():
         ls_preseed(root)
     if install_bridge_flag:
         install_bridge(root, bridge_binary)
+    if resolv_conf_flag:
+        resolv_conf(root)
     activation(root)
     audio(root)
     motion_usage(root)

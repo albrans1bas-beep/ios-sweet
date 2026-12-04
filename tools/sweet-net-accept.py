@@ -3,14 +3,20 @@
 
     python tools/sweet-net-accept.py stage-logs
     python tools/sweet-net-accept.py stage-logs --app Safari --json
+    python tools/sweet-net-accept.py stage-logs --mode virtio --expect accepted
     NET_VERDICT=accepted|refused|unknown
 
 #5 asked for a falsifiable test so that "networking works" can never again be a
 doc claim. It named the three rows, in this order, and this tool is those rows
 and nothing else:
 
-1. NIC attached      the launch record (result.json) says `network == 'usb-net'`
-                     - what QEMU was started with, not what the note says.
+1. NIC attached      for the usb / none paths (and the default --mode auto)
+                     the launch record (result.json) says `network` is
+                     `'usb-net'` / `'none'` - what QEMU was started with, not
+                     what the note says. For --mode virtio the evidence is the
+                     guest driver itself: a captured log contains a
+                     `SWEET VNET:` line, i.e. the virtio driver logged ring
+                     activity rather than QEMU merely having a device.
 2. Reached the stack the captured log contains `exec com.apple.WebKit.Networking`
                      - Safari's networking service actually started.
 3. The body drew     at least two framebuffer frames and the later one is lit,
@@ -19,8 +25,15 @@ and nothing else:
 
 Exit 0 accepted, 1 refused, 2 usage, 3 unknown.
 
+--mode virtio judges the in-progress virtio-net path (docs/VIRTIO-NET.md):
+the host side is qemu-sweet.py --net-virtio and the guest driver is gated by
+the sweetnet=1 boot arg. A `SWEET VNET:` line is the first rung, not a claim
+that packets flow or that the page loads - rows 2 and 3 still have to hold.
+usb and none keep the old launch-record rule; auto is the old default.
+
 Unknown is not a pass (the policy this repo keeps re-learning, #84/#85/#87). A
-missing launch record, a run with no logs, a single framebuffer frame, or a PNG
+missing launch record (outside --mode virtio, whose first rung is ring
+evidence), a run with no logs, a single framebuffer frame, or a PNG
 whose rows use a filter this reader does not implement - each of those answers
 "cannot tell", and "cannot tell" is exit 3 with the rung named. A tool that
 called any of them accepted would be #69's defect with a new name: an
@@ -44,6 +57,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEBKIT_RE = 'exec com.apple.WebKit.Networking'
+VNET_RE = 'SWEET VNET:'
 LOG_NAMES = ('sweetlog.txt', 'serial.txt', 'qemu.log', 'console.txt')
 BX, BY, TOP = 8, 16, 120          # sweet-latency.py's coarse grid, same numbers
 
@@ -144,7 +158,37 @@ def grid(w, h, rgb, stride):       # the order read_png returns
     return cells
 
 
-def rung_nic(outdir):
+def rung_vnet(outdir):
+    """First rung for --mode virtio: the guest driver's own ring evidence.
+
+    A `SWEET VNET:` line means the in-progress virtio-net driver ran and
+    logged ring work (probe, queue setup, rx/tx). That is stronger than
+    result.json's `network == 'virtio-net'`, which only says QEMU was
+    started with a device. No logs at all is unknown, not refused: the
+    difference between "the driver never logged" and "nothing was
+    captured" is the difference this suite keeps failing to keep.
+    """
+    seen = []
+    for name in LOG_NAMES:
+        path = os.path.join(outdir, name)
+        if not os.path.isfile(path):
+            continue
+        seen.append(name)
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if VNET_RE in line:
+                        return True, '%s: %s' % (name, line.strip()[:160])
+        except OSError:
+            continue
+    if not seen:
+        return None, 'no captured logs (%s) - cannot tell' % ', '.join(LOG_NAMES)
+    return False, 'none of %s contains %r' % (', '.join(seen), VNET_RE)
+
+
+def rung_nic(outdir, mode='auto'):
+    if mode == 'virtio':
+        return rung_vnet(outdir)
     path = os.path.join(outdir, 'result.json')
     if not os.path.isfile(path):
         return None, 'no launch record (result.json) - cannot tell what QEMU was started with'
@@ -153,11 +197,22 @@ def rung_nic(outdir):
     except (OSError, ValueError) as e:
         return None, 'result.json does not parse: %s' % e
     net = rec.get('network') if isinstance(rec, dict) else None
+    if mode == 'usb':
+        if net == 'usb-net':
+            return True, 'usb-net'
+        return False, 'result.json says network=%r, not usb-net' % (net,)
+    if mode == 'none':
+        if net == 'none':
+            return True, 'no NIC (requested)'
+        return False, 'result.json says network=%r, not none' % (net,)
     if net == 'usb-net':
         return True, 'usb-net'
     if net == 'none':
         return False, ('guest has no NIC (docs/VIRTIO-NET.md) - a blank Safari page is '
                        'expected here and is not a render bug')
+    if net == 'virtio-net':
+        return None, ('result.json says virtio-net; pass --mode virtio to judge '
+                      'the SWEET VNET: ring rung')
     return None, 'result.json has no network field'
 
 
@@ -214,6 +269,12 @@ def main(argv=None):
     ap.add_argument('--min-blocks', type=int, default=4,
                     help='coarse blocks that must move (default 4)')
     ap.add_argument('--json', action='store_true', help='print the verdict as JSON')
+    ap.add_argument('--mode', choices=('auto', 'usb', 'none', 'virtio'),
+                    default='auto',
+                    help='which network path to judge: auto reads result.json '
+                         '(the old behaviour), usb / none require that network '
+                         'value, virtio uses SWEET VNET: ring lines as the '
+                         'first rung instead of result.json (docs/VIRTIO-NET.md)')
     ap.add_argument('--expect', choices=('accepted', 'refused'),
                     help='also assert the verdict: exit 1 when it differs, so CI can '
                          'require refused on the documented no-NIC path and accepted '
@@ -223,7 +284,8 @@ def main(argv=None):
         print('sweet-net-accept: not a directory: %s' % a.outdir, file=sys.stderr)
         return 2
 
-    rows = [('nic', rung_nic(a.outdir)),
+    first_rung = 'vnet' if a.mode == 'virtio' else 'nic'
+    rows = [(first_rung, rung_nic(a.outdir, a.mode)),
             ('webkit', rung_webkit(a.outdir)),
             ('body', rung_body(a.outdir, a.min_lift, a.min_blocks))]
     if any(v is None for _n, (v, _d) in rows):

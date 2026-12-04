@@ -1,46 +1,53 @@
-# W2: networking — virtio-net → `ue0` + host NAT
+# W2: networking — virtio-net → `vnet0` + host NAT
 
 Design note for PLAN-V2 W2. Exit: no hardware-query timeouts in the
 first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
 
-## Current state (2026-12-02)
+## Current state (2026-12-04)
 
-- Update: `tools/qemu-sweet.py --net` now attaches the approach-1 device
-  (`qemu-xhci` + `usb-net` on `-netdev user`); tested locally with a
-  stubbed QEMU (the three device lines appear with `--net`, absent
-  without it). Still unverified in a booted guest: whether
-  `AppleUSBEthernet` binds it as `ue0` and Safari loads a page.
-- Update: `tools/qemu-sweet.py --extra-args '...'` appends extra QEMU
-  arguments verbatim (issue #5) — the escape hatch for one-off device
-  variants, so experiments keep the launcher plumbing (`mon.txt`,
-  `fb.png`, `qemu.log`) instead of a hand-built QEMU line. The exact
-  test from issue #5 (`qemu-xhci` + `usb-net` on user NAT) is already
-  `--net`, so no new flag was needed for that test itself.
-- Update: the rootfs job now logs the ethernet drivers in the staged
-  image while it is mounted (`ls /System/Library/Extensions` for a
-  kext, `grep -r USBEthernet /System/Library/DriverExtensions` for a
-  DEXT) — that answers "is there a driver at all" on the next run,
-  and the booted test only has to answer the binding question.
-- Before that, `tools/qemu-sweet.py` attached no network device at all:
-  no `-netdev`, no `virtio-net`, no USB bus. The guest had no NIC.
-- Safari opens but stays blank. iOS ships no virtio-net driver, so
-  attaching a virtio-net device alone changes nothing: nothing in the
-  guest would bind to it.
-- W2 in `docs/PROGRESS.md`: virtio-blk / gpu / input done; virtio-net →
-  `ue0` + host NAT, reachability stub, battery/thermal/power stubs and
-  the silent audio sink are all still open.
+- **The virtio-net path is in progress and unproven.** The host side is
+  staged: `tools/qemu-sweet.py --net-virtio` attaches
+  `-netdev user,id=net0` + `-device virtio-net-device,netdev=net0`
+  (the `virt` board has no PCI bus, so it is never `virtio-net-pci`),
+  records `network: virtio-net` in `result.json`, and silences the
+  no-NIC notice. `rootfs.yml`'s `net: virtio` choice bakes
+  `sweetnet=1` into the payload cmdline, writes `/etc/resolv.conf`
+  with `nameserver 10.0.2.3` into the image, and runs the smoke with
+  `--net-virtio`. `tools/sweet-net-accept.py --mode virtio` takes
+  `SWEET VNET:` ring lines as its first rung. **No booted guest has
+  run this path, and no result here proves networking works.**
+- **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
+  Patch `xnu/patches/0075-sweet-usb-ecm.patch` (`bsd/dev/sweet_usb.c`)
+  implements the **phone as a USB device**: the DWC device controller
+  presents a CDC-ECM function and a `ue0` / 192.168.7.2/24 interface to
+  a USB **host**. QEMU's `usb-net` needs the opposite: the guest would
+  have to be a USB **host** with an xHCI controller driver and a
+  CDC-ECM class driver. 0075 adds neither, so it cannot make `--net`
+  bind. The `--net` device lines remain only as an experiment.
+- `tools/qemu-sweet.py --extra-args '...'` still appends raw QEMU
+  arguments for one-off device work; it is an escape hatch, not a
+  network path by itself.
+- The old note "iOS ships no virtio-net driver" is why the virtio path
+  needs guest code at all. The in-progress kernel patch is that driver;
+  its contract is the `sweetnet=1` boot arg and the `vnet0` interface
+  name (as documented by the launcher). Treat that as the intended
+  interface, not as a measured one.
+- W2 in `docs/PROGRESS.md`: battery/thermal/power stubs and the silent
+  audio sink are still open alongside the network work.
 
 ## The idea
 
-Do not write a network driver. Give the guest a device iOS already
-knows: a USB CDC-Ethernet adapter. iOS's `AppleUSBEthernet` binds CDC-ECM
-devices and names the interface `ue0`. QEMU can emulate exactly that
-device, so the guest side needs no new code at all.
+There were two directions: give the guest a device it already knows
+(USB Ethernet), or write a small virtio-net driver and use QEMU's
+native virtio-mmio transport. The first is dead as staged (above); the
+second is in progress. Both use QEMU's user NAT (slirp): guest
+10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3, no host setup and no admin
+rights.
 
-## Approach 1 (first): QEMU `usb-net` + user NAT
+## Approach 1 (dead as staged): QEMU `usb-net` + user NAT
 
-Add a `--net` flag to `tools/qemu-sweet.py`, following the same pattern
-as the existing `--gpu` / `--input` device lines:
+The original plan was zero guest code: attach a USB CDC-Ethernet
+adapter that iOS's `AppleUSBEthernet` would bind as `ue0`.
 
 ```text
 -device qemu-xhci,id=xhci
@@ -48,33 +55,55 @@ as the existing `--gpu` / `--input` device lines:
 -netdev user,id=net0
 ```
 
-- `qemu-xhci` is needed because the `virt` machine has no USB bus by
-  default.
-- `-netdev user` is QEMU's built-in NAT (slirp): the guest gets
-  10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3. No host setup, no admin
-  rights, works on the Windows host exactly as on Linux CI.
-- Outbound traffic is what the emulator needs (Safari, the local
-  "Sweet App Store" catalog, software-update stubs). Inbound connections
-  are not needed; do not add `hostfwd` until something asks for it.
-
-Why this wins: zero guest code, zero host setup, and the same three
-lines work in CI and on the user's Windows machine.
+`qemu-xhci` is needed because the `virt` machine has no USB bus by
+default. The device lines are still what `--net` emits, and they are
+valid QEMU arguments, but that is all they are: they do not give the
+guest a USB host stack or a CDC-ECM host driver. Patch 0075 puts the
+phone on the **device** side of a USB link (it makes a PC see the
+phone as Ethernet), which is the wrong side for this test and cannot
+make QEMU's emulated adapter bind. Do not cite `--net` as a networking
+path until a booted guest shows `ue0` up and a page load; as staged it
+has no route to that.
 
 ## Approach 2 (fallback): reachability stub only
 
-If `AppleUSBEthernet` refuses to bind QEMU's emulated adapter, stub
-`SCNetworkReachability` to always report "online" so `NSURLSession`
-does not hang, and accept that real fetches fail. This unblocks app
-launch and UI flows that gate on reachability, but Safari stays blank.
-It is a stopgap, not a network.
+If no NIC can bind, stub `SCNetworkReachability` to always report
+"online" so `NSURLSession` does not hang, and accept that real fetches
+fail. This unblocks app launch and UI flows that gate on reachability,
+but Safari stays blank. It is a stopgap, not a network.
 
-## Approach 3 (last resort): write a virtio-net driver for XNU
+## Approach 3 (current, in progress): virtio-net driver for XNU
 
-A new IOKit networking kext mapping virtio-net rings to an iOS
-interface. Months of work, a new kernel patch series, and it still
-needs the NAT side from approach 1. Only if approach 1 provably
-cannot bind. Do not start this without a booted-guest test showing
-approach 1 failing.
+A small IOKit networking driver mapping virtio-net rings to an iOS
+interface, gated by `sweetnet=1` and naming it `vnet0`. The QEMU side
+is already the standard virtio-mmio transport:
+
+```text
+-netdev user,id=net0
+-device virtio-net-device,netdev=net0
+```
+
+The launcher also keeps `-global virtio-mmio.force-legacy=false`, the
+same modern-transport setting every other virtio device on this guest
+uses. The guest patch is another worker's change and is not in this
+note's scope.
+
+What exists on the host/rootfs side today:
+
+- `tools/qemu-sweet.py --net-virtio`: the two device lines above,
+  `network: virtio-net` in `result.json`, a launch note, mutual
+  exclusion with `--net`, and no no-NIC notice.
+- `.github/workflows/rootfs.yml` `net: virtio`: adds `sweetnet=1` to
+  the baked payload cmdline, runs `sweet-root-tweaks.py
+  --resolv-conf` while the image is mounted (`/etc/resolv.conf`,
+  `nameserver 10.0.2.3`), and launches the smoke with `--net-virtio`.
+- `tools/sweet-net-accept.py --mode virtio`: the first acceptance rung
+  is a `SWEET VNET:` line in the captured ring/log, not
+  `result.json`'s network value. Rungs 2 (WebKit.Networking exec) and
+  3 (blank → drawn frame) are unchanged.
+
+None of those is proof. The missing pieces are the driver binding the
+mmio transport, a configured address on `vnet0`, and a real fetch.
 
 ## Battery / thermal / power stubs
 
@@ -91,28 +120,50 @@ QEMU `-audio none` already exists as a backend; wire it as the default
 in `qemu-sweet.py` so the guest audio stack has a sink that accepts
 samples and drops them, instead of blocking on a missing device.
 
-## Verify in a booted guest (first test)
+## Verify in a booted guest (virtio path)
 
-1. Boot with `--net`, wait for SpringBoard.
-2. `ifconfig ue0` — the interface exists and has 10.0.2.15.
-3. `ping -c 2 10.0.2.2` — the NAT gateway answers.
-4. Safari loads `http://example.com` — a page renders.
-5. Ring dump for the first 5 minutes shows no hardware-query timeouts.
+1. Dispatch `rootfs.yml` with `net=virtio` (or boot locally with
+   `--net-virtio` and a payload cmdline containing `sweetnet=1`), wait
+   for SpringBoard.
+2. Ring dump contains `SWEET VNET:` lines — the acceptance tool's
+   first rung. No line means the driver did not reach its probe/ring
+   setup, whatever QEMU had attached.
+3. `ifconfig vnet0` — the interface exists and has 10.0.2.15. Whether
+   that comes from DHCP or static configuration is not decided yet.
+4. `cat /etc/resolv.conf` — `nameserver 10.0.2.3` (staged on the
+   `net=virtio` image).
+5. `ping -c 2 10.0.2.2` — the NAT gateway answers.
+6. Safari loads `http://example.com` — a page renders.
+7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
+
+The usb checks (`ifconfig ue0`) only apply if approach 1 is ever
+revived with a guest-side USB host/CDC-ECM driver.
 
 ## Open questions (need a booted guest)
 
-- Does `AppleUSBEthernet` bind QEMU's `usb-net` adapter (vendor
-  0x0525, product 0xa4a2)? The CDC-ECM class match says it should, but
-  only a booted guest proves it.
-- Does the `virt` machine's `qemu-xhci` sit on a bus the iOS USB stack
-  enumerates, or does the guest need a USB controller patch?
-- Does iOS need a DHCP offer with a specific option set before it
-  marks `ue0` up? slirp's DHCP is minimal; watch for the interface
-  staying down.
+- Does the in-progress driver bind the virtio-mmio transport with
+  `-global virtio-mmio.force-legacy=false`, or does it assume legacy
+  register layout?
+- Does the driver configure 10.0.2.15 itself, or does iOS need a DHCP
+  client on `vnet0` first? slirp's DHCP is minimal; watch for the
+  interface staying down.
+- Does the resolver at `/etc/resolv.conf` get used by
+  `mDNSResponder`/`getaddrinfo`, or does iOS read its DNS from another
+  store?
+- Does `SWEET VNET:` appear on every boot the driver probes, or only
+  when the queue setup succeeds? The acceptance tool treats any such
+  line as rung 1; a success-only marker would be stronger.
+- Does WebKit.Networking exec and draw a page once the interface is
+  up, or does the blank page have a second cause (reachability, TLS
+  trust store, entitlement)?
 
 ## Stop rule
 
-If approach 1 does not produce a bound `ue0` after two booted-guest
-attempts with different USB controller placements (xhci on the PCIe
-root vs. a second controller), stop and switch to approach 2 for the
-milestone, then revisit with the DSC-patch fallback in mind.
+If two booted-guest attempts with the virtio driver show no
+`SWEET VNET:` probe/ring line, stop and switch to approach 2
+(reachability stub) for the milestone; record the ring dump as the
+evidence. If the lines appear but `vnet0` never configures, try a
+static address before touching the driver again. Do not report the
+virtio path as working until the acceptance run is `accepted` with
+rows 2 and 3 as well, and do not cite host-side device lines as guest
+evidence.

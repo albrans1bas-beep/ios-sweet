@@ -29,12 +29,15 @@ on:
         type: boolean
         default: false
       net:
-        description: 'Attach the USB CDC-Ethernet adapter (--net): qemu-xhci +
-          usb-net on user NAT, iOS binds it as ue0. Off by default because the
-          guest running without a NIC is a measured outcome here, not a failure
-          (issue #5, docs/VIRTIO-NET.md approach 1)'
-        type: boolean
-        default: false
+        description: 'Guest NIC: none (the measured no-NIC default), usb
+          (qemu-xhci + usb-net on user NAT, the usb-net experiment) or virtio
+          (virtio-net-device on user NAT for the in-progress sweetnet=1 driver,
+          interface vnet0). virtio also bakes sweetnet=1 into the payload
+          cmdline and stages /etc/resolv.conf with DNS 10.0.2.3 (issue #5,
+          docs/VIRTIO-NET.md)'
+        type: choice
+        options: ['none', 'usb', 'virtio']
+        default: 'none'
       qemu_vphone:
         description: 'Build YahiaAngelo/qemu-vphone (QEMU 10.2.2 + iOS TCG work) and smoke with it'
         type: boolean
@@ -217,12 +220,19 @@ jobs:
           # W8 rung 2, item 4: install the bridge helper when xnu.yml
           # published one; without it the image simply has no bridge and
           # the smoke ping gate stays report-only ('no-answer').
+          # Issue #5: net=virtio also writes /etc/resolv.conf with QEMU
+          # user NAT's DNS (10.0.2.3); the guest bring-up has no
+          # DHCP-learned resolver for the virtio-net interface yet.
+          TWEAK_ARGS=()
+          if [ "${{ inputs.net }}" = "virtio" ]; then
+            TWEAK_ARGS+=(--resolv-conf)
+          fi
           if [ -f tools/sweetbridge ]; then
-            sudo python3 tools/sweet-root-tweaks.py --install-bridge /mnt/iosroot
+            TWEAK_ARGS+=(--install-bridge)
           else
             echo 'no sweetbridge binary -- skipping the bridge install'
-            sudo python3 tools/sweet-root-tweaks.py /mnt/iosroot
           fi
+          sudo python3 tools/sweet-root-tweaks.py "${TWEAK_ARGS[@]}" /mnt/iosroot
           # Issue #5: does this kernel collection ship any USB-Ethernet
           # driver at all? A kext (AppleUSBEthernet family) or a DEXT
           # decides whether the usb-net test can ever bind. Logged only:
@@ -455,8 +465,17 @@ jobs:
           # default: patch 0097 reads it to size the touch mapper, and
           # until now no tool ever put it in the baked cmdline, so the
           # parser only fired when the arg was passed by hand.
+          # Issue #5: net=virtio adds sweetnet=1, the gate for the
+          # in-progress guest virtio-net driver. The default (none) and
+          # the usb experiment keep the cmdline byte-identical.
+          CMDLINE="rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
+          NET_ARGS=()
+          case "${{ inputs.net }}" in
+            usb) NET_ARGS+=(--net) ;;
+            virtio) NET_ARGS+=(--net-virtio); CMDLINE="$CMDLINE sweetnet=1" ;;
+          esac
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
-            "$BIG"/payload.bin --cmdline "rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
+            "$BIG"/payload.bin --cmdline "$CMDLINE"
           # #69: print the launch identity before the guest starts.
           # Run 47070117598 reported counts and nothing about what it
           # launched, because the only place these hashes appear -- the
@@ -482,8 +501,8 @@ jobs:
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
-            --gpu --input both --smp 2 --bridge --fail-on-panic         --display '${{ inputs.display }}' 
-            ${{ inputs.net && '--net' || '' }} > qemu-out/smoke.log 2>&1 &
+            --gpu --input both --smp 2 --bridge --fail-on-panic \
+            --display '${{ inputs.display }}' "${NET_ARGS[@]}" > qemu-out/smoke.log 2>&1 &
           QPID=$!
 
           # issue #7, the growth half: sample qemu.log while the guest runs, so
@@ -729,7 +748,10 @@ jobs:
             echo "version  $(qemu-system-aarch64 --version 2>/dev/null | head -1)"
             echo "which    $(command -v qemu-system-aarch64 2>/dev/null)"
             echo "display  ${{ inputs.display }}"
-            echo "network  $([ "${{ inputs.net }}" = "true" ] && echo usb-net || echo 'none - guest has no NIC, see docs/VIRTIO-NET.md')"
+            case "${{ inputs.net }}" in
+              none) echo "network  none - guest has no NIC, see docs/VIRTIO-NET.md" ;;
+              *) echo "network  ${{ inputs.net }}" ;;
+            esac
             echo '```'
             # A host with no glxinfo is "GL provider unknown", not "no GL":
             # the two are different causes with opposite fixes (#69).
@@ -1253,18 +1275,26 @@ jobs:
           [ -n "$POSTBOOT_IMG" ] && sudo qemu-nbd --disconnect "$POSTBOOT_IMG" 2>/dev/null || true
 
       # issue #5: 'networking works' is measured here or it is not claimed. With
-      # net=true the three rows must all hold; with net=false the documented
-      # outcome is a blank Safari page, so refused is the expected verdict and a
-      # run that somehow draws anyway fails rather than passing quietly. unknown
+      # net=usb the three rows must all hold; with net=virtio the first row is
+      # SWEET VNET: ring evidence from the guest driver. Accepted is the target
+      # on both NIC paths, so a run that cannot show its evidence fails this
+      # step instead of passing quietly. With net=none the documented outcome
+      # is a blank Safari page, so refused is the expected verdict and a run
+      # that somehow draws anyway fails rather than passing quietly. unknown
       # (missing record, no logs, one frame, an undecodable PNG) fails in both
       # directions - an unmeasured run never reads as an expectation met.
       - name: Network acceptance (issue #5)
         if: always() && !inputs.skip_smoke
         shell: bash
         run: |
-          want=$([ "${{ inputs.net }}" = "true" ] && echo accepted || echo refused)
+          want=refused
+          NET_ACCEPT_ARGS=()
+          case "${{ inputs.net }}" in
+            usb) want=accepted ;;
+            virtio) want=accepted; NET_ACCEPT_ARGS+=(--mode virtio) ;;
+          esac
           python3 tools/sweet-net-accept.py stage-logs --app Safari \
-            --expect "$want" | tee -a "$GITHUB_STEP_SUMMARY"
+            "${NET_ACCEPT_ARGS[@]}" --expect "$want" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # #1: the image rides along whenever a snapshot was taken, not
       # only when keep_image is set -- the snapshot artifact is an

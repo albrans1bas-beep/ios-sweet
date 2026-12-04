@@ -5,8 +5,8 @@ sweet-root-tweaks.py turns the plain mkiosroot.sh output into the
 images that reach the home screen: launchd.plist edits, container
 dirs, the activation data ark, the audio / MediaToolbox crash fixes,
 the motion-usage descriptions, the saved-state purge, Reduce Motion /
-Reduce Transparency, the opt-in LaunchServices pre-seed and the
-opt-in sweetbridge install. Until now it had no suite at all - it
+Reduce Transparency, the opt-in LaunchServices pre-seed, the opt-in sweetbridge install and
+the opt-in resolv.conf write. Until now it had no suite at all - it
 only ever ran on the author's host and in CI against a real mounted
 image, so a regression in a plist key or a container path would only
 show up as a guest that never reaches the home screen. These checks
@@ -37,11 +37,14 @@ pin the rules that matter:
     with no KeepAlive, re-run updating in place, and the three loud
     failures (missing binary, missing cache, no LaunchDaemons
     parent) before anything is written;
+  * resolv-conf: the one-line user-NAT resolver written root-owned
+    0644, an idempotent re-run, and the two loud failures (missing
+    /etc, unwritable resolv.conf);
   * saved state: the SpringBoard saved-state dirs removed, missing
     dirs fine;
   * the CLI: usage exit with no root or a root without
     System/Library/xpc, a full run writing the migration /
-    SpringBoard / Setup prefs, and both opt-in steps off by default.
+    SpringBoard / Setup prefs, and the opt-in steps off by default.
 
 Run: python tools/test_sweet_root_tweaks.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -196,6 +199,7 @@ def fresh_root(mod):
         f.write(b'state\n')
     os.makedirs(os.path.join(root, 'private/var/mobile/Library/Preferences'),
                 exist_ok=True)
+    os.makedirs(os.path.join(root, 'etc'), exist_ok=True)
     return root
 
 
@@ -560,7 +564,51 @@ def main():
     check('install-bridge exits 1 when the cache has no LaunchDaemons parent',
           code == 1 and not os.path.exists(os.path.join(root, 'usr/local/bin')))
 
-    # 32-33. saved state: dirs removed, missing dirs fine.
+    # 32-35. resolv-conf: the opt-in resolver, idempotent, two loud failures.
+    root = fresh_root(mod)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        mod.resolv_conf(root)
+    resolv = os.path.join(root, 'etc/resolv.conf')
+    content = (open(resolv, encoding='utf-8').read()
+               if os.path.exists(resolv) else '')
+    check('resolv-conf writes nameserver 10.0.2.3 root-owned 0644',
+          content == mod.RESOLV_CONF and mode_ok(resolv, 0o644)
+          and chowned(resolv, 0, 0),
+          f'content={content!r}')
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.resolv_conf(root)
+    again = (open(resolv, encoding='utf-8').read()
+             if os.path.exists(resolv) else '')
+    check('resolv-conf re-run replaces the file with the same one line',
+          again == mod.RESOLV_CONF, f'content={again!r}')
+    root = fresh_root(mod)
+    shutil.rmtree(os.path.join(root, 'etc'))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.resolv_conf(root)
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('resolv-conf exits 1 and writes nothing when /etc is missing',
+          code == 1 and 'no /etc directory' in err.getvalue()
+          and not os.path.exists(os.path.join(root, 'etc')),
+          err.getvalue().strip())
+    root = fresh_root(mod)
+    os.makedirs(os.path.join(root, 'etc/resolv.conf'))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.resolv_conf(root)
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('resolv-conf exits 1 when /etc/resolv.conf cannot be written',
+          code == 1 and 'could not write' in err.getvalue(),
+          err.getvalue().strip())
+
+    # 36-37. saved state: dirs removed, missing dirs fine.
     root = fresh_root(mod)
     csstore = os.path.join(root, 'private/var/mobile/Library/Saved Application State',
                            'com.apple.springboard.csstore')
@@ -609,7 +657,16 @@ def main():
     check('CLI full run leaves the opt-in steps off by default',
           not os.path.exists(os.path.join(
               root, 'private/var/containers/Data/com.apple.Preferences'))
-          and not os.path.exists(os.path.join(root, 'usr/local/bin/sweetbridge')))
+          and not os.path.exists(os.path.join(root, 'usr/local/bin/sweetbridge'))
+          and not os.path.exists(os.path.join(root, 'etc/resolv.conf')))
+    root = fresh_root(mod)
+    code, out = run_main(mod, '--resolv-conf', root)
+    resolv = os.path.join(root, 'etc/resolv.conf')
+    content = (open(resolv, encoding='utf-8').read()
+               if os.path.exists(resolv) else '')
+    check('CLI --resolv-conf writes the user-NAT resolver',
+          code is None and content == mod.RESOLV_CONF,
+          f'code={code} content={content!r}')
     root = fresh_root(mod)
     binary = fake_bridge_binary(root)
     code, out = run_main(mod, '--ls-preseed', '--install-bridge',
