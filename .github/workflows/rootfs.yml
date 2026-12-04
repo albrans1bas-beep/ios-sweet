@@ -223,9 +223,15 @@ jobs:
           # Issue #5: net=virtio also writes /etc/resolv.conf with QEMU
           # user NAT's DNS (10.0.2.3); the guest bring-up has no
           # DHCP-learned resolver for the virtio-net interface yet.
+          # It also installs the com.sweet.vnet LaunchDaemon, which
+          # addresses vnet0 (10.0.2.15) and adds the default route
+          # (10.0.2.2) at boot - the driver attaches the link but owns
+          # no address. Issue #95: 42b2568 dropped that flag and
+          # virtio staged DNS alone, so keep it on this branch.
           TWEAK_ARGS=()
           if [ "${{ inputs.net }}" = "virtio" ]; then
             TWEAK_ARGS+=(--resolv-conf)
+            TWEAK_ARGS+=(--install-vnet-up)
           fi
           if [ -f tools/sweetbridge ]; then
             TWEAK_ARGS+=(--install-bridge)
