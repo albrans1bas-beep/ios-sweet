@@ -9,8 +9,9 @@ sweetlog.txt, fb-*.png), written into a tempdir. The point of the suite is the
 fail-closed half: every way of *not measuring* must come back unknown (exit 3),
 never accepted, because that is the failure this repository keeps making - an
 unmeasured run logged as a measured one (#84, #85, #87, #69). It also pins the
-virtio mode, whose first rung is `SWEET VNET:` ring evidence instead of
-result.json's network field, while usb / none keep the old rule.
+virtio mode, whose first rung is the driver's `SWEET VNET: vnet0 up` readiness
+line (#97: probe and failure lines share the prefix and must not count),
+while usb / none keep the old rule.
 """
 
 import importlib.util
@@ -83,8 +84,13 @@ def drawn(x, y):
     return (240, 240, 240) if y > PANEL_H // 3 else (20, 20, 20)
 
 
+VNET_READY_LINE = ('SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via '
+                   '10.0.2.2, dns 10.0.2.3')
+
+
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
-                frames=(blank, blank), filt=0, vnet=False):
+                frames=(blank, blank), filt=0, vnet=False,
+                vnet_line=VNET_READY_LINE):
     out = os.path.join(tmp, 'stage-logs')
     os.makedirs(out, exist_ok=True)
     if record:
@@ -94,7 +100,7 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
     if logs is None:
         logs = ['boot\n', 'exec com.apple.WebKit.Networking\n']
         if vnet:
-            logs.append('SWEET VNET: vnet0 rx ring ready\n')
+            logs.append(vnet_line + '\n')
     if logs is not False:
         with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
                   newline='\n') as f:
@@ -202,13 +208,13 @@ def main():
               rc == 3 and verdict_of(so) == 'unknown'
               and '--mode virtio' in so, 'rc=%d' % rc)
 
-    # --- the virtio mode: ring evidence is the first rung -----------------
+    # --- the virtio mode: the readiness line is the first rung ------------
     with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, network='virtio-net', vnet=True,
                           frames=(blank, drawn))
         rc, so, se = run(out, '--mode', 'virtio')
-        check('virtio mode accepts SWEET VNET ring evidence plus a drawn page',
-              rc == 0 and verdict_of(so) == 'accepted' and 'SWEET VNET:' in so,
+        check('virtio mode accepts the vnet0 up readiness line plus a drawn page',
+              rc == 0 and verdict_of(so) == 'accepted' and 'vnet0 up' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -217,6 +223,30 @@ def main():
         check('virtio mode with no SWEET VNET line -> refused, rung named',
               rc == 1 and verdict_of(so) == 'refused'
               and 'SWEET VNET' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    # --- #97: probe and failure lines share the prefix and must not count -
+    for msg in ('SWEET VNET: no virtio-mmio transport with a net device found',
+                'SWEET VNET: ifnet_attach failed (6)'):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = make_outdir(tmp, network='virtio-net', vnet=True,
+                              vnet_line=msg, frames=(blank, drawn))
+            rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
+            check('#97: %r is refused, never accepted' % msg[:40],
+                  rc == 1 and verdict_of(so) == 'refused'
+                  and 'readiness line' in so,
+                  'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', frames=(blank, drawn),
+                          logs=['boot\n', 'exec com.apple.WebKit.Networking\n',
+                                'SWEET VNET: sweetnet=1, probing virtio-mmio\n',
+                                'SWEET VNET: virtio-net at transport 0 (0x0)\n',
+                                'SWEET VNET: queues rx 0 tx 1, 256 descriptors each, dma 0x0\n'])
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('#97: probe-only lines (no vnet0 up) -> refused, not accepted',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'readiness line' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
