@@ -1,5 +1,9 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### List guest symlink entries in the network tool inventory (#100)
+
+The workflow loop listed a guest-absolute ifconfig symlink and a regular route file in a temporary root.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
