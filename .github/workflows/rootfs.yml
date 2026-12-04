@@ -217,6 +217,16 @@ jobs:
           sudo fsck.hfsplus -fy "$BIG"/rootfs.img || true
           sudo mkdir -p /mnt/iosroot
           sudo mount -t hfsplus -o loop,force "$BIG"/rootfs.img /mnt/iosroot
+          # Issue #5: which network tools does this image actually ship?
+          # The first net=virtio run failed because /sbin/ifconfig is
+          # absent; list the candidates here (report-only) before the
+          # tweak step decides how to address vnet0.
+          echo '--- network tools in the staged rootfs (issue #5) ---'
+          for p in sbin/ifconfig usr/sbin/ifconfig bin/ifconfig \
+                   usr/bin/ifconfig sbin/route usr/sbin/route \
+                   usr/sbin/ipconfig usr/libexec/ipconfig sbin/ipconfig; do
+            if [ -e "/mnt/iosroot/$p" ]; then ls -l "/mnt/iosroot/$p"; fi
+          done
           # W8 rung 2, item 4: install the bridge helper when xnu.yml
           # published one; without it the image simply has no bridge and
           # the smoke ping gate stays report-only ('no-answer').
