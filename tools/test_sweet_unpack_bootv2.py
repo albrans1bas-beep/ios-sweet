@@ -68,7 +68,8 @@ def make_boot(path, ver=0, page_size=2048, kernel=b"K" * 100,
 
 def read_header(outdir):
     info = {}
-    for line in open(os.path.join(outdir, "header.txt")):
+    for line in open(os.path.join(outdir, "header.txt"),
+                     encoding='utf-8', errors='replace'):
         k, _, v = line.rstrip("\n").partition(": ")
         info[k] = v
     return info
@@ -231,6 +232,11 @@ def test_bad_name_bytes(tmp):
     check("non-utf8 name exit 0", r.returncode == 0, r.stderr)
     check("non-utf8 name header written",
           os.path.isfile(os.path.join(out, "header.txt")))
+    # The replacement characters survive the round trip instead of
+    # dying on a cp1252 console: the file is UTF-8, not locale text.
+    info = read_header(out)
+    check("non-utf8 name survives as replacement chars",
+          info.get("name") == "\ufffd\ufffd", str(info.get("name")))
 
 
 def main():
