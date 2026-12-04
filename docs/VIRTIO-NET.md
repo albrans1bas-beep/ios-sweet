@@ -18,7 +18,10 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   `route add default 10.0.2.2` (the driver attaches the link but owns
   no address, and iOS has no DHCP client for a raw KPI ifnet), and
   runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
-  --mode virtio` takes `SWEET VNET:` ring lines as its first rung.
+  --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
+  line as its first rung (any `SWEET VNET:` line used to count, including
+  failure diagnostics — #97 fixed that: probe and failure lines share
+  the prefix and never count).
   **No booted guest has run this path, and no result here proves
   networking works.**
 - **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
@@ -103,9 +106,10 @@ What exists on the host/rootfs side today:
   --resolv-conf` while the image is mounted (`/etc/resolv.conf`,
   `nameserver 10.0.2.3`), and launches the smoke with `--net-virtio`.
 - `tools/sweet-net-accept.py --mode virtio`: the first acceptance rung
-  is a `SWEET VNET:` line in the captured ring/log, not
-  `result.json`'s network value. Rungs 2 (WebKit.Networking exec) and
-  3 (blank → drawn frame) are unchanged.
+  is the driver's `SWEET VNET: vnet0 up` readiness line in the captured
+  ring/log, not `result.json`'s network value. Probe and failure lines
+  with the same prefix do not count (#97). Rungs 2 (WebKit.Networking
+  exec) and 3 (blank → drawn frame) are unchanged.
 
 None of those is proof. The missing pieces are the driver binding the
 mmio transport, a configured address on `vnet0`, and a real fetch.
@@ -130,9 +134,10 @@ samples and drops them, instead of blocking on a missing device.
 1. Dispatch `rootfs.yml` with `net=virtio` (or boot locally with
    `--net-virtio` and a payload cmdline containing `sweetnet=1`), wait
    for SpringBoard.
-2. Ring dump contains `SWEET VNET:` lines — the acceptance tool's
-   first rung. No line means the driver did not reach its probe/ring
-   setup, whatever QEMU had attached.
+2. Ring dump contains `SWEET VNET: vnet0 up` — the acceptance tool's
+   first rung. Probe-only lines mean the driver started but never
+   brought the interface up; no line means the driver did not reach
+   its probe/ring setup, whatever QEMU had attached.
 3. `ifconfig vnet0` — the interface exists and has 10.0.2.15. Whether
    that comes from DHCP or static configuration is not decided yet.
 4. `cat /etc/resolv.conf` — `nameserver 10.0.2.3` (staged on the
@@ -155,9 +160,12 @@ revived with a guest-side USB host/CDC-ECM driver.
 - Does the resolver at `/etc/resolv.conf` get used by
   `mDNSResponder`/`getaddrinfo`, or does iOS read its DNS from another
   store?
-- Does `SWEET VNET:` appear on every boot the driver probes, or only
-  when the queue setup succeeds? The acceptance tool treats any such
-  line as rung 1; a success-only marker would be stronger.
+- Answered in #97: the driver logs `SWEET VNET:` on probe and on
+  failure too, so the acceptance tool now requires the success-only
+  marker `SWEET VNET: vnet0 up` — the last line `sweet_vnet_start()`
+  prints, after the thread starts. Probe-only and error-only logs
+  fail rung 1; a fixture with either failure message now comes back
+  refused, verified in `tools/test_sweet_net_accept.py` (30/30).
 - Does WebKit.Networking exec and draw a page once the interface is
   up, or does the blank page have a second cause (reachability, TLS
   trust store, entitlement)?
@@ -172,3 +180,5 @@ static address before touching the driver again. Do not report the
 virtio path as working until the acceptance run is `accepted` with
 rows 2 and 3 as well, and do not cite host-side device lines as guest
 evidence.
+
+SHA: 57ab10e5c069e67962e125da81c4ed7d8c053296
