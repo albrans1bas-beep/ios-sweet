@@ -30,6 +30,7 @@ Exit status is 0 when every check passes.
 """
 import hashlib
 import json
+from pathlib import Path
 import os
 import re
 import struct
@@ -203,6 +204,32 @@ def main():
     block = extract_gate_block()
     check('the shipped block is the lit-band derivation, not the sha-diff',
           'png_lit_fraction' in block and 'hashlib.sha256' not in block)
+
+    for status, ring, expected in [
+            ('incomplete_decode', 'panic(cpu 0): synthetic', 1),
+            ('no_panic_observed', 'SWEET EARLY PANIC: synthetic', 1),
+            ('panic', '', 1),
+            (None, 'panic(cpu 2 caller 0x100): synthetic', 1),
+            ('no_panic_observed', 'guest booted', 0),
+            ('incomplete_decode', 'guest booted', None),
+            ('no_panic_observed', '', None)]:
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts = Path(tmp, 'qemu-out')
+            artifacts.mkdir()
+            metrics_file = artifacts / 'metrics.json'
+            metrics_file.write_text('{"panic_count": {"value": 0}}')
+            if status:
+                (artifacts / 'result.json').write_text(json.dumps({'status': status}))
+            Path(tmp, 'sweetlog.txt').write_text(ring)
+            rc, output, metrics = run_block(tmp)
+            gate = subprocess.run([sys.executable, os.path.join(HERE, 'sweet-metric-gate.py'),
+                                   '--current', str(metrics_file), '--baseline',
+                                   os.path.join(HERE, '..', 'docs', 'metrics-baseline.json')],
+                                  capture_output=True, text=True)
+            measured = metrics.get('panic_count', {}).get('value')
+            check(f'#107 {status}, {ring!r}: panic_count={expected}',
+                  rc == 0 and measured == expected and gate.returncode == int(expected != 0),
+                  f'producer={rc} metric={measured} gate={gate.returncode}')
 
     # Replay of run 47326410902.
     tmp = tempfile.mkdtemp()
