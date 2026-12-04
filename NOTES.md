@@ -1,5 +1,9 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Require exact vnet route fields from a successful lookup (#98)
+
+Root tweaks passed 63/63 on Linux, including both near matches and the failed lookup.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

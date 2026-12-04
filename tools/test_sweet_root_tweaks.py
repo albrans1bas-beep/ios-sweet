@@ -712,7 +712,7 @@ def main():
         return subprocess.run(['sh', script], capture_output=True, text=True,
                               encoding='utf-8', errors='replace', timeout=30)
 
-    def route_stub(add_code, gateway=None):
+    def route_stub(add_code, gateway=None, interface='vnet0', lookup_code=0):
         # A fake `route`: `add` exits add_code; `-n get default`
         # prints the route table line for gateway, or nothing.
         lines = ['#!/bin/sh\n',
@@ -722,8 +722,8 @@ def main():
             lines.append('  printf "route to: default\\ndestination: '
                          'default\\n'
                          f'       gateway: {gateway}\\n'
-                         '     interface: vnet0\\n"\n')
-        lines.append('  exit 0\nfi\nexit 1\n')
+                         f'     interface: {interface}\\n"\n')
+        lines.append(f'  exit {lookup_code}\nfi\nexit 1\n')
         return ''.join(lines)
 
     if shutil.which('sh') is None:
@@ -757,6 +757,14 @@ def main():
               and 'route add default 10.0.2.2 failed' in r.stderr,
               f'exit={r.returncode} out={r.stdout.strip()!r} '
               f'err={r.stderr.strip()!r}')
+
+        for gateway, interface, status in (('10.0.2.20', 'vnet0', 0),
+                                           ('10.0.2.2', 'vnet01', 0),
+                                           ('10.0.2.2', 'vnet0', 1)):
+            r = run_vnet_script(route_stub(1, gateway, interface, status))
+            check(f'vnet rejects lookup {gateway} on {interface} exiting {status}',
+                  r.returncode == 1 and 'configured vnet0' not in r.stdout
+                  and 'route add default 10.0.2.2 failed' in r.stderr)
 
     # 36-37. saved state: dirs removed, missing dirs fine.
     root = fresh_root(mod)

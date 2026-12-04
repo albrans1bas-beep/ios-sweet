@@ -111,11 +111,21 @@ if /sbin/route add default 10.0.2.2; then
     echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2"
     exit 0
 fi
-route_now=$(/sbin/route -n get default 2>/dev/null)
-if printf '%s\\n' "$route_now" | grep -q 'gateway: 10.0.2.2' \\
-    && printf '%s\\n' "$route_now" | grep -q 'interface: vnet0'; then
-    echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2 (already present)"
-    exit 0
+if current=$(/sbin/route -n get default 2>/dev/null); then
+    gateway=
+    interface=
+    while read -r field value; do
+        case "$field" in
+            gateway:) gateway=$value ;;
+            interface:) interface=$value ;;
+        esac
+    done <<EOF
+$current
+EOF
+    if [ "$gateway" = 10.0.2.2 ] && [ "$interface" = vnet0 ]; then
+        echo "SWEET VNET: configured vnet0 10.0.2.15 gw 10.0.2.2 (already present)"
+        exit 0
+    fi
 fi
 echo "SWEET VNET: route add default 10.0.2.2 failed" >&2
 exit 1
