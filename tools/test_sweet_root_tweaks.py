@@ -45,6 +45,8 @@ pin the rules that matter:
   * the CLI: usage exit with no root or a root without
     System/Library/xpc, a full run writing the migration /
     SpringBoard / Setup prefs, and the opt-in steps off by default.
+  * the workflow: rootfs.yml's virtio branch passes --install-vnet-up,
+    and those exact args stage DNS plus the vnet job (issue #95).
 
 Run: python tools/test_sweet_root_tweaks.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -68,6 +70,7 @@ import io
 import ntpath
 import os
 import plistlib
+import re
 import shutil
 import sys
 import tempfile
@@ -75,6 +78,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-root-tweaks.py')
+ROOT = os.path.dirname(HERE)
+WORKFLOW = os.path.join(ROOT, '.github', 'workflows', 'rootfs.yml')
 
 results = []
 CHOWN_CALLS = []
@@ -743,6 +748,40 @@ def main():
           code is None and os.path.isfile(vnet)
           and 'ifconfig vnet0 inet 10.0.2.15' in open(vnet, encoding='utf-8').read(),
           f'code={code}')
+
+    # Issue #95: the workflow's virtio branch must pass
+    # --install-vnet-up. Commit 42b2568 dropped that one line from
+    # rootfs.yml while the CLI flag, vnet_up() and VIRTIO-NET.md all
+    # still promised the LaunchDaemon, so virtio staged DNS alone and
+    # the guest had no address or route. Read the exact args out of
+    # the workflow and run the CLI with them on a fake root, so a
+    # repeat of the silent removal fails here instead of in CI.
+    workflow = open(WORKFLOW, encoding='utf-8').read()
+    step = workflow.split('- name: Apply SWEET root tweaks', 1)[1]
+    step = step.split('\n      - ', 1)[0]
+    virtio = step.split('= "virtio" ]; then', 1)[1].split('\n          fi', 1)[0]
+    wf_args = re.findall(r'TWEAK_ARGS\+=\(([^)]+)\)', virtio)
+    check('workflow virtio branch passes --install-vnet-up',
+          '--install-vnet-up' in wf_args, f'{wf_args}')
+    root = fresh_root(mod)
+    os.makedirs(os.path.join(root, 'sbin'), exist_ok=True)
+    with open(os.path.join(root, 'sbin/ifconfig'), 'w', encoding='ascii') as f:
+        f.write('stub\n')
+    code, out = run_main(mod, *wf_args, root)
+    vnet = os.path.join(root, 'usr/local/bin/sweet-vnet-up.sh')
+    plist = os.path.join(root, 'Library/LaunchDaemons/com.sweet.vnet.plist')
+    cache = read_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'))
+    cache_hit = any(isinstance(p, dict) and mod.VNET_CACHE_KEY in p
+                    for p in cache.values())
+    check('workflow virtio args stage DNS + the vnet job on a fake root',
+          code is None
+          and open(os.path.join(root, 'etc/resolv.conf'),
+                   encoding='utf-8').read() == mod.RESOLV_CONF
+          and os.path.isfile(vnet)
+          and 'ifconfig vnet0 inet 10.0.2.15' in open(vnet, encoding='utf-8').read()
+          and read_plist(plist).get('Label') == mod.VNET_LABEL
+          and cache_hit,
+          f'code={code} args={wf_args}')
     root = fresh_root(mod)
     binary = fake_bridge_binary(root)
     code, out = run_main(mod, '--ls-preseed', '--install-bridge',
