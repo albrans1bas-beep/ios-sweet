@@ -235,6 +235,13 @@ jobs:
           trap 'sudo umount /mnt/iosroot' EXIT
           CDIR=/mnt/iosroot/System/Library/Caches/com.apple.dyld
           sudo ls -la "$CDIR"
+          # WARNING: the python below runs inside bash double quotes, so it
+          # must not contain a double-quote character anywhere, not even in
+          # a comment. One stray " in a comment once ended the -c string
+          # early: the truncated program was still valid Python, printed
+          # nothing, patched nothing, and the step still passed (run
+          # 47267709837, issue #69). The VERIFIED greps at the end exist
+          # so that failure mode can never pass quietly again.
           # NOTE: `ipsw dyld disass` OOMs on this runner (~21 GB VA reservation
           # for the ~2 GB DSC symbol map), so the gate is a raw byte check.
           # iOS 16 splits the cache: `dyld_shared_cache_arm64` is a 393 KB
@@ -253,7 +260,7 @@ jobs:
           #              sits directly on _dispatch_sema4_wait while SpringBoard,
           #              lsd and friends block ~19 minutes for a reply the
           #              MobileGestaltHelper never sends.  Stubbing it makes the
-          #              wait return "no answer" immediately, so MG falls back to
+          #              wait return no answer immediately, so MG falls back to
           #              the local answers it already returns today (NULL).
           vaddrs = (0x189089614, 0x19c57c430)
           files = []
@@ -302,7 +309,46 @@ jobs:
                   raise SystemExit(1)
           for path, f, hdr in files:
               f.close()
-          "
+          # Prove the patch is in the file the smoke will boot, not just
+          # in this process: close everything, reopen read-only, and
+          # re-read both addresses from disk.
+          print('--- verify: re-read patched bytes from disk ---')
+          for vaddr in vaddrs:
+              hit = None
+              for path in sorted(glob.glob(CDIR + '/dyld_shared_cache_arm64*')):
+                  try:
+                      f = open(path, 'rb')
+                  except IsADirectoryError:
+                      continue
+                  hdr = f.read(0x4000)
+                  if len(hdr) < 0x1a0 or hdr[:7] != b'dyld_v1':
+                      f.close()
+                      continue
+                  mappingOffset, mappingCount = struct.unpack_from('<II', hdr, 16)
+                  f.seek(0, 2)
+                  fsize = f.tell()
+                  for i in range(mappingCount):
+                      vm, sz = struct.unpack_from('<QQ', hdr, mappingOffset + i*32)
+                      fo = struct.unpack_from('<I', hdr, mappingOffset + i*32 + 16)[0]
+                      if sz > 0 and fo + sz <= fsize and vm <= vaddr < vm + sz:
+                          hit = (path, f, fo + (vaddr - vm))
+                          break
+                  if hit is not None:
+                      break
+                  f.close()
+              assert hit is not None, 'verify: no cache mapping covers %#x' % vaddr
+              path, f, foff = hit
+              f.seek(foff)
+              got = f.read(8)
+              f.close()
+              assert got == patch, 'verify: %#x still %s, patch missing' % (vaddr, got.hex())
+              print('VERIFIED %#x patched in %s' % (vaddr, path))
+          print('PATCH-STEP-OK patched=2 verified=2')
+          " > /tmp/patch-dsc.log 2>&1
+          cat /tmp/patch-dsc.log
+          grep -q 'VERIFIED 0x189089614' /tmp/patch-dsc.log
+          grep -q 'VERIFIED 0x19c57c430' /tmp/patch-dsc.log
+          grep -q 'PATCH-STEP-OK patched=2 verified=2' /tmp/patch-dsc.log
 
       - name: Build qemu-vphone (TCG work for iOS guests)
         if: ${{ inputs.qemu_vphone }}
