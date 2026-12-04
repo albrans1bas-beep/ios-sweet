@@ -47,6 +47,10 @@ pin the rules that matter:
     SpringBoard / Setup prefs, and the opt-in steps off by default.
   * the workflow: rootfs.yml's virtio branch passes --install-vnet-up,
     and those exact args stage DNS plus the vnet job (issue #95).
+  * vnet script route handling: a failed `route add` exits 1 with a
+    diagnostic and never prints "configured"; an already-correct
+    route (same gateway, same interface) reports configured, and a
+    successful add reports configured (issue #98).
 
 Run: python tools/test_sweet_root_tweaks.py
 Exit status is 0 when every check passes. No guest, no QEMU, no
@@ -71,7 +75,9 @@ import ntpath
 import os
 import plistlib
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 from unittest import mock
@@ -678,6 +684,79 @@ def main():
           code == 1 and 'no LaunchDaemons parent' in err.getvalue()
           and not os.path.exists(os.path.join(root, 'usr/local/bin')),
           err.getvalue().strip())
+
+    # vnet script route handling (issue #98): the staged script used
+    # to swallow a failed `route add` (`|| true`) and still print
+    # "configured". Run the staged script itself under sh with stub
+    # ifconfig/route commands, the way the issue reproduces it: the
+    # console path points at a nonexistent file (so the exec redirect
+    # is skipped and stdout stays captured), ifconfig is true, route
+    # is a stub (or false). Skipped where sh is not on PATH.
+    def run_vnet_script(route_stub):
+        work = tempfile.mkdtemp()
+        script = os.path.join(work, 'sweet-vnet-up.sh')
+        text = mod.VNET_SCRIPT
+        text = text.replace('/dev/console',
+                            os.path.join(work, 'no-such-console'))
+        text = text.replace('/sbin/ifconfig', 'true')
+        if route_stub is None:
+            text = text.replace('/sbin/route', 'false')
+        else:
+            stub = os.path.join(work, 'route')
+            with open(stub, 'w', encoding='utf-8') as f:
+                f.write(route_stub)
+            os.chmod(stub, 0o755)
+            text = text.replace('/sbin/route', 'sh ' + shlex.quote(stub))
+        with open(script, 'w', encoding='utf-8') as f:
+            f.write(text)
+        return subprocess.run(['sh', script], capture_output=True,
+                              text=True, timeout=30)
+
+    def route_stub(add_code, gateway=None):
+        # A fake `route`: `add` exits add_code; `-n get default`
+        # prints the route table line for gateway, or nothing.
+        lines = ['#!/bin/sh\n',
+                 f'if [ "$1" = "add" ]; then exit {add_code}; fi\n',
+                 'if [ "$1" = "-n" ]; then\n']
+        if gateway is not None:
+            lines.append('  printf "route to: default\\ndestination: '
+                         'default\\n'
+                         f'       gateway: {gateway}\\n'
+                         '     interface: vnet0\\n"\n')
+        lines.append('  exit 0\nfi\nexit 1\n')
+        return ''.join(lines)
+
+    if shutil.which('sh') is None:
+        print('SKIP - vnet script route checks (no sh on PATH)')
+    else:
+        r = run_vnet_script(None)
+        check('vnet script exits 1 with a diagnostic, never "configured", '
+              'when route add fails and no route exists',
+              r.returncode == 1
+              and 'configured vnet0' not in r.stdout
+              and 'route add default 10.0.2.2 failed' in r.stderr,
+              f'exit={r.returncode} out={r.stdout.strip()!r} '
+              f'err={r.stderr.strip()!r}')
+        r = run_vnet_script(route_stub(1, '10.0.2.2'))
+        check('vnet script reports configured (already present) when '
+              'route add fails but the gateway and interface are there',
+              r.returncode == 0
+              and 'configured vnet0 10.0.2.15 gw 10.0.2.2 (already present)'
+              in r.stdout,
+              f'exit={r.returncode} out={r.stdout.strip()!r}')
+        r = run_vnet_script(route_stub(0))
+        check('vnet script reports configured when route add succeeds',
+              r.returncode == 0
+              and 'configured vnet0 10.0.2.15 gw 10.0.2.2' in r.stdout,
+              f'exit={r.returncode} out={r.stdout.strip()!r}')
+        r = run_vnet_script(route_stub(1, '10.0.2.3'))
+        check('vnet script exits 1 when route add fails and the existing '
+              'route points at a different gateway',
+              r.returncode == 1
+              and 'configured vnet0' not in r.stdout
+              and 'route add default 10.0.2.2 failed' in r.stderr,
+              f'exit={r.returncode} out={r.stdout.strip()!r} '
+              f'err={r.stderr.strip()!r}')
 
     # 36-37. saved state: dirs removed, missing dirs fine.
     root = fresh_root(mod)
