@@ -21,7 +21,11 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
   line as its first rung (any `SWEET VNET:` line used to count, including
   failure diagnostics — #97 fixed that: probe and failure lines share
-  the prefix and never count).
+  the prefix and never count). #98 fixed the same shape in the guest
+  script itself: a failed `route add` used to be swallowed and the
+  script still printed "configured" — now it only reports configured
+  on a successful add or after verifying the gateway and interface
+  are already there, and exits 1 otherwise.
   **No booted guest has run this path, and no result here proves
   networking works.**
 - **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
