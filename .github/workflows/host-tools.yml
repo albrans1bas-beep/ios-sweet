@@ -6,7 +6,7 @@ name: host-tools
 # test_qemu_settings.py, test_sweetctl_bridge.py, test_sweet_idl.py,
 # test_sweet_artifact_prune.py, test_sweet_shot.py,
 # test_sweet_keys.py, test_sweet_watchdog.py, test_sweet_input.py,
-# test_sweet_metric_gate.py, test_sweet_snap.py,
+# test_sweet_metric_gate.py, test_sweet_boot_to_home.py, test_sweet_snap.py,
 # test_sweet_boot_report.py, test_sweet_app_check.py,
 # test_sweet_metrics.py, test_sweet_soak_report.py,
 # test_sweet_sandbox_review.py, test_sweet_latency.py,
@@ -49,7 +49,12 @@ name: host-tools
 # any QMP connection is attempted.
 # The metric-gate suite pins the issue #8 rule (an unmeasured safety
 # metric fails, a missing performance metric is skipped) against the
-# committed baseline; the snap suite drives sweet-snap.py against a fake
+# committed baseline; the boot-to-home suite extracts the Metric gate
+# derivation from rootfs.yml and runs it against fake fb PNGs, pinning
+# the issue #69 rule that a sha change between two black frames is not
+# a boot -- boot_to_home needs a lit reading inside the 20-45% home
+# band, and a run with none records no boot_to_home at all. The snap
+# suite drives sweet-snap.py against a fake
 # QMP monitor over TCP, not AF_UNIX, so it runs on Windows too (issue #2).
 # The boot-report suite pins the W7 report tool against fake logs only:
 # milestones, timestamps, stall warnings and exit codes, no guest.
@@ -356,6 +361,8 @@ jobs:
         run: python3 tools/test_sweet_watchdog.py
       - name: Metric gate tests (8 checks, issue #8 safety rule, no guest)
         run: python3 tools/test_sweet_metric_gate.py
+      - name: Boot-to-home derivation tests (16 checks, fake fb PNGs, no guest)
+        run: python3 tools/test_sweet_boot_to_home.py
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
       - name: Boot report tests (38 checks, fake logs, no guest)
@@ -388,7 +395,7 @@ jobs:
         run: python3 tools/test_sweet_rollback.py
       - name: Image fetch tests (22 checks, stubbed gh + transfer, no guest)
         run: python3 tools/test_sweet_image.py
-      - name: Root tweaks tests (54 checks, fake roots, no guest)
+      - name: Root tweaks tests (48 checks, fake roots, no guest)
         run: python3 tools/test_sweet_root_tweaks.py
       - name: Payload packer tests (33 checks, fake Mach-O + ADT, no guest)
         run: python3 tools/test_sweet_mkpayload.py
