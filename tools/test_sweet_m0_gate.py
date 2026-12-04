@@ -2,7 +2,7 @@
 """Tests for the M0 gate job in .github/workflows/rootfs.yml (W9, issue #1).
 
 The gate is the only thing standing between a snapshot and M0: PASS, and
-it has never run — rootfs.yml is dispatch-only, so no run has exercised
+it has never run â€” rootfs.yml is dispatch-only, so no run has exercised
 it yet. A rename in one job but not the other would waste a whole
 dispatched run (the image job takes the better part of an hour) and the
 three-day snapshot it published, and the failure would surface only in
@@ -36,18 +36,18 @@ checks pin the wiring that has to agree across the two jobs:
   * the image-job check only runs when a smoke will run, and against
     the binary the smoke will launch: the stock check is skipped for an
     image-only dispatch (skip_smoke) and for a qemu-vphone smoke, which
-    checks the fork binary after its build instead — otherwise an
+    checks the fork binary after its build instead â€” otherwise an
     image-only build aborts on a display it will never use (issue #80).
     The gate keeps its own independent stock check.
 
 The last two checks run the real tools/qemu-sweet.py against a fake
 qemu-img and a fake QEMU: --resume must keep a pre-placed overlay
 (byte-identical, no `qemu-img create` call) and pass -loadvm with the
-newest snapshot, and must refuse an overlay that holds no snapshot —
+newest snapshot, and must refuse an overlay that holds no snapshot â€”
 the launcher's second layer under the gate's own resume1 check. The
 display-check script is run against stub QEMU binaries too (the stock
-stub lacks gtk, the fork stub has it), so the three dispatch cases —
-image-only, stock smoke, alternate-binary smoke — are covered
+stub lacks gtk, the fork stub has it), so the three dispatch cases â€”
+image-only, stock smoke, alternate-binary smoke â€” are covered
 separately; the stub half is skipped where the fake cannot start
 (Windows shebang), the static wiring checks still run everywhere. The
 probe's own exit status is checked before anything is matched, and the
@@ -65,7 +65,7 @@ the workflow is read from the checkout and the launcher runs against
 fakes. The fake QEMU is a shebang script, which Windows cannot execute
 through the launcher's native CreateProcess (WinError 193), so the
 launcher half is probed first and skipped with a SKIP line where the
-fake cannot start — the static wiring checks still run everywhere, and
+fake cannot start â€” the static wiring checks still run everywhere, and
 the suite stays green on the Windows sweep instead of failing the
 launcher half for a harness limitation. The suite is wired into
 host-tools.yml only (the Windows workflow file is the user's).
@@ -85,6 +85,35 @@ LAUNCHER = os.path.join(HERE, 'qemu-sweet.py')
 DISPLAY_SCRIPT = os.path.join(HERE, 'check-qemu-display.sh')
 
 results = []
+
+
+def find_bash():
+    """A real bash, or None.
+
+    A bare 'bash' under subprocess on Windows resolves through
+    CreateProcess, which looks in System32 before PATH and finds the
+    WSL launcher. Scan PATH first (skipping System32), then the two
+    Git install directories so a developer host without Git's bin on
+    PATH still runs the display stub checks (the Windows sweep puts it
+    on PATH, so there the scan is what finds it). Same shape as
+    test_sweet_mkiosroot.py's helper (issue #19).
+    """
+    names = ('bash.exe', 'bash') if os.name == 'nt' else ('bash',)
+    for directory in os.environ.get('PATH', '').split(os.pathsep):
+        if not directory or 'system32' in directory.lower():
+            continue
+        for name in names:
+            cand = os.path.join(directory, name)
+            if os.path.isfile(cand) and (
+                    os.name == 'nt' or os.access(cand, os.X_OK)):
+                return cand
+    if os.name == 'nt':
+        for base in (r'C:\Program Files\Git', r'C:\Program Files (x86)\Git'):
+            for sub in (r'bin\bash.exe', r'usr\bin\bash.exe'):
+                cand = os.path.join(base, sub)
+                if os.path.isfile(cand):
+                    return cand
+    return None
 
 
 def check(name, ok, detail=''):
@@ -209,7 +238,7 @@ def gate_checks(text):
         and 'qemu-system-aarch64 -display help' in gate)
     # 833f1330 checked the stock binary unconditionally, so a skip_smoke
     # dispatch with display=gtk/sdl aborted before building the image,
-    # even though the step that uses the display was already skipped —
+    # even though the step that uses the display was already skipped â€”
     # and a qemu-vphone smoke was checked against the apt binary it
     # never launches (#80). The stock check runs only for a stock smoke;
     # the vphone smoke checks the fork binary after its build; an
@@ -339,6 +368,17 @@ print('unexpected qemu call', file=sys.stderr)
 sys.exit(1)
 '''
 
+FAKE_QEMU_NOEGL = '''#!/usr/bin/env python3
+"""Stub QEMU without the egl-headless module (#75)."""
+import sys
+if sys.argv[1:] == ['-display', 'help']:
+    print('none')
+    print('gtk')
+    sys.exit(0)
+print('unexpected qemu call', file=sys.stderr)
+sys.exit(1)
+'''
+
 
 class FakeBin:
     """A fake qemu-system-aarch64 and qemu-img on PATH, logging argv."""
@@ -385,15 +425,17 @@ def _probe_runs(exe, env):
     return r.returncode == 0
 
 
-def _stub_answers(stub):
+def _stub_answers(stub, bash):
     """True when the stub QEMU answers `-display help` here.
 
-    The display-check stubs are shebang scripts too, so the same
-    Windows limitation applies: probe with the call the script itself
-    makes, and skip the stub half where it cannot start.
+    The display-check stubs are shebang scripts, which CreateProcess
+    cannot start directly on Windows. Probe them the way the script
+    runs them â€” through bash, where a chmod +x shebang file is
+    executable (the same start the real workflow does on the runner).
     """
     try:
-        r = subprocess.run([stub, '-display', 'help'], encoding='utf-8',
+        r = subprocess.run([bash, '-c', 'exec "$1" -display help', '_', stub],
+                           encoding='utf-8',
                            errors='replace', stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=10)
     except OSError:
@@ -405,13 +447,16 @@ def run_display_check(display, qemu=None, env_extra=None):
     """Run the real display-check script against a stub binary.
 
     Returns (returncode, stdout+stderr). The script is bash, so the
-    call goes through bash explicitly — the Windows sweep has Git bash
-    on PATH, and the caller skips the half where the stub cannot start.
+    call goes through the resolved bash explicitly: on Windows a bare
+    'bash' would find System32's WSL launcher, which never runs it.
     """
+    bash = find_bash()
+    if bash is None:
+        raise RuntimeError('no bash')
     env = dict(os.environ)
     if env_extra:
         env.update(env_extra)
-    args = ['bash', DISPLAY_SCRIPT, display]
+    args = [bash, DISPLAY_SCRIPT, display]
     if qemu is not None:
         args.append(qemu)
     r = subprocess.run(args, encoding='utf-8', errors='replace',
@@ -510,7 +555,7 @@ def main():
           not _probe_runs(os.path.join(HERE, 'no-such-program'),
                           dict(os.environ)))
 
-    # The launcher half, against the real qemu-sweet.py — only where the
+    # The launcher half, against the real qemu-sweet.py â€” only where the
     # fake QEMU can actually start. On Windows the shebang fake cannot,
     # so the half is skipped instead of failing every check at
     # find_qemu() for a harness limitation (issue #9).
@@ -552,15 +597,18 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         stock = os.path.join(tmp, 'qemu-stock')
         fork = os.path.join(tmp, 'qemu-fork')
-        for path, body in ((stock, FAKE_QEMU_STOCK), (fork, FAKE_QEMU_FORK)):
+        noegl = os.path.join(tmp, 'qemu-noegl')
+        for path, body in ((stock, FAKE_QEMU_STOCK), (fork, FAKE_QEMU_FORK),
+                           (noegl, FAKE_QEMU_NOEGL)):
             with open(path, 'w') as fh:
                 fh.write(body)
             os.chmod(path, 0o755)
-        if shutil.which('bash') is None:
-            print('SKIP - display-check stub checks: no bash on PATH')
-        elif not _stub_answers(stock):
+        bash = find_bash()
+        if bash is None:
+            print('SKIP - display-check stub checks: no bash on this host')
+        elif not _stub_answers(stock, bash):
             print('SKIP - display-check stub checks: the stub QEMU cannot start '
-                  'on this host (shebang script, no native executable)')
+                  'through bash on this host')
         else:
             rc, out = run_display_check('egl-headless', stock)
             check("display check passes a stock backend the binary has (#80)",
@@ -569,6 +617,10 @@ def main():
             rc, out = run_display_check('gtk', stock)
             check("display check fails a stock backend the binary lacks (#80)",
                   rc == 1 and "QEMU has no 'gtk' display backend" in out,
+                  f'rc={rc} out={out.strip()[:100]!r}')
+            rc, out = run_display_check('egl-headless', noegl)
+            check("the egl-headless refusal names the module package (#75)",
+                  rc == 1 and 'install qemu-system-modules-opengl' in out,
                   f'rc={rc} out={out.strip()[:100]!r}')
             rc, out = run_display_check('gtk', fork)
             check("display check passes gtk against the fork binary that has it (#80)",
@@ -589,7 +641,7 @@ def main():
                   f'rc={rc} out={out.strip()[:100]!r}')
             # Issue #82: the probe itself must succeed before anything
             # is matched, and the match is a whole backend entry, not a
-            # substring — a missing executable, a loader error, or a
+            # substring â€” a missing executable, a loader error, or a
             # near-miss name must not read as available.
             fails = os.path.join(tmp, 'qemu-fails')
             near = os.path.join(tmp, 'qemu-near')
