@@ -1,10 +1,9 @@
 # Checks that fail on Windows for a reason that is about the TEST HARNESS or a
-# POSIX-only tool, not a product regression (issue #9). 2 entries from a full
+# POSIX-only tool, not a product regression (issue #9). 1 entry from a full
 # sweep of tools/test_*.py on Windows 11 / CPython 3.11.9, 2026-12-02.
 #
 # Keyed <suite>::<check>; a suite that dies with no verdict is <suite>::EXIT<n>.
 # The gate fails on any entry NOT listed here (new breakage) and on any entry
 # that no longer fails (fixed), so this list can only shrink. Remove a line as
 # soon as its check passes.
-test_sweet_unpack_bootv2::EXIT1
 test_sweet_xnu_cc::EXIT1
