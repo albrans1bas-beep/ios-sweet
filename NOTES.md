@@ -5,10 +5,15 @@
 Patch 0098 now assigns the alias through a kernel IPv4 socket. After
 `SWEET VNET: verified vnet0 10.0.2.15/24`, check the separate return code
 for the route via 10.0.2.2. Address or mask verification failure skips the
-route attempt. On base `d990c8c`, the reconciled patch applied cleanly and
-compiled to an arm64 object using XNU run 47401148524. Nine host socket
-and route fixture cases and 39 network checks passed. A boot with this
-driver still needs to verify guest address readback and an off-subnet fetch.
+route attempt. The refreshed branch patch commit is `7f5415f`. The
+`xnu-buildtree` artifact from run 47401148524 is based on main at `d990c8c`,
+not this branch; overlaying the branch's `bsd/dev/sweet_vnet.c` and running
+`tools/xnu-cc.py` against that build tree emitted a Mach-O arm64 object for
+the driver file. This is a single-file compile, not a full kernel workflow
+run. The refreshed branch passed 30/30 network acceptance, 9/9 QEMU virtio
+configuration, 56/56 rootfs staging and 25/25 suite-hygiene checks. A boot
+with this driver still needs to verify guest address readback and an
+off-subnet fetch.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
