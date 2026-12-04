@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,863 @@
+@@ -0,0 +1,890 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -738,6 +738,31 @@ index 0000000..10da6a6
 +	return 0;
 +}
 +
++static void
++vnet_set_address(void)
++{
++	struct ifaliasreq ifra;
++	struct sockaddr_in *sin;
++	int err;
++
++	memset(&ifra, 0, sizeof(ifra));
++	strlcpy(ifra.ifra_name, "vnet0", sizeof(ifra.ifra_name));
++	sin = (struct sockaddr_in *)&ifra.ifra_addr;
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++	sin->sin_addr.s_addr = htonl(0x0a00020f);
++	sin = (struct sockaddr_in *)&ifra.ifra_mask;
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++	sin->sin_addr.s_addr = htonl(0xffffff00);
++	sin = (struct sockaddr_in *)&ifra.ifra_broadaddr;
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++	sin->sin_addr.s_addr = htonl(0x0a0002ff);
++	err = ifnet_ioctl(vn.ifp, PF_INET, SIOCAIFADDR, &ifra);
++	printf("SWEET VNET: SIOCAIFADDR vnet0 10.0.2.15 rc %d\n", err);
++}
++
 +static int
 +vnet_attach(void)
 +{
@@ -827,6 +852,8 @@ index 0000000..10da6a6
 +
 +	printf("SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via 10.0.2.2, "
 +	    "dns 10.0.2.3\n");
++	vnet_set_address();
++
 +	return 0;
 +}
 +
