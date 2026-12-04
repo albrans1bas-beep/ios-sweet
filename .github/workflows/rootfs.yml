@@ -241,7 +241,13 @@ jobs:
           sudo mount -t hfsplus -o loop,force "$BIG"/rootfs.img /mnt/iosroot
           trap 'sudo umount /mnt/iosroot' EXIT
           CDIR=/mnt/iosroot/System/Library/Caches/com.apple.dyld
-          sudo ls -la "$CDIR"
+          # The listing is diagnostics, not the gate: `ls -l` exits 1 when an entry
+          # cannot be stat'ed - a dangling symlink is enough - and `bash -e` would
+          # then abort the step here, before the python patch and its verify. That
+          # is how run 47298945326 failed: the listing printed, the step exited 1,
+          # and nothing said which command. The listing may not be fatal; the patch
+          # and its re-read verify below still are.
+          sudo ls -la "$CDIR" || echo "WARNING: ls $CDIR exited $? - a dangling symlink in the listing is not a build failure"
           # WARNING: the python below runs inside bash double quotes, so it
           # must not contain a double-quote character anywhere, not even in
           # a comment. One stray " in a comment once ended the -c string
