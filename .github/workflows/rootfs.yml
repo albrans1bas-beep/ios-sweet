@@ -364,9 +364,37 @@ jobs:
           # Ubuntu nettle is too old for sep.h (needs drbg-ctr.h); build 3.10.
           curl -fsSLO https://ftp.gnu.org/gnu/nettle/nettle-3.10.tar.gz
           tar xf nettle-3.10.tar.gz
-          (cd nettle-3.10 && ./configure --prefix=/usr/local --disable-documentation --disable-shared 2>&1 | tail -3 && make -j4 2>&1 | tail -3 && sudo make install 2>&1 | tail -5)
+          # Issue #5/#69: this chain was `... | tail -3 && make | tail -3 && sudo make install | tail -5`.
+          # A pipeline's status is tail's, so a failed `make install` returned 0, the
+          # `&&` kept going, and the step still passed. Measured on run 47264103819:
+          # after install, `ls /usr/local/lib/libnettle*` printed "No such file or
+          # directory" and pkg-config still answered 3.9.1 - while the workflow's own
+          # probe said `|| true`. So the pinned qemu-vphone build died in meson on
+          # "Found 3.9.1 but need: '>=3.10'", the smoke step was skipped, and the run
+          # that was supposed to decide #69's draw question never booted a guest.
+          # Each stage now fails where it fails, with its own log tail, and the
+          # installed files are checked rather than assumed.
+          (
+            cd nettle-3.10
+            ./configure --prefix=/usr/local --disable-documentation --disable-shared \
+              > /tmp/nettle-configure.log 2>&1 \
+              || { tail -20 /tmp/nettle-configure.log; exit 1; }
+            make -j"$(nproc)" > /tmp/nettle-build.log 2>&1 \
+              || { tail -20 /tmp/nettle-build.log; exit 1; }
+            sudo make install > /tmp/nettle-install.log 2>&1 \
+              || { tail -20 /tmp/nettle-install.log; exit 1; }
+          )
+          if [ ! -e /usr/local/lib/libnettle.a ] && [ ! -e /usr/local/lib/libnettle.so ]; then
+            echo "ERROR: nettle 3.10 build/install produced no library under /usr/local" >&2
+            tail -20 /tmp/nettle-install.log 2>/dev/null || true
+            exit 1
+          fi
+          if ! PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --atleast-version=3.10 nettle; then
+            echo "ERROR: pkg-config still reports $(PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --modversion nettle 2>&1 || echo none), need >= 3.10" >&2
+            exit 1
+          fi
           ls -la /usr/local/lib/libnettle* /usr/local/lib/pkgconfig/nettle.pc 2>&1 | tail -4
-          PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --modversion nettle || true
+          PKG_CONFIG_PATH=/usr/local/lib/pkgconfig pkg-config --modversion nettle
           sudo ldconfig
           echo "PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib/x86_64-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
           # apple-silicon/boot.c includes lzfse.h unconditionally, but
