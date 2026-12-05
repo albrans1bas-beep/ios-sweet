@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..10da6a6
+index 0000000..1ae2b03
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,969 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -745,6 +745,30 @@ index 0000000..10da6a6
 +}
 +
 +static void
++vnet_log_inet_addresses(ifnet_t ifp)
++{
++	ifaddr_t *addrs = NULL;
++	int error = ifnet_get_address_list_family(ifp, &addrs, AF_INET);
++	if (error != 0) {
++		printf("SWEET VNET: if_index %u, IPv4 address lookup rc %d\n",
++		    ifnet_index(ifp), error);
++		return;
++	}
++
++	int i = 0;
++	for (; addrs[i] != NULL; i++) {
++		struct sockaddr_in *a = (struct sockaddr_in *)addrs[i]->ifa_addr;
++		struct sockaddr_in *m = (struct sockaddr_in *)addrs[i]->ifa_netmask;
++		printf("SWEET VNET: ifa %d 0x%08x mask 0x%08x\n", i,
++		    ntohl(a->sin_addr.s_addr),
++		    m != NULL ? ntohl(m->sin_addr.s_addr) : 0);
++	}
++	printf("SWEET VNET: if_index %u, %d inet address(es)\n",
++	    ifnet_index(ifp), i);
++	ifnet_free_address_list(addrs);
++}
++
++static void
 +vnet_set_address(void)
 +{
 +	struct in_aliasreq ifra;
@@ -798,25 +822,7 @@ index 0000000..10da6a6
 +		 * ifa_ifwithroute_common (run 47511510711 panicked with
 +		 * far=1), and 0.0.0.0 is not a substitute (run
 +		 * 47506698269 got ENETUNREACH). */
-+		{
-+			ifaddr_t *addrs = NULL;
-+			int n = ifnet_get_address_list_family(vn.ifp, &addrs,
-+			    AF_INET);
-+			printf("SWEET VNET: if_index %u, %d inet address(es)\n",
-+			    ifnet_index(vn.ifp), n);
-+			for (int i = 0; i < n; i++) {
-+				struct sockaddr_in *a =
-+				    (struct sockaddr_in *)addrs[i]->ifa_addr;
-+				struct sockaddr_in *m =
-+				    (struct sockaddr_in *)addrs[i]->ifa_netmask;
-+				printf("SWEET VNET: ifa %d 0x%08x mask 0x%08x\n",
-+				    i, ntohl(a->sin_addr.s_addr),
-+				    m != NULL ? ntohl(m->sin_addr.s_addr) : 0);
-+			}
-+			if (n >= 0 && addrs != NULL) {
-+				ifnet_free_address_list(addrs);
-+			}
-+		}
++		vnet_log_inet_addresses(vn.ifp);
 +		/* Default via the slirp gateway, scoped to this interface. */
 +		dst.sin_addr.s_addr = htonl(INADDR_ANY);
 +		mask.sin_addr.s_addr = htonl(INADDR_ANY);

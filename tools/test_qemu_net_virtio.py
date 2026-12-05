@@ -24,6 +24,7 @@ fail the suite for a missing emulator.
 Run: python tools/test_qemu_net_virtio.py
 Exit status is 0 when every check passes (SKIP is not a failure).
 """
+import errno
 import json
 import os
 import re
@@ -157,6 +158,44 @@ def device_help(qemu, name):
     return (r.stdout or '') + (r.stderr or '')
 
 
+def check_address_list(text):
+    """Run the patched diagnostic against successful and failed KPI lookups."""
+    driver = '\n'.join(line[1:] for line in text.splitlines()
+                       if line.startswith('+'))
+    helper = re.search(r'^static void\nvnet_log_inet_addresses\(.*?^}', driver,
+                       re.MULTILINE | re.DOTALL)
+    check('address setup calls the IPv4 diagnostic',
+          helper is not None and 'vnet_log_inet_addresses(vn.ifp);' in driver)
+    if helper is None:
+        return
+    cc = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
+    if cc is None:
+        print('SKIP - host C compiler unavailable for IPv4 diagnostic fixture')
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, 'vnet_diagnostic.inc'), 'w') as fh:
+            fh.write(helper.group() + '\n')
+        exe = os.path.join(tmp, 'diagnostic.exe')
+        fixture = os.path.join(HERE, 'tests', 'vnet_address_list.c')
+        build = subprocess.run([cc, '-std=c99', '-Wall', '-Werror', '-I', tmp,
+                                fixture, '-o', exe], capture_output=True, text=True)
+        check('IPv4 diagnostic fixture compiles', build.returncode == 0, build.stderr)
+        if build.returncode:
+            return
+        run = subprocess.run([exe], capture_output=True, text=True, timeout=10)
+        expected = [
+            'SWEET VNET: ifa 0 0x0a00020f mask 0xffffff00',
+            'SWEET VNET: ifa 1 0x0a000210 mask 0x00000000',
+            'SWEET VNET: if_index 1, 2 inet address(es)',
+            'SWEET VNET: if_index 2, 0 inet address(es)',
+            f'SWEET VNET: if_index 3, IPv4 address lookup rc {errno.ENXIO}',
+        ]
+        passed = run.returncode == 0 and run.stdout.splitlines() == expected
+        check('IPv4 diagnostic enumerates to the sentinel, reports errors, '
+              'and frees each successful result once',
+              passed, '' if passed else f'rc={run.returncode} {run.stdout} {run.stderr}')
+
+
 def check_driver_patch():
     """The guest driver's route rules, pinned from the patch (issue #5).
 
@@ -210,6 +249,8 @@ def check_driver_patch():
     check('the driver prints the address list and netmask after SIOCAIFADDR',
           'ifnet_get_address_list_family' in text
           and 'mask 0x%08x' in text)
+
+    check_address_list(text)
 
     head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)
     if head is None:

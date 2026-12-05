@@ -46,6 +46,12 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### Virtio IPv4 diagnostic (#115)
+
+Patch 0098 now logs the address-list lookup status on error and counts the
+entries it visits on success. The host virtio suite passed 19/19, including
+two addresses, an empty list, and ENXIO. Guest verification is pending.
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container
