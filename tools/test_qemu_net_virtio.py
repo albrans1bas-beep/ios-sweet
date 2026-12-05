@@ -207,9 +207,12 @@ def check_driver_patch():
           f'gateway={gateway in text} '
           f'attempts={text.count("RTF_UP | RTF_GATEWAY")}')
 
-    check('the driver prints the address list and netmask after SIOCAIFADDR',
+    check('the driver walks the NULL-terminated address list, not its errno',
           'ifnet_get_address_list_family' in text
-          and 'mask 0x%08x' in text)
+          and 'aerr == 0 && addrs != NULL' in text
+          and 'for (; addrs[n] != NULL; n++)' in text
+          and 'mask 0x%08x' in text,
+          'the call returns errno_t and the array is NULL terminated')
 
     head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)
     if head is None:

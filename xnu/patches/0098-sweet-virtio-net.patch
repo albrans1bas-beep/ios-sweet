@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,971 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -800,22 +800,30 @@ index 0000000..10da6a6
 +		 * 47506698269 got ENETUNREACH). */
 +		{
 +			ifaddr_t *addrs = NULL;
-+			int n = ifnet_get_address_list_family(vn.ifp, &addrs,
++			errno_t aerr;
++			int n = 0;
++
++			aerr = ifnet_get_address_list_family(vn.ifp, &addrs,
 +			    AF_INET);
-+			printf("SWEET VNET: if_index %u, %d inet address(es)\n",
-+			    ifnet_index(vn.ifp), n);
-+			for (int i = 0; i < n; i++) {
-+				struct sockaddr_in *a =
-+				    (struct sockaddr_in *)addrs[i]->ifa_addr;
-+				struct sockaddr_in *m =
-+				    (struct sockaddr_in *)addrs[i]->ifa_netmask;
-+				printf("SWEET VNET: ifa %d 0x%08x mask 0x%08x\n",
-+				    i, ntohl(a->sin_addr.s_addr),
-+				    m != NULL ? ntohl(m->sin_addr.s_addr) : 0);
-+			}
-+			if (n >= 0 && addrs != NULL) {
++			/*
++			 * The call returns an errno, not a count, and the array
++			 * is NULL terminated.  Walk it; treating a positive rc
++			 * (ENOMEM) as a count would index the NULL array.
++			 */
++			if (aerr == 0 && addrs != NULL) {
++				for (; addrs[n] != NULL; n++) {
++					struct sockaddr_in *a =
++					    (struct sockaddr_in *)addrs[n]->ifa_addr;
++					struct sockaddr_in *m =
++					    (struct sockaddr_in *)addrs[n]->ifa_netmask;
++					printf("SWEET VNET: ifa %d 0x%08x mask 0x%08x\n",
++					    n, ntohl(a->sin_addr.s_addr),
++					    m != NULL ? ntohl(m->sin_addr.s_addr) : 0);
++				}
 +				ifnet_free_address_list(addrs);
 +			}
++			printf("SWEET VNET: if_index %u, %d inet address(es), rc %d\n",
++			    ifnet_index(vn.ifp), n, aerr);
 +		}
 +		/* Default via the slirp gateway, scoped to this interface. */
 +		dst.sin_addr.s_addr = htonl(INADDR_ANY);
