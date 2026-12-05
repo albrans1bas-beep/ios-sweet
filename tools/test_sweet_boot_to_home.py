@@ -31,7 +31,9 @@ Exit status is 0 when every check passes.
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -197,6 +199,45 @@ def small_frames(tmpdir, spec):
         write_frame(os.path.join(outdir, f'fb-{secs:03d}s.png'),
                     160, 120, white_rows=rows)
     return outdir
+
+
+def replay_snapshot_window(text, net):
+    """Run the workflow waiter against a panel that reaches home at 2000s."""
+    guard = text.index('if [ -n "$MON" ]; then', text.index('PROBE_FAILED=""'))
+    begin = text.index('\n', guard) + 1
+    end = text.index('WAIT_RC=$?', begin)
+    command = text[begin:end].replace('${{ inputs.secs }}', '2400')
+    command = command.replace('${{ inputs.net }}', net)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tools = root / 'tools'
+        tools.mkdir()
+        shutil.copyfile(Path(HERE) / 'sweet-wait-guest.sh', tools / 'sweet-wait-guest.sh')
+        (tools / 'sweet-input.py').touch()
+        (tools / 'sweet-latency.py').write_text(
+            'print("lit 30%" if int(open("clock").read()) >= 2000 else "lit 0.8%")',
+            encoding='utf-8')
+        (root / 'clock').write_text('0', encoding='ascii')
+        # BASH_ENV installs the clock inside the waiter on Git Bash too.
+        (root / 'clock.sh').write_bytes(b"""date() { cat clock; }
+sleep() { echo "$(( $(cat clock) + $1 ))" > clock; }
+python3() {
+    [[ "$*" == "tools/sweet-runner.py --mon dummy snapshot-save resume1" ]] &&
+        cp clock resume1
+}
+""")
+        env = dict(os.environ, BASH_ENV='./clock.sh', MON='dummy', PYTHON=sys.executable)
+        run = subprocess.run(['bash', '-c', command], cwd=tmp, env=env,
+                             capture_output=True, text=True, timeout=30)
+        marker = root / 'resume1'
+        observed = (run.returncode, int((root / 'clock').read_text()),
+                    marker.read_text().strip() if marker.exists() else None)
+        expected = (3, 1920, None) if net == 'virtio' else (0, 2000, '2000')
+        deadline = 1920 if net == 'virtio' else 2400
+        timing = f'starting at 840s, polling every 120s until {deadline}s'
+        check(f'{net} snapshot window for a late-ready guest (#126)',
+              observed == expected and timing in run.stdout,
+              f'observed={observed}, expected={expected}')
 
 
 def main():
@@ -377,9 +418,8 @@ def main():
           "panic_seen = bool(re.search(rb'panic\\(cpu |SWEET EARLY PANIC:', log))" in text
           and "status == 'panic' or panic_seen" in text
           and "status == 'no_panic_observed'" in text)
-    check('wait-guest leaves 20% of the run for the Safari drive (#5)',
-          '--deadline $(( ${{ inputs.secs }} * 4 / 5 ))' in text
-          and '--start $(( ${{ inputs.secs }} * 35 / 100 ))' in text)
+    for net in ('usb', 'none', 'virtio'):
+        replay_snapshot_window(text, net)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

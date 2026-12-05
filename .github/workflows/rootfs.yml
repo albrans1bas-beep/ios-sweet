@@ -612,10 +612,15 @@ jobs:
             SNAPSHOT_TAKEN=""
             PROBE_FAILED=""
             if [ -n "$MON" ]; then
+              # Only virtio needs time after the snapshot wait to drive Safari.
+              snapshot_deadline="${{ inputs.secs }}"
+              if [ "${{ inputs.net }}" = "virtio" ]; then
+                snapshot_deadline=$(( snapshot_deadline * 4 / 5 ))
+              fi
               set +e
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
-                --deadline $(( ${{ inputs.secs }} * 4 / 5 )) \
+                --deadline "$snapshot_deadline" \
                 --start $(( ${{ inputs.secs }} * 35 / 100 )) \
                 --poll 120 --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"

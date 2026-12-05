@@ -2,6 +2,12 @@
 
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 
+**Snapshot timing (#126).** In an offline 2400 s workflow replay based on
+`8cfb2d2`, a guest reaching home at 2000 s timed out at 1920 s in all
+three modes. With the branch fix, USB and no-NIC saved the `resume1`
+marker at 2000 s. Virtio kept the 1920 s deadline for Safari. Live guest
+snapshot and resume verification is still pending.
+
 **Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
 `net=virtio`, `display=none`) is the first run with the corrected panel
 stride (4500), the `/etc/hosts` pin for `example.com`, and the
