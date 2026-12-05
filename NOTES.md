@@ -1,11 +1,14 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-### Integrated virtio driver (#103, #109)
+### Virtio IPv4 reconciliation (#103)
 
-Patch 0098 applies on the CI build tree with its previous 0098 reverted.
-Replaying the driver compile from run 47412637757 produced an arm64 Mach-O
-object. A linked kernel and a guest boot are still needed to check RX,
-read back 10.0.2.15/24, and observe the route return code.
+Merged main at `c230f04` and regenerated patch 0098 against the XNU
+build tree from run 47412637757. The resulting driver preserves main's
+RX correction. The patch applied cleanly, and replaying the driver
+compile with Clang 19 produced an arm64 Mach-O object. Eight stubbed
+IPv4 setup cases, 30 network acceptance checks, and nine launcher argument
+checks passed. A linked kernel and guest boot are still needed to verify
+vnet0 address readback and the default route.
 
 ### 2026-12-04 — virtio IPv4 assignment (#103)
 
