@@ -206,7 +206,9 @@ int main(int argc, char **argv) {
         with open(packets, 'wb') as fh:
             fh.write(frame(first, 53) + background * 256 + frame(first) * 4
                      + frame(second, 80, 17) * 4 + background)
-        lines = subprocess.check_output([exe, packets], text=True).splitlines()
+        lines = subprocess.check_output(
+            [exe, packets], text=True, encoding='utf-8', errors='replace'
+        ).splitlines()
     prefix = 'SWEET VNET: TX flow '
     check('#125: background packets cannot exhaust either pinned TX observation',
           lines == [prefix + 'tcp 10.0.2.15:49152 -> 172.66.147.243:53']
