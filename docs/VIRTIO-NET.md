@@ -110,8 +110,9 @@ What exists on the host/rootfs side today:
   exclusion with `--net`, and no no-NIC notice.
 - `.github/workflows/rootfs.yml` `net: virtio`: adds `sweetnet=1` to
   the baked payload cmdline, runs `sweet-root-tweaks.py
-  --resolv-conf --install-vnet-up` while the image is mounted
-  (`/etc/resolv.conf`, `nameserver 10.0.2.3`; the helper and the
+  --resolv-conf --pin-host example.com=<current A records>
+  --install-vnet-up` while the image is mounted (`/etc/resolv.conf`,
+  `nameserver 10.0.2.3`; an `/etc/hosts` block; the helper and the
   `com.sweet.vnet` job), and launches the smoke with `--net-virtio`.
   The helper is built by `xnu.yml` from `tools/sweet-vnet-up.c` and
   published to `kernel-latest`; `net=virtio` fails loudly if it is
@@ -124,6 +125,22 @@ What exists on the host/rootfs side today:
 
 None of those is proof. The missing pieces are the driver binding the
 mmio transport, a configured address on `vnet0`, and a real fetch.
+
+### Why /etc/hosts is pinned
+
+iOS does not use `/etc/resolv.conf` for name resolution. `getaddrinfo`
+asks mDNSResponder, and mDNSResponder gets unicast DNS servers from
+configd (`dns_configuration_copy`), not from the file configd writes on
+macOS. A raw KPI ifnet like `vnet0` has no configd network service, so
+no DNS server is published for it yet.
+
+mDNSResponder does read `/etc/hosts` as LocalOnly records. `--pin-host`
+writes a marked block there, so `example.com` resolves to its real
+Cloudflare addresses. The TCP/TLS connection still goes to the real
+site - this is static name resolution, not a local page stub - but it
+does not prove that configd DNS works. Packet evidence decides that:
+a DNS query to 10.0.2.3 means mDNSResponder used the resolver; no query
+means the hosts block answered.
 
 ## Battery / thermal / power stubs
 
@@ -149,14 +166,22 @@ samples and drops them, instead of blocking on a missing device.
    first rung. Probe-only lines mean the driver started but never
    brought the interface up; no line means the driver did not reach
    its probe/ring setup, whatever QEMU had attached.
-3. Ring dump contains `SWEET VNET: configured vnet0 10.0.2.15/24 gw
-   10.0.2.2` from the helper (the image has no `ifconfig` to ask).
-   `/sbin/route` is absent too, so the route is verified by the
-   helper's `SIOCADDRT` result and that line, not a userland tool.
-4. `cat /etc/resolv.conf` — `nameserver 10.0.2.3` (staged on the
-   `net=virtio` image).
-5. `ping -c 2 10.0.2.2` — the NAT gateway answers.
-6. Safari loads `http://example.com` — a page renders.
+3. Ring dump contains the driver's `SWEET VNET: in_control SIOCAIFADDR
+   vnet0 10.0.2.15 rc 0` and the following `SWEET VNET: ifa ... mask
+   ...` line. The image has no `ifconfig`; `SIOCAIFADDR` is the address
+   path and the driver calls it with `kernproc`. A `configured vnet0`
+   line from `sweet-vnet-up` is optional now (launchd has never been
+   observed running the new job) and not evidence by itself.
+4. `SWEET VNET: default route 10.0.2.2 rc 0 (scope N)` - the default
+   route installed after `SIOCAIFADDR` added the connected /24.
+5. `SWEET VNET: first RX` and `first TX` lines plus the periodic
+   `rx ... tx ... frames` counters - frames are crossing the device.
+   A DNS query inside the first TX frames means mDNSResponder used
+   10.0.2.3; with only the hosts pin, expect the fetch to start with
+   ARP for the pinned address instead.
+6. Safari loads `http://example.com` - a page renders. The URL bar
+   screenshot `qemu-out/safari.png` is the visual evidence; `stage-logs`
+   must come back `NET_VERDICT=accepted`.
 7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
 
 The usb checks (`ifconfig ue0`) only apply if approach 1 is ever
@@ -170,9 +195,11 @@ revived with a guest-side USB host/CDC-ECM driver.
 - Does the driver configure 10.0.2.15 itself, or does iOS need a DHCP
   client on `vnet0` first? slirp's DHCP is minimal; watch for the
   interface staying down.
-- Does the resolver at `/etc/resolv.conf` get used by
-  `mDNSResponder`/`getaddrinfo`, or does iOS read its DNS from another
-  store?
+- Answered: `/etc/resolv.conf` is not used for iOS name resolution.
+  mDNSResponder reads configd's `dns_configuration`, and `vnet0` has
+  no configd service. The `net=virtio` image pins `example.com` in
+  `/etc/hosts` as the fallback; whether a DNS query reaches 10.0.2.3
+  is still unproven and is read from the first TX frames.
 - Answered in #97: the driver logs `SWEET VNET:` on probe and on
   failure too, so the acceptance tool now requires the success-only
   marker `SWEET VNET: vnet0 up` — the last line `sweet_vnet_start()`
