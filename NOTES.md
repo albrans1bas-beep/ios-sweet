@@ -46,6 +46,9 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+Keyboard #120: the host-compiled driver lookup returns 0x55 for KEY_KPASTERISK.
+All 13 keyboard checks passed. Guest delivery still needs a boot test.
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container

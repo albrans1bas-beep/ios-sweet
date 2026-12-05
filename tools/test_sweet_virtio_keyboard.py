@@ -77,6 +77,9 @@ def main():
     check('Enter maps to HID 0x28',
           m.get(28) == 0x28, f'{m.get(28):#x}' if m.get(28) else 'missing')
 
+    check('KEY_KPASTERISK maps to HID Keypad Asterisk (0x55)',
+          m.get(55) == 0x55, repr(m.get(55)))
+
     check('both shifts map to HID 0xe1 / 0xe5',
           m.get(42) == 0xe1 and m.get(54) == 0xe5,
           f'{m.get(42):#x}/{m.get(54):#x}')
