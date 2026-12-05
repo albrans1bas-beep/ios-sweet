@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Network acceptance frame selection (#106, 2026-12-05)
+
+Reconciled the timed-frame filter from `0aa536d` with main at `997e6fb`.
+All 35 host acceptance checks passed. With one timed frame and a wall-clock
+screenshot the checker returned unknown (exit 3). Renaming the drawn image
+to `fb-2280s.png` returned accepted (exit 0). Both checks used local PNGs.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
