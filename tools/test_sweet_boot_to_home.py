@@ -397,6 +397,10 @@ def main():
     check('Safari screen is staged with the run logs',
           text.count('qemu-out/safari.png') >= 2,
           f'count={text.count("qemu-out/safari.png")}')
+    check('the drive saves home/spotlight diagnostics and has a Spotlight fallback',
+          'qemu-out/home.png' in text and 'qemu-out/spotlight.png' in text
+          and '--outdir qemu-out cmd+space' in text
+          and '--type "Safari"' in text)
     check('a virtio smoke shorter than the UI gate fails loudly (#105)',
           "inputs.net == 'virtio'" in text
           and '!inputs.skip_smoke' in text

@@ -658,8 +658,21 @@ jobs:
               if [ "${{ inputs.net }}" = "virtio" ]; then
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
                 sleep 15
+                python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/home.png || true
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2265 || true
                 sleep 25
+                # The image dock has been nondeterministic across builds:
+                # run 47532537891 landed on the TV icon. Launch Safari by
+                # name through Spotlight as a fallback; if the dock tap did
+                # open Safari, this only brings it back to the front.
+                sleep 10
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out cmd+space || true
+                sleep 2
+                python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/spotlight.png || true
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "Safari" || true
+                sleep 1
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
+                sleep 20
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
                 sleep 5
                 # Hardware-keyboard Safari focuses the address field with
@@ -1429,7 +1442,8 @@ jobs:
           cp qemu-out/fb.png qemu-out/fb.txt qemu-out/regs.txt \
             qemu-out/result.json qemu-out/serial.txt \
             qemu-out/safari.png \
-            qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin stage-logs/ 2>/dev/null || true
+            qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin \
+            qemu-out/home.png qemu-out/spotlight.png stage-logs/ 2>/dev/null || true
           # The raw console log is >2 GB; gzip -1 keeps the artifact small
           # without spending minutes on -9 compression.
           gzip -1 -c qemu-out/qemu.log > stage-logs/qemu.log.gz 2>/dev/null || true
