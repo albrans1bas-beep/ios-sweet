@@ -351,6 +351,15 @@ def main():
     check('panic metric: an early panic line overrides a clean launcher status',
           rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
           f'rc={rc} metrics={metrics}')
+    tmp = tempfile.mkdtemp()
+    os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
+    with open(os.path.join(tmp, 'qemu-out/result.json'), 'w') as f:
+        json.dump({'status': 'no_panic_observed'}, f)
+    rc, out, metrics = run_block(tmp)
+    check('HFS metric: an unreadable ring leaves hfs_errors unmeasured (#124)',
+          rc == 0 and 'hfs_errors' not in metrics
+          and 'hfs_errors not measured' in out,
+          f'rc={rc} metrics={metrics}')
 
     # W2 (issue #5): the dock in this image carries one centered Safari
     # icon, not the four-slot layout. Run 47508939412 tapped 432 2210
@@ -368,18 +377,20 @@ def main():
           f'count={text.count("qemu-out/safari.png")}')
     check('a virtio smoke shorter than the UI gate fails loudly (#105)',
           "inputs.net == 'virtio'" in text
+          and '!inputs.skip_smoke' in text
           and 'fromJSON(inputs.secs) < 2400' in text
           and 'needs secs >= 2400' in text)
     check('the network tool inventory lists guest-absolute symlinks (#100)',
           '-L "/mnt/iosroot/$p"' in text
           and 'symlink target:' in text)
     check('the panic metric counts a ring panic and leaves uncertain runs unmeasured (#107)',
-          "panic_seen = bool(re.search(rb'panic\\(cpu |SWEET EARLY PANIC:', log))" in text
+          "panic_seen = bool(log is not None and re.search(" in text
           and "status == 'panic' or panic_seen" in text
           and "status == 'no_panic_observed'" in text)
-    check('wait-guest leaves 20% of the run for the Safari drive (#5)',
-          '--deadline $(( ${{ inputs.secs }} * 4 / 5 ))' in text
-          and '--start $(( ${{ inputs.secs }} * 35 / 100 ))' in text)
+    check('wait-guest leaves 20% of the virtio run for the Safari drive (#5, #126)',
+          'WAIT_DEADLINE=${{ inputs.secs }}' in text
+          and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))' in text
+          and '--deadline "$WAIT_DEADLINE"' in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

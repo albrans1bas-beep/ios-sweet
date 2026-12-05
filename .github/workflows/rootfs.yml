@@ -77,7 +77,7 @@ jobs:
       # the whole image, skip the drive, and then fail acceptance for a reason
       # that is not networking - fail before the 40-minute build instead.
       - name: Require a full-length virtio smoke
-        if: inputs.net == 'virtio' && fromJSON(inputs.secs) < 2400
+        if: inputs.net == 'virtio' && !inputs.skip_smoke && fromJSON(inputs.secs) < 2400
         run: |
           echo "::error::net=virtio needs secs >= 2400: the Safari drive and the web-flow acceptance run in the full-length UI gate (issue #105); re-dispatch with secs=2400 or more"
           exit 1
@@ -612,10 +612,17 @@ jobs:
             SNAPSHOT_TAKEN=""
             PROBE_FAILED=""
             if [ -n "$MON" ]; then
+              # Only the virtio run needs the last 20% for the Safari drive;
+              # net=none/usb keep the full window so a late home screen still
+              # gets its snapshot (#126).
+              WAIT_DEADLINE=${{ inputs.secs }}
+              if [ "${{ inputs.net }}" = "virtio" ]; then
+                WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))
+              fi
               set +e
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
-                --deadline $(( ${{ inputs.secs }} * 4 / 5 )) \
+                --deadline "$WAIT_DEADLINE" \
                 --start $(( ${{ inputs.secs }} * 35 / 100 )) \
                 --poll 120 --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
@@ -996,12 +1003,13 @@ jobs:
           # 47404355222 (#107). If neither source can establish a clean
           # run, leave the metric out - the gate fails a missing safety
           # metric instead of reading it as zero (issue #8).
-          log = b''
+          log = None
           try:
               log = open('sweetlog.txt', 'rb').read()
           except Exception:
               pass
-          panic_seen = bool(re.search(rb'panic\(cpu |SWEET EARLY PANIC:', log))
+          panic_seen = bool(log is not None and re.search(
+              rb'panic\(cpu |SWEET EARLY PANIC:', log))
           try:
               result = json.load(open('qemu-out/result.json'))
           except Exception:
@@ -1014,10 +1022,10 @@ jobs:
           else:
               print('panic_count not measured: status=%r, no explicit '
                     'panic in the ring' % (status,))
-          try:
+          if log is not None:
               put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
-          except Exception:
-              pass
+          else:
+              print('hfs_errors not measured: no readable sweetlog.txt')
           # soak_s: the run length the smoke was asked for. The Soak
           # report step below reads it for its coverage check (R8);
           # the metric gate ignores it (not a gated metric).

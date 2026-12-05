@@ -427,10 +427,15 @@ def parse_pin_hosts(values):
         host, ips = value.split('=', 1)
         host = host.strip()
         ip_list = [ip.strip() for ip in ips.split(',') if ip.strip()]
-        if (not re.match(r'^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$',
-                         host) or not ip_list):
-            print(f'error: --pin-host needs a host name and at least one '
-                  f'IP, got {value!r}', file=sys.stderr)
+        labels = host.split('.')
+        ok_host = (0 < len(host) <= 253 and all(
+            0 < len(label) <= 63
+            and label[0] != '-' and label[-1] != '-'
+            and re.fullmatch(r'[A-Za-z0-9-]+', label)
+            for label in labels))
+        if not ok_host or not ip_list:
+            print(f'error: --pin-host needs a valid host name and at least '
+                  f'one IP, got {value!r}', file=sys.stderr)
             sys.exit(1)
         for ip in ip_list:
             try:
@@ -451,11 +456,13 @@ def pin_hosts(root, entries):
     Until configd has a DNS server for vnet0, pin the URL's name here so a
     fetch can be real (the connection still goes to the pinned address).
 
-    The lines live in a marked block so a re-run replaces exactly them and
-    keeps any other hosts content. /etc is a symlink to private/etc on iOS;
-    os.path.isdir and the open below follow it. Fails loudly on a missing
-    /etc or an unwritable hosts file, before shipping a half-configured
-    image. Idempotent. Unproven in a booted guest.
+    The lines live in a marked block. Bytes outside the block are copied
+    verbatim - no UTF-8 decode, no line-ending rewrite, no dropping of a
+    guest entry - and an incomplete or duplicated marker pair is refused
+    without touching the file (#116, #117). /etc is a symlink to private/etc
+    on iOS; os.path.isdir and the open below follow it. Fails loudly on a
+    missing /etc or an unwritable hosts file. Idempotent. Unproven in a
+    booted guest.
     """
     etc = os.path.join(root, 'etc')
     if not os.path.isdir(etc):
@@ -463,35 +470,41 @@ def pin_hosts(root, entries):
               file=sys.stderr)
         sys.exit(1)
     path = os.path.join(etc, 'hosts')
-    old = ''
+    old = b''
     if os.path.isfile(path):
         try:
-            with open(path, encoding='utf-8', errors='replace',
-                      newline='') as f:
+            with open(path, 'rb') as f:
                 old = f.read()
         except OSError as e:
             print(f'error: could not read {path}: {e}', file=sys.stderr)
             sys.exit(1)
-    kept, skipping = [], False
-    for line in old.replace('\r\n', '\n').split('\n'):
-        if line.strip() == HOSTS_BEGIN:
-            skipping = True
-            continue
-        if line.strip() == HOSTS_END:
-            skipping = False
-            continue
-        if not skipping:
-            kept.append(line)
-    while kept and kept[-1] == '':
-        kept.pop()
-    block = [HOSTS_BEGIN]
-    for host, ips in entries:
-        for ip in ips:
-            block.append(f'{ip} {host}')
-    block.append(HOSTS_END)
+
+    begin, end = HOSTS_BEGIN.encode(), HOSTS_END.encode()
+    lines = old.split(b'\n')
+    begins = [i for i, line in enumerate(lines) if line.strip() == begin]
+    ends = [i for i, line in enumerate(lines) if line.strip() == end]
+    if len(begins) != len(ends) or len(begins) > 1 or (
+            begins and begins[0] > ends[0]):
+        print(f'error: {path} has an incomplete or duplicated SWEET pin '
+              'block; refusing to rewrite it (fix the markers by hand)',
+              file=sys.stderr)
+        sys.exit(1)
+
+    crlf = b'\r\n' in old
+    block = []
+    for text in [HOSTS_BEGIN] + [
+            f'{ip} {host}' for host, ips in entries for ip in ips
+    ] + [HOSTS_END]:
+        block.append(text.encode('ascii') + (b'\r' if crlf else b''))
+    if begins:
+        new_lines = lines[:begins[0]] + block + lines[ends[0] + 1:]
+    elif lines[-1] == b'':
+        new_lines = lines[:-1] + block + [b'']
+    else:
+        new_lines = lines + block + [b'']
     try:
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write('\n'.join(kept + block) + '\n')
+        with open(path, 'wb') as f:
+            f.write(b'\n'.join(new_lines))
         os.chown(path, 0, 0)
         os.chmod(path, 0o644)
     except OSError as e:
@@ -619,6 +632,9 @@ def main():
     if len(args) != 1 or not os.path.isdir(os.path.join(args[0], 'System/Library/xpc')):
         sys.exit(__doc__)
     root = args[0]
+    # Validate every pin before the first filesystem write: a typo must not
+    # leave a half-tweaked mounted image (#121).
+    pin_entries = parse_pin_hosts(pin_host_values) if pin_host_values else []
     launchd(root)
     containers(root)
     if ls_preseed_flag:
@@ -627,8 +643,8 @@ def main():
         install_bridge(root, bridge_binary)
     if resolv_conf_flag:
         resolv_conf(root)
-    if pin_host_values:
-        pin_hosts(root, parse_pin_hosts(pin_host_values))
+    if pin_entries:
+        pin_hosts(root, pin_entries)
     if install_vnet_up_flag:
         vnet_up(root, vnet_up_binary)
     activation(root)

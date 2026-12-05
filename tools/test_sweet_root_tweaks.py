@@ -690,6 +690,68 @@ def main():
           code == 1 and 'could not write' in err.getvalue(),
           err.getvalue().strip())
 
+    # #116/#117: byte preservation and marker boundaries.
+    root = fresh_root(mod)
+    hosts = os.path.join(root, 'etc/hosts')
+    raw = b'127.0.0.1 localhost\r\n# caf\xe9\r\n'
+    with open(hosts, 'wb') as f:
+        f.write(raw)
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.pin_hosts(root, [('example.test', ['192.0.2.1'])])
+    out = open(hosts, 'rb').read()
+    check('pin-host keeps non-UTF-8 bytes and CRLF outside the block (#117)',
+          out.startswith(raw) and b'\xe9' in out
+          and b'192.0.2.1 example.test\r\n' in out
+          and b'\r\n# END SWEET pinned hosts' in out,
+          f'out={out!r}')
+    raw = (b'127.0.0.1 localhost\n'
+           b'# BEGIN SWEET pinned hosts (issue #5)\n'
+           b'192.0.2.7 printer\n')
+    with open(hosts, 'wb') as f:
+        f.write(raw)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.pin_hosts(root, [('example.test', ['192.0.2.1'])])
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('pin-host refuses an incomplete block and leaves the file byte-identical (#116)',
+          code == 1 and 'incomplete or duplicated' in err.getvalue()
+          and open(hosts, 'rb').read() == raw,
+          err.getvalue().strip())
+    raw = (b'# BEGIN SWEET pinned hosts (issue #5)\n'
+           b'# END SWEET pinned hosts\n'
+           b'# BEGIN SWEET pinned hosts (issue #5)\n'
+           b'# END SWEET pinned hosts\n')
+    with open(hosts, 'wb') as f:
+        f.write(raw)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.pin_hosts(root, [('example.test', ['192.0.2.1'])])
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('pin-host refuses duplicated markers and leaves the file alone (#116)',
+          code == 1 and open(hosts, 'rb').read() == raw,
+          err.getvalue().strip())
+
+    # #118: DNS labels, not just a legal character set.
+    for host in ('one..two', 'a.-bad', 'a.b-', 'a' * 64 + '.test'):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                mod.parse_pin_hosts([host + '=192.0.2.1'])
+                code = None
+            except SystemExit as e:
+                code = e.code
+        check(f'parse-pin-host rejects the invalid label {host[:20]!r} (#118)',
+              code == 1, err.getvalue().strip())
+    check('parse-pin-host accepts a 63-character label (#118)',
+          mod.parse_pin_hosts(['a' * 63 + '.test=192.0.2.1'])
+          == [('a' * 63 + '.test', ['192.0.2.1'])])
+
     # vnet-up: binary + plist + cache entry, idempotent, two loud failures.
     root = fresh_root(mod)
     binary = os.path.join(root, 'tools-vnet-up')
@@ -831,6 +893,14 @@ def main():
     check('CLI --pin-host=HOST=IP also works',
           code is None and '1.2.3.4 example.com' in content,
           f'code={code} content={content!r}')
+    root = fresh_root(mod)
+    cache = os.path.join(root, 'System/Library/xpc/launchd.plist')
+    before = open(cache, 'rb').read()
+    code, out = run_main(mod, '--pin-host', 'example.com=not-an-ip', root)
+    check('CLI rejects an invalid pin before mutating the root (#121)',
+          code == 1 and open(cache, 'rb').read() == before
+          and not os.path.exists(os.path.join(root, 'etc/hosts')),
+          f'code={code}')
     root = fresh_root(mod)
     binary = os.path.join(root, 'tools-vnet-up')
     with open(binary, 'w', encoding='ascii') as f:
