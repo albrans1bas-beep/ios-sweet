@@ -46,6 +46,14 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### Safari smoke scheduling (#105, 2026-12-05)
+
+The #105 candidate now uses the Safari sequence from main at `80017b8`.
+Offline Bash replay verified the 1800s and 2400s virtio paths, including the
+screenshot command. Guest navigation still needs a booted smoke run. When
+integrating the #107/#108 controlled-page probe, update the shared
+`drive_safari` function so both durations exercise it.
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container

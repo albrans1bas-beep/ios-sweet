@@ -618,6 +618,78 @@ def main():
           code == 1 and 'could not write' in err.getvalue(),
           err.getvalue().strip())
 
+    # pin-host: the /etc/hosts block, existing lines kept, idempotent,
+    # and the loud parse / /etc failures.
+    root = fresh_root(mod)
+    hosts = os.path.join(root, 'etc/hosts')
+    with open(hosts, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('127.0.0.1 localhost\n::1 localhost\n')
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.pin_hosts(root, mod.parse_pin_hosts(
+            ['example.com=172.66.147.243,104.20.23.154']))
+    content = open(hosts, encoding='utf-8').read()
+    check('pin-host writes a marked block with one line per address',
+          '127.0.0.1 localhost' in content
+          and '172.66.147.243 example.com' in content
+          and '104.20.23.154 example.com' in content
+          and content.count(mod.HOSTS_BEGIN) == 1
+          and content.count(mod.HOSTS_END) == 1
+          and mode_ok(hosts, 0o644) and chowned(hosts, 0, 0),
+          f'content={content!r}')
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.pin_hosts(root, mod.parse_pin_hosts(['example.com=1.2.3.4']))
+    again = open(hosts, encoding='utf-8').read()
+    check('pin-host re-run replaces its block and keeps other lines',
+          again.count(mod.HOSTS_BEGIN) == 1
+          and '1.2.3.4 example.com' in again
+          and '104.20.23.154 example.com' not in again
+          and '127.0.0.1 localhost' in again,
+          f'content={again!r}')
+    grown = mod.parse_pin_hosts(['example.com=1.2.3.4',
+                                 'www.example.com=5.6.7.8,9.9.9.9'])
+    check('parse-pin-host accepts the repeatable HOST=IP[,IP] form',
+          grown == [('example.com', ['1.2.3.4']),
+                    ('www.example.com', ['5.6.7.8', '9.9.9.9'])],
+          f'{grown}')
+    for value, why in (('example.com', 'no ='),
+                       ('bad host=1.2.3.4', 'bad host'),
+                       ('example.com=nope', 'bad ip')):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                mod.parse_pin_hosts([value])
+                code = None
+            except SystemExit as e:
+                code = e.code
+        check(f'parse-pin-host exits 1 for {why}',
+              code == 1 and '--pin-host' in err.getvalue(),
+              err.getvalue().strip())
+    root = fresh_root(mod)
+    shutil.rmtree(os.path.join(root, 'etc'))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.pin_hosts(root, [('example.com', ['1.2.3.4'])])
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('pin-host exits 1 and writes nothing when /etc is missing',
+          code == 1 and 'no /etc directory' in err.getvalue()
+          and not os.path.exists(os.path.join(root, 'etc')),
+          err.getvalue().strip())
+    root = fresh_root(mod)
+    os.makedirs(os.path.join(root, 'etc/hosts'))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            mod.pin_hosts(root, [('example.com', ['1.2.3.4'])])
+            code = None
+        except SystemExit as e:
+            code = e.code
+    check('pin-host exits 1 when /etc/hosts cannot be written',
+          code == 1 and 'could not write' in err.getvalue(),
+          err.getvalue().strip())
+
     # vnet-up: binary + plist + cache entry, idempotent, two loud failures.
     root = fresh_root(mod)
     binary = os.path.join(root, 'tools-vnet-up')
@@ -743,6 +815,23 @@ def main():
           code is None and content == mod.RESOLV_CONF,
           f'code={code} content={content!r}')
     root = fresh_root(mod)
+    code, out = run_main(mod, '--pin-host', 'example.com=1.2.3.4,5.6.7.8',
+                         root)
+    hosts = os.path.join(root, 'etc/hosts')
+    content = (open(hosts, encoding='utf-8').read()
+               if os.path.exists(hosts) else '')
+    check('CLI --pin-host writes the hosts block',
+          code is None and '1.2.3.4 example.com' in content
+          and '5.6.7.8 example.com' in content,
+          f'code={code} content={content!r}')
+    root = fresh_root(mod)
+    code, out = run_main(mod, '--pin-host=example.com=1.2.3.4', root)
+    content = (open(os.path.join(root, 'etc/hosts'), encoding='utf-8').read()
+               if os.path.exists(os.path.join(root, 'etc/hosts')) else '')
+    check('CLI --pin-host=HOST=IP also works',
+          code is None and '1.2.3.4 example.com' in content,
+          f'code={code} content={content!r}')
+    root = fresh_root(mod)
     binary = os.path.join(root, 'tools-vnet-up')
     with open(binary, 'w', encoding='ascii') as f:
         f.write('stub vnet binary\n')
@@ -765,9 +854,12 @@ def main():
     step = workflow.split('- name: Apply SWEET root tweaks', 1)[1]
     step = step.split('\n      - ', 1)[0]
     virtio = step.split('= "virtio" ]; then', 1)[1].split('\n          fi', 1)[0]
-    wf_args = re.findall(r'TWEAK_ARGS\+=\(([^)]+)\)', virtio)
-    check('workflow virtio branch passes --install-vnet-up',
-          '--install-vnet-up' in wf_args, f'{wf_args}')
+    wf_args = ' '.join(re.findall(r'TWEAK_ARGS\+=\(([^)]+)\)',
+                                  virtio)).split()
+    check('workflow virtio branch passes --install-vnet-up and --pin-host',
+          '--install-vnet-up' in wf_args and '--pin-host' in wf_args
+          and any(a.startswith('example.com=') for a in wf_args),
+          f'{wf_args}')
     root = fresh_root(mod)
     binary = os.path.join(root, 'tools-vnet-up')
     with open(binary, 'w', encoding='ascii') as f:
@@ -779,10 +871,12 @@ def main():
     cache = read_plist(os.path.join(root, 'System/Library/xpc/launchd.plist'))
     cache_hit = any(isinstance(p, dict) and mod.VNET_CACHE_KEY in p
                     for p in cache.values())
-    check('workflow virtio args stage DNS + the vnet job on a fake root',
+    check('workflow virtio args stage DNS, the hosts pin + the vnet job on a fake root',
           code is None
           and open(os.path.join(root, 'etc/resolv.conf'),
                    encoding='utf-8').read() == mod.RESOLV_CONF
+          and '172.66.147.243 example.com' in open(
+              os.path.join(root, 'etc/hosts'), encoding='utf-8').read()
           and os.path.isfile(vnet)
           and open(vnet, encoding='ascii').read() == 'stub vnet binary\n'
           and read_plist(plist).get('Label') == mod.VNET_LABEL
