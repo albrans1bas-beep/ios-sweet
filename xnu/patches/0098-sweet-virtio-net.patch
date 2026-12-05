@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..3ce6133
+index 0000000..670e36c
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,950 @@
+@@ -0,0 +1,962 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -803,6 +803,7 @@ index 0000000..3ce6133
 +	printf("SWEET VNET: verified vnet0 10.0.2.15/24\n");
 +	{
 +		struct sockaddr_in dst, gw, mask;
++		unsigned int scope = ifnet_index(vn.ifp);
 +
 +		memset(&dst, 0, sizeof(dst));
 +		dst.sin_len = sizeof(dst);
@@ -810,13 +811,24 @@ index 0000000..3ce6133
 +		memset(&gw, 0, sizeof(gw));
 +		gw.sin_len = sizeof(gw);
 +		gw.sin_family = AF_INET;
-+		gw.sin_addr.s_addr = htonl(0x0a000202);
 +		memset(&mask, 0, sizeof(mask));
 +		mask.sin_len = sizeof(mask);
 +		mask.sin_family = AF_INET;
-+		err = rtrequest(RTM_ADD, (struct sockaddr *)&dst,
++		/* On-link 10.0.2.0/24 first: the gateway is only reachable
++		 * through this route (run 114 got ENETUNREACH). */
++		dst.sin_addr.s_addr = htonl(0x0a000200);
++		mask.sin_addr.s_addr = htonl(0xffffff00);
++		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
 +		    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
-+		    RTF_UP | RTF_GATEWAY, NULL);
++		    RTF_UP, NULL, scope);
++		printf("SWEET VNET: onlink route 10.0.2.0/24 rc %d\n", err);
++		/* Default via the slirp gateway, scoped to this interface. */
++		dst.sin_addr.s_addr = htonl(INADDR_ANY);
++		mask.sin_addr.s_addr = htonl(INADDR_ANY);
++		gw.sin_addr.s_addr = htonl(0x0a000202);
++		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
++		    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
++		    RTF_UP | RTF_GATEWAY, NULL, scope);
 +		printf("SWEET VNET: default route 10.0.2.2 rc %d\n", err);
 +	}
 +out:

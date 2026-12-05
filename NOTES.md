@@ -2,6 +2,15 @@
 
 ### Virtio IPv4 reconciliation (#103)
 
+At main `8edc203`, regenerated patch 0098 with both scoped route calls
+after the IPv4 address and netmask checks. The patch applied cleanly to
+the XNU tree from run 47505403619 after reversing main's 0098. Replaying
+that run's driver compile with Clang 19 produced an arm64 Mach-O object.
+Host checks passed (network acceptance 30/30, QEMU virtio configuration
+9/9). The optional real-QEMU probe skipped. Full kernel linking and a
+guest readback of vnet0's 10.0.2.15/24 are pending. The macOS build
+workflow publishes to the shared `kernel-latest` release on every run.
+
 Merged main at `c230f04` and regenerated patch 0098 against the XNU
 build tree from run 47412637757. The resulting driver preserves main's
 RX correction. The patch applied cleanly, and replaying the driver
