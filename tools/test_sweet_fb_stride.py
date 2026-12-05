@@ -105,8 +105,8 @@ def main():
         d = os.path.join(tmp, 'swaps')
         os.makedirs(d)
         ring_files(d, swaps)
-        check('fb_stride takes the last bpr from the swap log',
-              qs.fb_stride(d) == 4624, f'rc={qs.fb_stride(d)}')
+        check('fb_stride keeps the panel stride over the source bpr',
+              qs.fb_stride(d) == qs.FB_W * 4, f'rc={qs.fb_stride(d)}')
 
         d = os.path.join(tmp, 'boot')
         os.makedirs(d)
