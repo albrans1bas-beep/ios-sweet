@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,924 @@
+@@ -0,0 +1,923 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -783,8 +783,7 @@ index 0000000..10da6a6
 +		dst.sin_addr.s_addr = htonl(0x0a000200);
 +		mask.sin_addr.s_addr = htonl(0xffffff00);
 +		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
-+		    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
-+		    RTF_UP, NULL, scope);
++		    NULL, (struct sockaddr *)&mask, RTF_UP, NULL, scope);
 +		printf("SWEET VNET: onlink route 10.0.2.0/24 rc %d\n", err);
 +		/* Default via the slirp gateway, scoped to this interface. */
 +		dst.sin_addr.s_addr = htonl(INADDR_ANY);
