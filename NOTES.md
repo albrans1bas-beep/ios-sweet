@@ -1,5 +1,47 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
+
+**Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
+`net=virtio`, `display=none`) is the first run with the corrected panel
+stride (4500), the `/etc/hosts` pin for `example.com`, and the
+`in_control(SIOCAIFADDR)` address path. It shipped before the guest
+keyboard patch, so its URL typing is expected to be dropped. XNU
+`47529149325` (head `671ac24`) builds the keyboard HID service (0100),
+the TCP/UDP web-flow log (0098), and the fbdbg first-row trace fix
+(0099); wait for it to publish `kernel-latest`, then dispatch the real
+final run:
+
+```
+gh workflow run rootfs.yml -R albrans1bas-beep/ios-sweet \
+  -f secs=3000 -f net=virtio -f display=none -f snap_every=120
+```
+
+**What changed since the last handoff.** The driver now assigns
+`10.0.2.15/24` through `in_control(..., kernproc)` and installs the
+default route via 10.0.2.2 itself. `sweet-net-accept.py --mode virtio`
+requires the `SWEET VNET: vnet0 up` line, the WebKit.Networking exec, a
+`SWEET VNET: TX flow ...:80|443` line, and `safari.png` lit above an
+early frame; unrelated screen changes no longer pass (#108). The virtio
+smoke requires `secs >= 2400` before it builds (#105). `sweet-keys.py`
+typing now reaches a keyboard-primary HID service (#114, patch 0100).
+`/etc/hosts` pins `example.com` to its Cloudflare A records because iOS
+resolves through configd/mDNSResponder, not `/etc/resolv.conf`; the
+fetch is still a real TCP/TLS connection. Open questions: whether the
+guest actually loaded the page (`safari.png`), whether the first TX
+flow is TCP 443 or QUIC UDP 443, and whether configd ever publishes a
+DNS server for `vnet0`.
+
+**Evidence to read in the final run.** `serial.txt` for
+`SWEET NET: kernproc vnet0 add address 10.0.2.15`,
+`SWEET VNET: in_control SIOCAIFADDR ... rc 0`,
+`SWEET VNET: ifa 0 0x0a00020f mask 0xffffff00`,
+`SWEET VNET: default route ... rc 0`,
+`SWEET VNET: TX flow`, `SWEET HID: keyboard 0x.. down/up`, and
+`exec com.apple.WebKit.Networking`; `fb-*.png` and `qemu-out/safari.png`
+for the lit panel; `NET_VERDICT=accepted`. Do not claim networking from
+the verdict alone: quote the flow line and the screenshot.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
