@@ -440,6 +440,8 @@ def parse_pin_hosts(values):
         for ip in ip_list:
             try:
                 ipaddress.ip_address(ip)
+                # Scoped IPv6 addresses can contain non-ASCII interface names.
+                ip.encode('utf-8')
             except ValueError:
                 print(f'error: --pin-host {host} has an invalid IP: {ip!r}',
                       file=sys.stderr)
@@ -495,7 +497,7 @@ def pin_hosts(root, entries):
     for text in [HOSTS_BEGIN] + [
             f'{ip} {host}' for host, ips in entries for ip in ips
     ] + [HOSTS_END]:
-        block.append(text.encode('ascii') + (b'\r' if crlf else b''))
+        block.append(text.encode('utf-8') + (b'\r' if crlf else b''))
     if begins:
         new_lines = lines[:begins[0]] + block + lines[ends[0] + 1:]
     elif lines[-1] == b'':

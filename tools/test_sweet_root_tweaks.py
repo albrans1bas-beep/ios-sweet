@@ -894,6 +894,12 @@ def main():
           code is None and '1.2.3.4 example.com' in content,
           f'code={code} content={content!r}')
     root = fresh_root(mod)
+    code, out = run_main(mod, '--pin-host', 'example.test=fe80::1%réseau', root)
+    with open(os.path.join(root, 'etc/hosts'), 'rb') as f:
+        check('CLI serializes an accepted Unicode IPv6 scope (#127)',
+              code is None and 'fe80::1%réseau example.test'.encode('utf-8')
+              in f.read().splitlines())
+    root = fresh_root(mod)
     cache = os.path.join(root, 'System/Library/xpc/launchd.plist')
     before = open(cache, 'rb').read()
     code, out = run_main(mod, '--pin-host', 'example.com=not-an-ip', root)
@@ -901,6 +907,10 @@ def main():
           code == 1 and open(cache, 'rb').read() == before
           and not os.path.exists(os.path.join(root, 'etc/hosts')),
           f'code={code}')
+    code, out = run_main(mod, '--pin-host', 'example.test=fe80::1%bad\udcff', root)
+    check('CLI rejects an unencodable scope before mutating the root',
+          code == 1 and open(cache, 'rb').read() == before
+          and not os.path.exists(os.path.join(root, 'etc/hosts')))
     root = fresh_root(mod)
     binary = os.path.join(root, 'tools-vnet-up')
     with open(binary, 'w', encoding='ascii') as f:
