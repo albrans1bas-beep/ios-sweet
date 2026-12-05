@@ -405,7 +405,7 @@ jobs:
         run: python3 tools/test_qemu_net_virtio.py
       - name: Virtio keyboard tests (13 checks, patch text, no guest)
         run: python3 tools/test_sweet_virtio_keyboard.py
-      - name: Network acceptance tool tests (36 checks, fake logs/PNGs, no guest)
+      - name: Network acceptance tool tests (37 checks, fake logs/PNGs, no guest)
         run: python3 tools/test_sweet_net_accept.py
       - name: Ring extract tests (23 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py

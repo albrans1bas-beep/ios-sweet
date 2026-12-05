@@ -332,6 +332,20 @@ def main():
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True, flow=False,
+                          frames=(blank, drawn))
+        with open(os.path.join(out, 'sweetlog.txt'), 'a',
+                  encoding='utf-8') as f:
+            for i in range(16):
+                f.write('SWEET VNET: TX flow tcp 10.0.2.15:%d -> '
+                        '203.0.113.9:443\n' % (40000 + i))
+            f.write(VNET_FLOW_LINE)
+        rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
+        check('#125: the pinned flow is still found after 16 background flows',
+              rc == 0 and verdict_of(so) == 'accepted',
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, network='virtio-net', vnet=True,
                           flow_line=VNET_FLOW_LINE.replace(
                               '172.66.147.243', '203.0.113.9'),
