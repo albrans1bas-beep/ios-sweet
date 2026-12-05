@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,949 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -778,13 +778,31 @@ index 0000000..10da6a6
 +		memset(&mask, 0, sizeof(mask));
 +		mask.sin_len = sizeof(mask);
 +		mask.sin_family = AF_INET;
-+		/* On-link 10.0.2.0/24 first: the gateway is only reachable
-+		 * through this route (run 114 got ENETUNREACH). */
-+		dst.sin_addr.s_addr = htonl(0x0a000200);
-+		mask.sin_addr.s_addr = htonl(0xffffff00);
-+		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
-+		    NULL, (struct sockaddr *)&mask, RTF_UP, NULL, scope);
-+		printf("SWEET VNET: onlink route 10.0.2.0/24 rc %d\n", err);
++		/* SIOCAIFADDR already installs the connected 10.0.2.0/24
++		 * route (in_ifinit -> rtinit), so do not add it here:
++		 * rtrequest with a NULL gateway dereferences it in
++		 * ifa_ifwithroute_common (run 47511510711 panicked with
++		 * far=1), and 0.0.0.0 is not a substitute (run
++		 * 47506698269 got ENETUNREACH). */
++		{
++			ifaddr_t *addrs = NULL;
++			int n = ifnet_get_address_list_family(vn.ifp, &addrs,
++			    AF_INET);
++			printf("SWEET VNET: if_index %u, %d inet address(es)\n",
++			    ifnet_index(vn.ifp), n);
++			for (int i = 0; i < n; i++) {
++				struct sockaddr_in *a =
++				    (struct sockaddr_in *)addrs[i]->ifa_addr;
++				struct sockaddr_in *m =
++				    (struct sockaddr_in *)addrs[i]->ifa_netmask;
++				printf("SWEET VNET: ifa %d 0x%08x mask 0x%08x\n",
++				    i, ntohl(a->sin_addr.s_addr),
++				    m != NULL ? ntohl(m->sin_addr.s_addr) : 0);
++			}
++			if (n >= 0 && addrs != NULL) {
++				ifnet_free_address_list(addrs);
++			}
++		}
 +		/* Default via the slirp gateway, scoped to this interface. */
 +		dst.sin_addr.s_addr = htonl(INADDR_ANY);
 +		mask.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -792,7 +810,15 @@ index 0000000..10da6a6
 +		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
 +		    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
 +		    RTF_UP | RTF_GATEWAY, NULL, scope);
-+		printf("SWEET VNET: default route 10.0.2.2 rc %d\n", err);
++		printf("SWEET VNET: default route 10.0.2.2 rc %d (scope %u)\n",
++		    err, scope);
++		if (err != 0) {
++			err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
++			    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
++			    RTF_UP | RTF_GATEWAY, NULL, IFSCOPE_NONE);
++			printf("SWEET VNET: default route unscoped rc %d\n",
++			    err);
++		}
 +	}
 +}
 +

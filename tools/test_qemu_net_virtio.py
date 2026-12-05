@@ -5,7 +5,10 @@ The virtio-net path is the current one in docs/VIRTIO-NET.md: the guest
 driver (boot arg sweetnet=1, interface vnet0) binds QEMU's mmio
 virtio-net device on the user NAT. The launcher half is pinned here:
 the exact netdev/device strings, the result.json record, the silence of
-the no-NIC notice, and the refusal to combine the two NIC flags.
+the no-NIC notice, and the refusal to combine the two NIC flags. The
+driver half is pinned too: SIOCAIFADDR owns the connected route, the
+default route has a real gateway (never NULL: run 47511510711 panicked
+with far=1), and the patch hunk header counts its added lines.
 
 The fake QEMU records its argv and exits at once, like
 test_sweet_qemu.py's harness: on Windows a sibling .cmd wrapper starts
@@ -23,6 +26,7 @@ Exit status is 0 when every check passes (SKIP is not a failure).
 """
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -31,6 +35,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'qemu-sweet.py')
+DRIVER_PATCH = os.path.join(HERE, '..', 'xnu', 'patches',
+                            '0098-sweet-virtio-net.patch')
 IS_WINDOWS = os.name == 'nt'
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(errors='replace')
@@ -151,7 +157,63 @@ def device_help(qemu, name):
     return (r.stdout or '') + (r.stderr or '')
 
 
+def check_driver_patch():
+    """The guest driver's route rules, pinned from the patch (issue #5).
+
+    Two kernels were spent on this: 0.0.0.0 as the on-link gateway
+    returned ENETUNREACH (run 47506698269), and NULL panicked inside
+    ifa_ifwithroute_common with far=1 (run 47511510711) because it
+    reads sockaddr->sa_family at NULL+1. SIOCAIFADDR already installs
+    the connected route through in_ifinit -> rtinit, so the driver must
+    not add it again; only the default route is the driver's job. The
+    added-line count is checked because a wrong hunk header makes
+    git apply reject the patch before the kernel build starts.
+    """
+    try:
+        with open(DRIVER_PATCH, encoding='utf-8', errors='replace') as fh:
+            text = fh.read()
+    except OSError:
+        check('the virtio-net driver patch is present', False, DRIVER_PATCH)
+        return
+    check('the virtio-net driver patch is present', True)
+
+    null_gateway = re.search(
+        r'rtrequest_scoped\(\s*RTM_ADD,\s*\(struct sockaddr \*\)&\w+,\s*NULL,',
+        text)
+    check('the driver never passes a NULL gateway to rtrequest_scoped',
+          null_gateway is None,
+          f'offset={null_gateway.start()}' if null_gateway else '')
+
+    check('the connected 10.0.2.0/24 route is left to SIOCAIFADDR',
+          '0x0a000200' not in text,
+          'the driver still adds the on-link route itself'
+          if '0x0a000200' in text else '')
+
+    gateway = 'gw.sin_addr.s_addr = htonl(0x0a000202);'
+    check('the default route is 10.0.2.2 with RTF_GATEWAY, scoped then '
+          'unscoped',
+          gateway in text and text.count('RTF_UP | RTF_GATEWAY') == 2
+          and 'IFSCOPE_NONE' in text,
+          f'gateway={gateway in text} '
+          f'attempts={text.count("RTF_UP | RTF_GATEWAY")}')
+
+    check('the driver prints the address list and netmask after SIOCAIFADDR',
+          'ifnet_get_address_list_family' in text
+          and 'mask 0x%08x' in text)
+
+    head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)
+    if head is None:
+        check('the driver patch hunk header is a file creation', False)
+    else:
+        body = text[head.end():]
+        added = sum(1 for ln in body.splitlines() if ln.startswith('+'))
+        check('the patch hunk header counts every added line',
+              added == int(head.group(1)),
+              f'header={head.group(1)} added={added}')
+
+
 def main():
+    check_driver_patch()
     qemu = find_qemu()
     if qemu is None:
         print('SKIP - qemu-system-aarch64 not installed; cannot ask whether '
