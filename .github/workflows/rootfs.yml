@@ -655,6 +655,10 @@ jobs:
                 sleep 15
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
                 sleep 3
+                # Hardware-keyboard Safari focuses the address field with
+                # Command-L; the tap above can land on the tab bar instead.
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out cmd+l || true
+                sleep 1
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "example.com" || true
                 sleep 1
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true

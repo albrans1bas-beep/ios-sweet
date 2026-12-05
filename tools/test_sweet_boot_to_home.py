@@ -361,7 +361,8 @@ def main():
     check('Safari dock tap uses the measured single-icon center',
           'tap 562 2265' in text and 'tap 432 2210' not in text)
     check('Safari drive types a real host and presses return',
-          '--type "example.com"' in text and '--outdir qemu-out ret' in text)
+          '--type "example.com"' in text and '--outdir qemu-out ret' in text
+          and '--outdir qemu-out cmd+l' in text)
     check('Safari screen is staged with the run logs',
           text.count('qemu-out/safari.png') >= 2,
           f'count={text.count("qemu-out/safari.png")}')
