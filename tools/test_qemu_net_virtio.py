@@ -216,9 +216,9 @@ def check_driver_patch():
 
     check('the driver logs the first web flows with addresses and ports',
           'SWEET VNET: TX flow' in text
-          and 'vn.tx_flows < 16' in text
+          and 'vn.tx_flows < 256' in text
           and 'f[23] == 6 || f[23] == 17' in text
-          and 'dport == 80 || dport == 443' in text,
+          and 'dport == 53 || dport == 80 || dport == 443' in text,
           'issue #108: a real fetch leaves a flow line, not just a brighter frame')
 
     head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)

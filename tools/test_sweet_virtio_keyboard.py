@@ -81,6 +81,9 @@ def main():
           m.get(42) == 0xe1 and m.get(54) == 0xe5,
           f'{m.get(42):#x}/{m.get(54):#x}')
 
+    check('keypad multiply maps to HID 0x55, not Print Screen (#120)',
+          m.get(55) == 0x55, f'{m.get(55):#x}' if m.get(55) else 'missing')
+
     check('Home stays the iOS Home button, not a text key',
           102 not in m
           and 'Home (102) is deliberately absent' in text)

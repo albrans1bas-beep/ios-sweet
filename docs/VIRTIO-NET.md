@@ -180,9 +180,11 @@ samples and drops them, instead of blocking on a missing device.
    route installed after `SIOCAIFADDR` added the connected /24.
 5. `SWEET VNET: first RX` and `first TX` lines plus the periodic
    `rx ... tx ... frames` counters - frames are crossing the device.
-   A DNS query inside the first TX frames means mDNSResponder used
-   10.0.2.3; with only the hosts pin, expect the fetch to start with
-   ARP for the pinned address instead.
+   `first TX` only names an EtherType, so it cannot prove a DNS query.
+   The driver's `SWEET VNET: TX flow` lines can: a `udp ... -> 10.0.2.3:53`
+   line means mDNSResponder queried the slirp resolver; no `:53` line
+   means the `/etc/hosts` pin answered. The page connection is the
+   `tcp ... -> <pinned IP>:443` line (HTTP is 80; QUIC is `udp :443`).
 6. Safari loads `http://example.com` - a page renders. The drive taps
    the dock icon, focuses the field with Command-L, types the name and
    presses Return, waits 90 s, then saves `qemu-out/safari.png`. The

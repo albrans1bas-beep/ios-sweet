@@ -403,7 +403,7 @@ jobs:
         run: python3 tools/test_sweet_qemu.py
       - name: Virtio-net flag tests (18 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_qemu_net_virtio.py
-      - name: Virtio keyboard tests (12 checks, patch text, no guest)
+      - name: Virtio keyboard tests (13 checks, patch text, no guest)
         run: python3 tools/test_sweet_virtio_keyboard.py
       - name: Network acceptance tool tests (36 checks, fake logs/PNGs, no guest)
         run: python3 tools/test_sweet_net_accept.py
