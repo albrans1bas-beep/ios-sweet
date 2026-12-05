@@ -664,8 +664,8 @@ jobs:
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
                 # TCG + TLS + first paint: 25 s was not enough for the page
                 # body in run 47523692929 (safari.png was a uniform white
-                # frame). Give the load a full minute before the evidence shot.
-                sleep 60
+                # frame). Give the load 90 s before the evidence shot.
+                sleep 90
                 python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/safari.png || true
               fi
             fi

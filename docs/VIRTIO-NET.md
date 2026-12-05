@@ -183,9 +183,12 @@ samples and drops them, instead of blocking on a missing device.
    A DNS query inside the first TX frames means mDNSResponder used
    10.0.2.3; with only the hosts pin, expect the fetch to start with
    ARP for the pinned address instead.
-6. Safari loads `http://example.com` - a page renders. The URL bar
-   screenshot `qemu-out/safari.png` is the visual evidence; `stage-logs`
-   must come back `NET_VERDICT=accepted`.
+6. Safari loads `http://example.com` - a page renders. The drive taps
+   the dock icon, focuses the field with Command-L, types the name and
+   presses Return, waits 90 s, then saves `qemu-out/safari.png`. The
+   shot must contain dark page content (not a uniform white frame), the
+   ring must carry a `SWEET VNET: TX flow ... -> <pinned IP>:80|443`
+   line, and `stage-logs` must come back `NET_VERDICT=accepted`.
 7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
 
 The usb checks (`ifconfig ue0`) only apply if approach 1 is ever
