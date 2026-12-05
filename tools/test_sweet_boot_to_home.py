@@ -317,6 +317,41 @@ def main():
         raised = True
     check('decoder: an unsupported colour type is refused loudly', raised)
 
+    # Issue #107: panic_count reads the ring too, and an uncertain decode
+    # must not become a false zero.
+    def metric_run(tmp, status, ring):
+        out = os.path.join(tmp, 'qemu-out')
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, 'result.json'), 'w', encoding='utf-8') as f:
+            json.dump({'status': status}, f)
+        with open(os.path.join(tmp, 'sweetlog.txt'), 'wb') as f:
+            f.write(ring)
+        return run_block(tmp)
+
+    tmp = tempfile.mkdtemp()
+    rc, out, metrics = metric_run(tmp, 'incomplete_decode',
+                                  b'panic(cpu 0 caller 0x1): synthetic\n')
+    check('panic metric: an explicit ring panic is counted even on incomplete decode',
+          rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
+          f'rc={rc} metrics={metrics}')
+    tmp = tempfile.mkdtemp()
+    rc, out, metrics = metric_run(tmp, 'incomplete_decode', b'boot\n')
+    check('panic metric: uncertain decode without a panic stays unmeasured',
+          rc == 0 and 'panic_count' not in metrics
+          and 'panic_count not measured' in out,
+          f'rc={rc} metrics={metrics}')
+    tmp = tempfile.mkdtemp()
+    rc, out, metrics = metric_run(tmp, 'no_panic_observed', b'boot\n')
+    check('panic metric: a clean decode records zero',
+          rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
+          f'rc={rc} metrics={metrics}')
+    tmp = tempfile.mkdtemp()
+    rc, out, metrics = metric_run(tmp, 'no_panic_observed',
+                                  b'SWEET EARLY PANIC: synthetic\n')
+    check('panic metric: an early panic line overrides a clean launcher status',
+          rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
+          f'rc={rc} metrics={metrics}')
+
     # W2 (issue #5): the dock in this image carries one centered Safari
     # icon, not the four-slot layout. Run 47508939412 tapped 432 2210
     # (the four-slot guess) and hit empty dock. The center is measured

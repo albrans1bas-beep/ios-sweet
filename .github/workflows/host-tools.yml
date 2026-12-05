@@ -361,7 +361,7 @@ jobs:
         run: python3 tools/test_sweet_watchdog.py
       - name: Metric gate tests (8 checks, issue #8 safety rule, no guest)
         run: python3 tools/test_sweet_metric_gate.py
-      - name: Boot-to-home derivation tests (16 checks, fake fb PNGs, no guest)
+      - name: Boot-to-home derivation tests (28 checks, fake fb PNGs, no guest)
         run: python3 tools/test_sweet_boot_to_home.py
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
@@ -405,6 +405,8 @@ jobs:
         run: python3 tools/test_qemu_net_virtio.py
       - name: Virtio keyboard tests (12 checks, patch text, no guest)
         run: python3 tools/test_sweet_virtio_keyboard.py
+      - name: Network acceptance tool tests (36 checks, fake logs/PNGs, no guest)
+        run: python3 tools/test_sweet_net_accept.py
       - name: Ring extract tests (23 checks, fake rings, no guest)
         run: python3 tools/test_sweetlog_extract.py
       - name: Ring probe tests (16 checks, fake QMP over TCP, no guest)
