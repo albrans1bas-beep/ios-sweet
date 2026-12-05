@@ -15,6 +15,16 @@ keyboard.
   from `OUTDIR/mon.txt` when `--mon` is not given.
 - Taps and gestures exist (`tools/sweet-input.py`, long-press + edge-back,
   commit `bec87c72`), so a text field can be focused from the host.
+- **Guest keyboard delivery fixed (2026-12-05, issue #114).** The host
+  half worked, but the guest half did not: the virtio-input driver in
+  patch 0082/0092 forwarded only Home, power and volume to
+  `sweet_hid_key`, so `sweet-keys.py --type` reached QEMU and was dropped
+  in `vin_event`. Patch 0099 adds `SweetHIDKeyboard` (a keyboard-primary
+  IOHIDEventService, product 3) and maps the Linux key codes QEMU's
+  virtio keyboard delivers to USB HID page-0x07 usages, with press and
+  release. Home (Linux 102) stays the iOS Home button. Still unproven in
+  a booted guest: the next Safari smoke types `example.com` and presses
+  Return; `SWEET HID: keyboard 0x.. down/up` in the ring is the proof.
 - There is **no on-screen keyboard anywhere**: no keys drawn in the
   viewer/runner, and no way to type if the host has no physical keyboard
   (a tablet-style Windows host, or the user just preferring to click).

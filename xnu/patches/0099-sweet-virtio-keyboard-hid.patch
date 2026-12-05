@@ -1,0 +1,187 @@
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -10,6 +10,7 @@
+  * two services:
+  *
+  *   SweetHIDButtons  consumer-control keys (power, volume, home)
++ *   SweetHIDKeyboard standard USB HID keyboard usages (text input)
+  *   SweetHIDTouch    the built-in touch screen (digitizer collections)
+  *
+  * Hardware drivers feed them through the C entry points sweet_hid_key()
+@@ -341,6 +342,25 @@
+ 	UInt32 fTestCount;
+ };
+ OSDefineMetaClassAndStructors(SweetHIDButtons, IOHIDEventService);
++
++/*
++ * Keyboard: standard USB HID keyboard usages on page 0x07. The virtio
++ * input driver translates Linux key codes to HID usages; backboardd's HID
++ * system feeds them to the focused text field (Safari's URL bar included).
++ * Kept separate from SweetHIDButtons so the consumer-control device stays a
++ * consumer device - the text input stack expects a keyboard-primary service.
++ */
++class SweetHIDKeyboard : public IOHIDEventService {
++	OSDeclareDefaultStructors(SweetHIDKeyboard);
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	void key(UInt32 usage, bool down);
++protected:
++	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_GenericDesktop; }
++	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_GD_Keyboard; }
++	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 3; }
++};
++OSDefineMetaClassAndStructors(SweetHIDKeyboard, IOHIDEventService);
+ 
+ /*
+  * Touch screen: digitizer collection events with finger children,
+@@ -376,6 +396,7 @@
+ OSDefineMetaClassAndStructors(SweetHIDTouch, IOHIDEventService);
+ 
+ static SweetHIDButtons *gSweetButtons;
++static SweetHIDKeyboard *gSweetKeyboard;
+ static SweetHIDTouch *gSweetTouch;
+ 
+ bool
+@@ -409,6 +430,36 @@
+ 	}
+ }
+ 
++bool
++SweetHIDKeyboard::start(IOService *provider)
++{
++	if (!IOHIDEventService::start(provider)) {
++		return false;
++	}
++	gSweetKeyboard = this;
++	registerService();
++	IOLog("SWEET HID: keyboard registered\n");
++	return true;
++}
++
++void
++SweetHIDKeyboard::key(UInt32 usage, bool down)
++{
++	IOHIDEvent *event = IOHIDEvent::keyboardEvent(mach_absolute_time(),
++	    kHIDPage_KeyboardOrKeypad, usage, down);
++	static int logged;
++
++	if (event) {
++		if (logged < 16) {
++			logged++;
++			IOLog("SWEET HID: keyboard 0x%x %s (%u clients)\n",
++			    (unsigned)usage, down ? "down" : "up",
++			    _clients ? _clients->getCount() : 0);
++		}
++		dispatchEvent(event);
++		event->release();
++	}
++}
+ 
+ void
+ SweetHIDButtons::testFired(OSObject *owner, IOTimerEventSource *sender)
+@@ -554,6 +605,15 @@
+ }
+ 
+ extern "C" void
++sweet_hid_keyboard(uint32_t usage, int down)
++{
++	/* USB HID keyboard page usages end at 0xe7; 0 means "not mapped". */
++	if (gSweetKeyboard && usage != 0 && usage < 0x100) {
++		gSweetKeyboard->key(usage, down != 0);
++	}
++}
++
++extern "C" void
+ sweet_hid_touch(int finger, int down, int x, int y)
+ {
+ 	if (gSweetTouch) {
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -78,6 +78,11 @@
+     "     'IOMatchCategory' = SweetHIDTouch;"
+     "   },"
+     "   {"
++    "     'IOClass'         = SweetHIDKeyboard;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = SweetHIDKeyboard;"
++    "   },"
++    "   {"
+     "     'IOClass'         = SweetBattery;"
+     "     'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = SweetBattery;"
+--- a/bsd/dev/sweet_virtio.c
++++ b/bsd/dev/sweet_virtio.c
+@@ -803,6 +803,7 @@
+ } vin;
+ 
+ extern void sweet_hid_key(int key, int down);
++extern void sweet_hid_keyboard(uint32_t usage, int down);
+ extern void sweet_hid_touch(int finger, int down, int x, int y);
+ void sweet_input_start(uintptr_t window_pa, uint32_t window_size);
+ 
+@@ -946,6 +947,48 @@
+ 	}
+ 	vin.changed = false;
+ 	vin.moved = false;
++}
++
++/*
++ * Linux key code (QEMU's virtio keyboard EV_KEY code) to USB HID keyboard
++ * usage on page 0x07. Only the keys a text field needs are mapped; a key
++ * that is not here is ignored, as before. Home (102) is deliberately absent:
++ * the switch below keeps it as the iOS Home button, the way the unlock
++ * gesture uses it.
++ */
++static const uint8_t vin_hid_map[128] = {
++	[1] = 0x29,					/* Esc */
++	[2] = 0x1e, [3] = 0x1f, [4] = 0x20, [5] = 0x21,	/* 1 2 3 4 */
++	[6] = 0x22, [7] = 0x23, [8] = 0x24, [9] = 0x25,	/* 5 6 7 8 */
++	[10] = 0x26, [11] = 0x27,			/* 9 0 */
++	[12] = 0x2d, [13] = 0x2e, [14] = 0x2a, [15] = 0x2b,
++	[16] = 0x14, [17] = 0x1a, [18] = 0x08, [19] = 0x15, /* Q W E R */
++	[20] = 0x17, [21] = 0x1c, [22] = 0x18, [23] = 0x0c, /* T Y U I */
++	[24] = 0x12, [25] = 0x13,			/* O P */
++	[26] = 0x2f, [27] = 0x30, [28] = 0x28, [29] = 0xe0,
++	[30] = 0x04, [31] = 0x16, [32] = 0x07, [33] = 0x09, /* A S D F */
++	[34] = 0x0a, [35] = 0x0b, [36] = 0x0d, [37] = 0x0e, /* G H J K */
++	[38] = 0x0f, [39] = 0x33, [40] = 0x34, [41] = 0x35,
++	[42] = 0xe1, [43] = 0x31,
++	[44] = 0x1d, [45] = 0x1b, [46] = 0x06, [47] = 0x19, /* Z X C V */
++	[48] = 0x05, [49] = 0x11, [50] = 0x10,		/* B N M */
++	[51] = 0x36, [52] = 0x37, [53] = 0x38, [54] = 0xe5,
++	[55] = 0x46, [56] = 0xe2, [57] = 0x2c, [58] = 0x39,
++	[59] = 0x3a, [60] = 0x3b, [61] = 0x3c, [62] = 0x3d, /* F1-F4 */
++	[63] = 0x3e, [64] = 0x3f, [65] = 0x40, [66] = 0x41, /* F5-F8 */
++	[67] = 0x42, [68] = 0x43, [69] = 0x53, [70] = 0x47,
++	[87] = 0x44, [88] = 0x45,			/* F11 F12 */
++	[96] = 0x58, [97] = 0xe4, [98] = 0x54, [100] = 0xe6,
++	[103] = 0x52, [104] = 0x4b, [105] = 0x50, [106] = 0x4f,
++	[107] = 0x4d, [108] = 0x51, [109] = 0x4e, [110] = 0x49,
++	[111] = 0x4c,					/* Delete */
++	[125] = 0xe3, [126] = 0xe7,			/* Meta */
++};
++
++static uint8_t
++vin_hid_usage(uint16_t code)
++{
++	return code < sizeof(vin_hid_map) ? vin_hid_map[code] : 0;
+ }
+ 
+ static void
+@@ -981,8 +1024,15 @@
+ 			sweet_hid_key(2, value != 0);
+ 			vin.keys++;
+ 			break;
+-		default:
++		default: {
++			uint8_t usage = vin_hid_usage(code);
++
++			if (usage != 0) {
++				sweet_hid_keyboard(usage, value != 0);
++				vin.keys++;
++			}
+ 			break;
++		}
+ 		}
+ 		break;
+ 	case VIN_EV_ABS:
