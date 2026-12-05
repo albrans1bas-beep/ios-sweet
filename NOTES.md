@@ -32,15 +32,16 @@ guest actually loaded the page (`safari.png`), whether the first TX
 flow is TCP 443 or QUIC UDP 443, and whether configd ever publishes a
 DNS server for `vnet0`.
 
-**Evidence to read in the final run.** `serial.txt` for
-`SWEET NET: kernproc vnet0 add address 10.0.2.15`,
-`SWEET VNET: in_control SIOCAIFADDR ... rc 0`,
-`SWEET VNET: ifa 0 0x0a00020f mask 0xffffff00`,
-`SWEET VNET: default route ... rc 0`,
-`SWEET VNET: TX flow`, `SWEET HID: keyboard 0x.. down/up`, and
-`exec com.apple.WebKit.Networking`; `fb-*.png` and `qemu-out/safari.png`
-for the lit panel; `NET_VERDICT=accepted`. Do not claim networking from
-the verdict alone: quote the flow line and the screenshot.
+**Evidence to read in the final run.** Open `sweetlog.txt` in the
+downloaded `rootfs-logs` artifact. Run 120 recorded these guest markers:
+`SWEET VNET: in_control SIOCAIFADDR vnet0 10.0.2.15 rc 0`,
+`SWEET VNET: ifa 0 0x0a00020f mask 0xffffff00`, and
+`SWEET VNET: default route 10.0.2.2 rc 0`, followed by packet counters.
+For the final run, also look for keyboard down/up events (`SWEET HID: keyboard`),
+`exec com.apple.WebKit.Networking`, and a `SWEET VNET: TX flow` to port
+80 or 443. Compare an early `fb-*.png` with the post-drive `safari.png`
+at the archive root. Report the flow line and screenshot alongside
+`NET_VERDICT=accepted` from the workflow summary.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 

@@ -18,6 +18,9 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+from test_sweet_boot_to_home import run_block
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GATE = os.path.join(HERE, 'sweet-metric-gate.py')
@@ -100,6 +103,31 @@ def main():
           rc != 0 and summary and 'regressed' in summary[0]
           and 'hfs_errors' in summary[0],
           f'rc={rc} - summary: {summary}')
+
+    # Exercise the workflow producer and the gate together (#107, #124).
+    for label, ring, hfs, panic, expected_rc in (
+        ('missing ring', None, None, 0, 1),
+        ('clean ring', b'normal boot', 0, 0, 0),
+        ('corrupt volume', b'hfs_swap_BTNode', 1, 0, 1),
+        ('panic in ring', b'SWEET EARLY PANIC:', 0, 1, 1),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = Path(tmp, 'qemu-out')
+            outdir.mkdir()
+            (outdir / 'result.json').write_text('{"status":"no_panic_observed"}')
+            if ring is not None:
+                Path(tmp, 'sweetlog.txt').write_bytes(ring)
+            else:
+                # Live metrics can already exist when this step runs.
+                (outdir / 'metrics.json').write_text('{"hfs_errors":{"value":0,"unit":""}}')
+            rc, output, metrics = run_block(tmp)
+            check(label + ': producer runs', rc == 0, output if rc else '')
+            if rc == 0:
+                check(label + ': safety metrics',
+                      metrics.get('hfs_errors', {}).get('value') == hfs
+                      and metrics['panic_count']['value'] == panic)
+                gate_rc, output = run_gate(metrics)
+                check(label + ': gate verdict', gate_rc == expected_rc, f'rc={gate_rc}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

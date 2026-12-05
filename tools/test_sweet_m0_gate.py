@@ -239,6 +239,11 @@ def gate_checks(text):
         and 'Check the requested display backend exists' in gate
         and 'bash tools/check-qemu-display.sh' in rootfs
         and 'qemu-system-aarch64 -display help' in gate)
+    duration = steps_named(rootfs, 'Require a full-length virtio smoke')
+    has('only a short virtio smoke fails the duration preflight (#122)',
+        len(duration) == 1
+        and "if: ${{ !inputs.skip_smoke && inputs.net == 'virtio' && fromJSON(inputs.secs) < 2400 }}" in duration[0]
+        and 'exit 1' in duration[0])
     # 833f1330 checked the stock binary unconditionally, so a skip_smoke
     # dispatch with display=gtk/sdl aborted before building the image,
     # even though the step that uses the display was already skipped â€”

@@ -77,7 +77,7 @@ jobs:
       # the whole image, skip the drive, and then fail acceptance for a reason
       # that is not networking - fail before the 40-minute build instead.
       - name: Require a full-length virtio smoke
-        if: inputs.net == 'virtio' && fromJSON(inputs.secs) < 2400
+        if: ${{ !inputs.skip_smoke && inputs.net == 'virtio' && fromJSON(inputs.secs) < 2400 }}
         run: |
           echo "::error::net=virtio needs secs >= 2400: the Safari drive and the web-flow acceptance run in the full-length UI gate (issue #105); re-dispatch with secs=2400 or more"
           exit 1
@@ -989,12 +989,16 @@ jobs:
           # 47404355222 (#107). If neither source can establish a clean
           # run, leave the metric out - the gate fails a missing safety
           # metric instead of reading it as zero (issue #8).
-          log = b''
           try:
-              log = open('sweetlog.txt', 'rb').read()
-          except Exception:
-              pass
-          panic_seen = bool(re.search(rb'panic\(cpu |SWEET EARLY PANIC:', log))
+              with open('sweetlog.txt', 'rb') as ring:
+                  log = ring.read()
+          except OSError as e:
+              data.pop('hfs_errors', None)
+              panic_seen = False
+              print(f'hfs_errors not measured: {e}')
+          else:
+              panic_seen = bool(re.search(rb'panic\(cpu |SWEET EARLY PANIC:', log))
+              put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
           try:
               result = json.load(open('qemu-out/result.json'))
           except Exception:
@@ -1007,10 +1011,6 @@ jobs:
           else:
               print('panic_count not measured: status=%r, no explicit '
                     'panic in the ring' % (status,))
-          try:
-              put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
-          except Exception:
-              pass
           # soak_s: the run length the smoke was asked for. The Soak
           # report step below reads it for its coverage check (R8);
           # the metric gate ignores it (not a gated metric).
