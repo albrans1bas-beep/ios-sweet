@@ -351,28 +351,34 @@ def main():
     check('panic metric: an early panic line overrides a clean launcher status',
           rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
           f'rc={rc} metrics={metrics}')
-    tmp = tempfile.mkdtemp()
-    rc, out, metrics = metric_run(
-        tmp, 'incomplete_decode',
-        b'SWEET VIO TEST: level 1: 20 checks, 0 failures\nexec SpringBoard\n')
-    check('panic metric: a booted ring makes an incomplete fb decode measured zero',
-          rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
-          f'rc={rc} metrics={metrics}')
-    for status, ring, why in (
-            ('incomplete_decode',
-             b'SWEET VIO TEST: level 1: 20 checks, 1 failures\nexec SpringBoard\n',
-             'failed self-test'),
-            ('watchdog_hung',
-             b'SWEET VIO TEST: level 1: 20 checks, 0 failures\nexec SpringBoard\n',
-             'hung launcher'),
-            ('incomplete_decode',
-             b'SWEET VIO TEST: level 1\nexec SpringBoard\n',
-             'truncated self-test')):
-        tmp = tempfile.mkdtemp()
-        rc, out, metrics = metric_run(tmp, status, ring)
-        check(f'panic metric: {why} does not become a measured zero (#128)',
-              rc == 0 and 'panic_count' not in metrics,
+    passed = b'SWEET VIO TEST: level 1: 20 checks, 0 failures\n'
+    springboard = b'exec SpringBoard\n'
+    boot = passed + springboard
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out, metrics = metric_run(tmp, 'incomplete_decode', boot)
+        check('panic metric: a booted ring makes an incomplete fb decode measured zero',
+              rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
               f'rc={rc} metrics={metrics}')
+        rc, out, metrics = metric_run(tmp, 'incomplete_decode', passed + b'exec SpringBoardTest\n')
+        check('panic metric: a lookalike executable clears the old zero on retry',
+              rc == 0 and 'panic_count' not in metrics, f'rc={rc} metrics={metrics}')
+        rc, out, metrics = metric_run(tmp, 'incomplete_decode', boot + b'SWEET EARLY PANIC: synthetic\n')
+        check('panic metric: explicit panic overrides successful boot evidence',
+              rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
+              f'rc={rc} metrics={metrics}')
+    for status, ring, why in (
+            ('incomplete_decode', passed.replace(b'0 failures', b'1 failures') + springboard, 'failed self-test'),
+            ('watchdog_hung', boot, 'hung launcher'),
+            ('incomplete_decode', b'SWEET VIO TEST: level 1\n' + springboard, 'truncated self-test'),
+            ('incomplete_decode', passed.rstrip() + b'extra\n' + springboard, 'malformed summary'),
+            ('incomplete_decode', b'prefix ' + passed + springboard, 'embedded summary'),
+            ('incomplete_decode', passed + b'prefix ' + springboard, 'embedded exec'),
+            ('incomplete_decode', boot.rstrip(), 'unterminated exec')):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out, metrics = metric_run(tmp, status, ring)
+            check(f'panic metric: {why} does not become a measured zero (#128)',
+                  rc == 0 and 'panic_count' not in metrics,
+                  f'rc={rc} metrics={metrics}')
     tmp = tempfile.mkdtemp()
     os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
     with open(os.path.join(tmp, 'qemu-out/result.json'), 'w') as f:

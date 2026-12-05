@@ -2,6 +2,11 @@
 
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 
+**Rootfs metric gate (#128).** Host replay on this branch rejects both
+`exec SpringBoardTest` and a self-test summary with trailing text (gate
+exit 1). Complete boot records pass (exit 0), and an explicit panic still
+fails (exit 1). Repeat the replay on main after landing before closing #128.
+
 **Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
 `net=virtio`, `display=none`) is the first run with the corrected panel
 stride (4500), the `/etc/hosts` pin for `example.com`, and the
