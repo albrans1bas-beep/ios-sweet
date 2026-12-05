@@ -38,7 +38,7 @@ KEYMAP = {
     'home': 'home', 'end': 'end',
     'pageup': 'pgup', 'pgup': 'pgup', 'pagedown': 'pgdn', 'pgdn': 'pgdn',
     'delete': 'delete', 'del': 'delete',
-    'space': 'space', 'shift': 'shift', 'ctrl': 'ctrl', 'alt': 'alt',
+    'space': 'spc', 'shift': 'shift', 'ctrl': 'ctrl', 'alt': 'alt',
     'meta': 'meta_l', 'cmd': 'meta_l',
     'minus': 'minus', 'dash': 'minus', 'equal': 'equal', 'equals': 'equal',
     'bracket_left': 'bracket_left', 'bracket_right': 'bracket_right',
@@ -55,7 +55,7 @@ TYPEMAP = {}
 for c in 'abcdefghijklmnopqrstuvwxyz0123456789':
     TYPEMAP[c] = (c, False)
 TYPEMAP.update({
-    ' ': ('space', False), '-': ('minus', False), '=': ('equal', False),
+    ' ': ('spc', False), '-': ('minus', False), '=': ('equal', False),
     '[': ('bracket_left', False), ']': ('bracket_right', False),
     ';': ('semicolon', False), "'": ('apostrophe', False),
     ',': ('comma', False), '.': ('dot', False), '/': ('slash', False),

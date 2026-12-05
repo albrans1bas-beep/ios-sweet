@@ -93,7 +93,7 @@ def test_resolve_key(tmp):
           k.resolve_key("~") == ("grave_accent", True))
     check("plus maps to shift+equal",
           k.resolve_key("+") == ("equal", True))
-    check("space maps to space", k.resolve_key(" ") == ("space", False))
+    check("literal space maps to spc", k.resolve_key(" ") == ("spc", False))
     check("ret is a friendly name", k.resolve_key("ret") == ("ret", False))
     check("enter is an alias for ret",
           k.resolve_key("enter") == ("ret", False))
@@ -178,8 +178,8 @@ def test_type_text(tmp):
     k = keys.Keys(touch)
     with redirect_stdout(io.StringIO()):
         k.type_text("a b")
-    check("space types as the space qcode",
-          qcodes_of(touch.calls[1]) == ["space"], str(touch.calls))
+    check("literal space sends the spc qcode",
+          qcodes_of(touch.calls[1]) == ["spc"], str(touch.calls))
     try:
         with redirect_stdout(io.StringIO()):
             k.type_text("caf\u20ac")
@@ -297,12 +297,12 @@ def cli_qcodes(qmp):
 def test_cli_type(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
-        r = run_cli(stage, ["--mon", qmp.endpoint, "--type", "Hi"], tmp)
+        r = run_cli(stage, ["--mon", qmp.endpoint, "--type", "H i"], tmp)
     check("--type exits 0", r.returncode == 0, r.stderr)
-    check("--type reports the count", "typed 2 characters" in r.stdout,
+    check("--type reports the count", "typed 3 characters" in r.stdout,
           r.stdout)
     check("--type sends one send-key per character",
-          cli_qcodes(qmp) == [["shift", "h"], ["i"]],
+          cli_qcodes(qmp) == [["shift", "h"], ["spc"], ["i"]],
           str(cli_qcodes(qmp)))
     check("every send-key holds 100 ms",
           all(args.get("hold-time") == 100
@@ -328,10 +328,10 @@ def test_cli_keys(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
         r = run_cli(stage, ["--mon", qmp.endpoint,
-                            "a", "ret", "delete"], tmp)
+                            "a", "ret", "delete", "cmd+space"], tmp)
     check("positional keys exit 0", r.returncode == 0, r.stderr)
     check("positional keys send in order",
-          cli_qcodes(qmp) == [["a"], ["ret"], ["delete"]],
+          cli_qcodes(qmp) == [["a"], ["ret"], ["delete"], ["meta_l", "spc"]],
           str(cli_qcodes(qmp)))
 
 
