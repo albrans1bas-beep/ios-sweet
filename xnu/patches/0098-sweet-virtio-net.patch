@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..10da6a6
+index 0000000..53b6f64
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,923 @@
+@@ -0,0 +1,970 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -49,6 +49,7 @@ index 0000000..10da6a6
 +#include <sys/sockio.h>
 +#include <sys/kern_event.h>
 +#include <sys/kpi_mbuf.h>
++#include <sys/kpi_socket.h>
 +#include <net/if.h>
 +#include <net/if_types.h>
 +#include <net/ethernet.h>
@@ -745,7 +746,10 @@ index 0000000..10da6a6
 +static void
 +vnet_set_address(void)
 +{
++	const in_addr_t address = htonl(0x0a00020f);
 +	struct ifaliasreq ifra;
++	struct ifreq ifr = { 0 };
++	socket_t so;
 +	struct sockaddr_in *sin;
 +	int err;
 +
@@ -754,7 +758,7 @@ index 0000000..10da6a6
 +	sin = (struct sockaddr_in *)&ifra.ifra_addr;
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
-+	sin->sin_addr.s_addr = htonl(0x0a00020f);
++	sin->sin_addr.s_addr = address;
 +	sin = (struct sockaddr_in *)&ifra.ifra_mask;
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
@@ -763,10 +767,44 @@ index 0000000..10da6a6
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
 +	sin->sin_addr.s_addr = htonl(0x0a0002ff);
-+	err = ifnet_ioctl(vn.ifp, PF_INET, SIOCAIFADDR, &ifra);
-+	printf("SWEET VNET: SIOCAIFADDR vnet0 10.0.2.15 rc %d\n", err);
++	err = sock_socket(PF_INET, SOCK_DGRAM, 0, NULL, NULL, &so);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 IPv4 socket failed (%d)\n", err);
++		return;
++	}
++	err = sock_ioctl(so, SIOCAIFADDR, &ifra);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 SIOCAIFADDR failed (%d)\n", err);
++		goto out;
++	}
++
++	/* Select this alias even if vnet0 already has another IPv4 address. */
++	strlcpy(ifr.ifr_name, ifra.ifra_name, sizeof(ifr.ifr_name));
++	ifr.ifr_addr = ifra.ifra_addr;
++	sin = (struct sockaddr_in *)&ifr.ifr_addr;
++	err = sock_ioctl(so, SIOCGIFADDR, &ifr);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 SIOCGIFADDR failed (%d)\n", err);
++		goto out;
++	}
++	if (sin->sin_family != AF_INET || sin->sin_addr.s_addr != address) {
++		printf("SWEET VNET: vnet0 IPv4 readback differs from 10.0.2.15\n");
++		goto out;
++	}
++	err = sock_ioctl(so, SIOCGIFNETMASK, &ifr);
++	if (err != 0) {
++		printf("SWEET VNET: vnet0 SIOCGIFNETMASK failed (%d)\n", err);
++		goto out;
++	}
++	if (sin->sin_addr.s_addr != htonl(0xffffff00)) {
++		printf("SWEET VNET: vnet0 netmask readback differs from /24\n");
++		goto out;
++	}
++	printf("SWEET VNET: verified vnet0 10.0.2.15/24\n");
 +	{
 +		struct sockaddr_in dst, gw, mask;
++		struct rtentry *rt;
++		bool onlink = false;
 +		unsigned int scope = ifnet_index(vn.ifp);
 +
 +		memset(&dst, 0, sizeof(dst));
@@ -778,22 +816,31 @@ index 0000000..10da6a6
 +		memset(&mask, 0, sizeof(mask));
 +		mask.sin_len = sizeof(mask);
 +		mask.sin_family = AF_INET;
-+		/* On-link 10.0.2.0/24 first: the gateway is only reachable
-+		 * through this route (run 114 got ENETUNREACH). */
-+		dst.sin_addr.s_addr = htonl(0x0a000200);
-+		mask.sin_addr.s_addr = htonl(0xffffff00);
-+		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
-+		    NULL, (struct sockaddr *)&mask, RTF_UP, NULL, scope);
-+		printf("SWEET VNET: onlink route 10.0.2.0/24 rc %d\n", err);
-+		/* Default via the slirp gateway, scoped to this interface. */
-+		dst.sin_addr.s_addr = htonl(INADDR_ANY);
-+		mask.sin_addr.s_addr = htonl(INADDR_ANY);
++		/* IPv4 address setup installs the connected route. Check the
++		 * gateway without cloning an ARP entry or adding another route. */
 +		gw.sin_addr.s_addr = htonl(0x0a000202);
++		rt = rtalloc1_scoped((struct sockaddr *)&gw, 0, 0, scope);
++		if (rt != NULL) {
++			RT_LOCK(rt);
++			onlink = rt->rt_ifp == vn.ifp &&
++			    (rt->rt_flags & (RTF_UP | RTF_GATEWAY | RTF_REJECT |
++			    RTF_BLACKHOLE | RTF_CONDEMNED | RTF_LOCAL)) == RTF_UP &&
++			    ((struct sockaddr_in *)rt_key(rt))->sin_addr.s_addr != INADDR_ANY;
++			RT_UNLOCK(rt);
++			rtfree(rt);
++		}
++		if (!onlink) {
++			printf("SWEET VNET: no direct vnet0 route to 10.0.2.2\n");
++			goto out;
++		}
++		/* dst and mask are 0.0.0.0 for the scoped default. */
 +		err = rtrequest_scoped(RTM_ADD, (struct sockaddr *)&dst,
 +		    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
 +		    RTF_UP | RTF_GATEWAY, NULL, scope);
 +		printf("SWEET VNET: default route 10.0.2.2 rc %d\n", err);
 +	}
++out:
++	sock_close(so);
 +}
 +
 +static int

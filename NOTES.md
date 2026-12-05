@@ -46,6 +46,60 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### Virtio on-link route verification (#112)
+
+After the #103 address and mask readback, the driver checks the scoped route
+to 10.0.2.2 before adding the default. Patch 0098 applied to the XNU tree
+from run 47510446182 and the driver compiled to an arm64 Mach-O object.
+Ten stubbed route cases and both host networking suites passed. Full kernel
+linking and an off-subnet request from a booted guest still need verification.
+
+### Virtio IPv4 reconciliation (#103)
+
+At main `8edc203`, regenerated patch 0098 with both scoped route calls
+after the IPv4 address and netmask checks. The patch applied cleanly to
+the XNU tree from run 47505403619 after reversing main's 0098. Replaying
+that run's driver compile with Clang 19 produced an arm64 Mach-O object.
+Host checks passed (network acceptance 30/30, QEMU virtio configuration
+9/9). The optional real-QEMU probe skipped. Full kernel linking and a
+guest readback of vnet0's 10.0.2.15/24 are pending. The macOS build
+workflow publishes to the shared `kernel-latest` release on every run.
+
+Merged main at `c230f04` and regenerated patch 0098 against the XNU
+build tree from run 47412637757. The resulting driver preserves main's
+RX correction. The patch applied cleanly, and replaying the driver
+compile with Clang 19 produced an arm64 Mach-O object. Eight stubbed
+IPv4 setup cases passed, along with `tools/test_sweet_net_accept.py` (30/30)
+and `tools/test_qemu_net_virtio.py` (9/9; the optional QEMU binary probe was
+skipped because QEMU is unavailable in this sandbox). XNU run 47459230117
+passed on main at `c230f04`; it did not build this candidate. The `xnu.yml`
+workflow publishes every run's output to the shared `kernel-latest` release,
+so it was not dispatched on this branch. Candidate kernel linking and guest
+readback of vnet0's address and default route remain unverified. The branch
+includes current main through `3a0a6d8`, a docs-only update to
+`docs/PROGRESS.md`.
+
+### 2026-12-04 — virtio IPv4 assignment (#103)
+
+Patch 0098 now assigns the alias through a kernel IPv4 socket. After
+`SWEET VNET: verified vnet0 10.0.2.15/24`, check the separate return code
+for the route via 10.0.2.2. Address or mask verification failure skips the
+route attempt. The refreshed branch patch commit is `7f5415f`. The
+`xnu-buildtree` artifact from run 47401148524 is based on main at `d990c8c`,
+not this branch; overlaying the branch's `bsd/dev/sweet_vnet.c` and running
+`tools/xnu-cc.py` against that build tree emitted a Mach-O arm64 object for
+the driver file. This is a single-file compile, not a full kernel workflow
+run. The refreshed branch passed 30/30 network acceptance, 9/9 QEMU virtio
+configuration, 56/56 rootfs staging and 25/25 suite-hygiene checks. A boot
+with this driver still needs to verify guest address readback and an
+off-subnet fetch.
+
+### Virtio RX compile check (#109)
+
+Replaying XNU run 47412637757 at 04dd4e1 reproduced both duplicate declarations.
+With patch 0098 corrected, the same driver compiled to an arm64 Mach-O object.
+Full kernel linking and guest panic recovery still need a build and boot.
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container
