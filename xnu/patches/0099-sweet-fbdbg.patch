@@ -1,0 +1,59 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index a62416c..d096ad1 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -308,10 +308,29 @@ AppleCLCD::swap(const uint8_t *rec)
+ 	}
+ }
+ 
++static bool
++sweet_fbdbg_on(void)
++{
++	static int inited, on;
++	if (!inited) {
++		int v = 0;
++		inited = 1;
++		on = (PE_parse_boot_argn("sweetfbdbg", &v, sizeof(v)) && v != 0);
++	}
++	return on != 0;
++}
++
+ void
+ AppleCLCD::present(const uint8_t *rec)
+ {
+ 	uint32_t mask = get32(rec, 0x104);
++	static uint32_t dbg_logs;
++	bool dbg = sweet_fbdbg_on();
++	if (dbg && dbg_logs < 6) {
++		dbg_logs++;
++		IOLog("SWEET FBDBG: panel %ux%u rowBytes %u pixels 0x%llx off %d,%d mask 0x%x\n",
++		    fWidth, fHeight, fRowBytes, (unsigned long long)fPixels, fOffX, fOffY, mask);
++	}
+ 
+ 
+ 	if (!fConsolePaused) {
+@@ -390,12 +409,24 @@ AppleCLCD::present(const uint8_t *rec)
+ 		    s->memory == NULL || last > s->memory->getLength()) {
+ 			src = 0;
+ 		}
++		if (dbg && dbg_logs < 40) {
++			dbg_logs++;
++			IOLog("SWEET FBDBG: layer %u id %u surf %p src 0x%llx bpe %u ew %u eh %u mem %p last %llu w %d h %d d %d,%d\n",
++			    layer, id, s, (unsigned long long)src, bpe,
++			    s->elementWidth, s->elementHeight, s->memory, last, w, h, dx, dy);
++		}
+ 		if (src != 0 && bpe == 4) {
+ 			for (int32_t y = 0; y < h; y++) {
+ 				memcpy((void *)(fPixels + (uint64_t)(dy + y) * fRowBytes + (uint64_t)dx * 4),
+ 				    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),
+ 				    (size_t)w * 4);
+ 			}
++			if (dbg && dbg_logs < 40) {
++				dbg_logs++;
++				IOLog("SWEET FBDBG: copy dst 0x%llx src 0x%llx %dx%d\n",
++				    (unsigned long long)(fPixels + (uint64_t)dy * fRowBytes + (uint64_t)dx * 4),
++				    (unsigned long long)src, w, h);
++			}
+ 		}
+ 		s->release();
+ 	}

@@ -501,7 +501,7 @@ jobs:
           NET_ARGS=()
           case "${{ inputs.net }}" in
             usb) NET_ARGS+=(--net) ;;
-            virtio) NET_ARGS+=(--net-virtio); CMDLINE="$CMDLINE sweetnet=1" ;;
+            virtio) NET_ARGS+=(--net-virtio); CMDLINE="$CMDLINE sweetnet=1 sweetfbdbg=1" ;;
           esac
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
             "$BIG"/payload.bin --cmdline "$CMDLINE"
