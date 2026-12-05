@@ -354,31 +354,29 @@ def main():
     passed = b'SWEET VIO TEST: level 1: 20 checks, 0 failures\n'
     springboard = b'exec SpringBoard\n'
     boot = passed + springboard
-    with tempfile.TemporaryDirectory() as tmp:
-        rc, out, metrics = metric_run(tmp, 'incomplete_decode', boot)
-        check('panic metric: a booted ring makes an incomplete fb decode measured zero',
-              rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
-              f'rc={rc} metrics={metrics}')
-        rc, out, metrics = metric_run(tmp, 'incomplete_decode', passed + b'exec SpringBoardTest\n')
-        check('panic metric: a lookalike executable clears the old zero on retry',
-              rc == 0 and 'panic_count' not in metrics, f'rc={rc} metrics={metrics}')
-        rc, out, metrics = metric_run(tmp, 'incomplete_decode', boot + b'SWEET EARLY PANIC: synthetic\n')
-        check('panic metric: explicit panic overrides successful boot evidence',
-              rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
-              f'rc={rc} metrics={metrics}')
-    for status, ring, why in (
-            ('incomplete_decode', passed.replace(b'0 failures', b'1 failures') + springboard, 'failed self-test'),
-            ('watchdog_hung', boot, 'hung launcher'),
-            ('incomplete_decode', b'SWEET VIO TEST: level 1\n' + springboard, 'truncated self-test'),
-            ('incomplete_decode', passed.rstrip() + b'extra\n' + springboard, 'malformed summary'),
-            ('incomplete_decode', b'prefix ' + passed + springboard, 'embedded summary'),
-            ('incomplete_decode', passed + b'prefix ' + springboard, 'embedded exec'),
-            ('incomplete_decode', boot.rstrip(), 'unterminated exec')):
+    for status in ('blank_screen', 'incomplete_decode'):
         with tempfile.TemporaryDirectory() as tmp:
-            rc, out, metrics = metric_run(tmp, status, ring)
-            check(f'panic metric: {why} does not become a measured zero (#128)',
-                  rc == 0 and 'panic_count' not in metrics,
-                  f'rc={rc} metrics={metrics}')
+            for ring, expected, why in (
+                    (boot, 0, 'complete records'),
+                    (passed + b'exec SpringBoardTest\n', None, 'lookalike exec clears previous zero'),
+                    (boot.replace(b'\n', b'\r\n'), 0, 'complete CRLF records'),
+                    (boot + b'SWEET EARLY PANIC: synthetic\n', 1, 'explicit panic overrides boot'),
+                    (passed.replace(b'0 failures', b'1 failures') + springboard, None, 'failed self-test'),
+                    (passed.replace(b'20 checks', b'0 checks') + springboard, None, 'empty self-test'),
+                    (b'SWEET VIO TEST: level 1\n' + springboard, None, 'truncated self-test'),
+                    (passed.rstrip() + b'extra\n' + springboard, None, 'malformed summary'),
+                    (b'prefix ' + boot, None, 'embedded summary'),
+                    (passed + b'prefix ' + springboard, None, 'embedded exec'),
+                    (boot.rstrip(), None, 'unterminated exec')):
+                rc, out, metrics = metric_run(tmp, status, ring)
+                matches = ('panic_count' not in metrics if expected is None else
+                           metrics.get('panic_count', {}).get('value') == expected)
+                check(f'panic metric: {status}, {why}',
+                      rc == 0 and matches, f'rc={rc} metrics={metrics}')
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out, metrics = metric_run(tmp, 'watchdog_hung', boot)
+        check('panic metric: a hung launcher stays unmeasured even with complete records',
+              rc == 0 and 'panic_count' not in metrics, f'rc={rc} metrics={metrics}')
     tmp = tempfile.mkdtemp()
     os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
     with open(os.path.join(tmp, 'qemu-out/result.json'), 'w') as f:
@@ -403,6 +401,10 @@ def main():
     check('Safari screen is staged with the run logs',
           text.count('qemu-out/safari.png') >= 2,
           f'count={text.count("qemu-out/safari.png")}')
+    check('the drive saves home/spotlight diagnostics and has a Spotlight fallback',
+          'qemu-out/home.png' in text and 'qemu-out/spotlight.png' in text
+          and '--outdir qemu-out cmd+space' in text
+          and '--type "Safari"' in text)
     check('a virtio smoke shorter than the UI gate fails loudly (#105)',
           "inputs.net == 'virtio'" in text
           and '!inputs.skip_smoke' in text
@@ -415,10 +417,13 @@ def main():
           "panic_seen = bool(log is not None and re.search(" in text
           and "status == 'panic' or panic_seen" in text
           and "status == 'no_panic_observed'" in text)
-    check('wait-guest leaves 20% of the virtio run for the Safari drive (#5, #126)',
+    check('wait-guest leaves 10 minutes of the virtio run for the Safari drive (#5, #126)',
           'WAIT_DEADLINE=${{ inputs.secs }}' in text
-          and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))' in text
+          and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))' in text
           and '--deadline "$WAIT_DEADLINE"' in text)
+    check('the app-exec gate is enforced only when a home snapshot exists (#5)',
+          'secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]' in text
+          and 'app-exec check report-only (no home-band snapshot)' in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

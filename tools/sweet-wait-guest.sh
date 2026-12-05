@@ -192,6 +192,25 @@ probe_lit() {
     | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1
 }
 
+is_dark() {
+  # $1 = lit value; 0 when the panel is essentially black. A sleeping
+  # display reads ~0.2 %, a booting one shows the Apple logo or console.
+  "$PYTHON" -c "import sys; sys.exit(0 if float(sys.argv[1]) < 1.0 else 1)" "$1" 2>/dev/null
+}
+
+wake_power() {
+  # Tap-to-wake does not wake this guest, the side button does. Press it
+  # only on a near-black reading after the boot window, so an awake screen
+  # is never turned off by the wake attempt. If it was on-but-black, the
+  # press turns it off; the next poll presses it back on, so at most one
+  # cycle is lost.
+  if [ "$(elapsed)" -lt "${WAKE_AFTER:-900}" ] || ! is_dark "$1"; then
+    return 0
+  fi
+  "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" key power >/dev/null 2>&1 || true
+  sleep_capped 2
+}
+
 in_band() {
   # $1 = lit value; 0 when inside [LO, HI]. The bounds travel as
   # arguments, not as text interpolated into the Python source (#76):
@@ -259,6 +278,8 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   # swipe are two separate blocking calls, so the deadline is re-checked
   # between them (#50 follow-up): a slow tap can return after the budget is
   # spent, and the swipe must not start after the deadline.
+  wake_power "$LIT"
+  check_deadline
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" tap 562 1218 >/dev/null 2>&1 || true
   check_deadline
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" --steps 60 --ms 45 \

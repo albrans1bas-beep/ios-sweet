@@ -617,13 +617,13 @@ jobs:
               # gets its snapshot (#126).
               WAIT_DEADLINE=${{ inputs.secs }}
               if [ "${{ inputs.net }}" = "virtio" ]; then
-                WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))
+                WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))
               fi
               set +e
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
                 --deadline "$WAIT_DEADLINE" \
-                --start $(( ${{ inputs.secs }} * 35 / 100 )) \
+                --start $(( ${{ inputs.secs }} * 25 / 100 )) \
                 --poll 120 --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
               WAIT_RC=$?
@@ -658,8 +658,21 @@ jobs:
               if [ "${{ inputs.net }}" = "virtio" ]; then
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
                 sleep 15
+                python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/home.png || true
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2265 || true
                 sleep 25
+                # The image dock has been nondeterministic across builds:
+                # run 47532537891 landed on the TV icon. Launch Safari by
+                # name through Spotlight as a fallback; if the dock tap did
+                # open Safari, this only brings it back to the front.
+                sleep 10
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out cmd+space || true
+                sleep 2
+                python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/spotlight.png || true
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "Safari" || true
+                sleep 1
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
+                sleep 20
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
                 sleep 5
                 # Hardware-keyboard Safari focuses the address field with
@@ -741,10 +754,10 @@ jobs:
           # build (W9). sweetlog.txt is the ring dump the step extracted
           # just above; --metrics is left out because metrics.json is only
           # derived in the Metric gate step that follows.
-          if [ "${{ inputs.secs }}" -ge 2400 ]; then
+          if [ "${{ inputs.secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]; then
             python3 tools/sweet-app-check.py sweetlog.txt --app Preferences
           else
-            python3 tools/sweet-app-check.py sweetlog.txt --app Preferences || echo "app-exec check not applicable on a short smoke (no tap drive)"
+            python3 tools/sweet-app-check.py sweetlog.txt --app Preferences || echo "app-exec check report-only (no home-band snapshot)"
           fi
           echo "--- sweetlog.txt.gz.b64 ---"
           gzip -9 -c sweetlog.txt | base64 -w0
@@ -1019,16 +1032,13 @@ jobs:
               put('panic_count', 1, '')
           elif status == 'no_panic_observed':
               put('panic_count', 0, '')
-          elif (status == 'incomplete_decode'
+          elif (status in ('incomplete_decode', 'blank_screen')
                 and log is not None
                 and re.search(rb'^SWEET VIO TEST: level 1: [1-9][0-9]* checks, '
                               rb'0 failures\r?\n', log, re.M)
                 and re.search(rb'^exec SpringBoard\r?\n', log, re.M)):
-              # The fb text decode can be incomplete on a white UI screen
-              # without the guest being unhealthy. Only a complete passing
-              # level-1 self-test plus SpringBoard is positive evidence, and
-              # only for incomplete_decode - a hung or crashed launcher stays
-              # unmeasured (#128). A panic would be in the same ring.
+              # A white or asleep UI can leave the frame blank or undecodable.
+              # Require whole self-test and exec records before inferring zero.
               put('panic_count', 0, '')
           else:
               data.pop('panic_count', None)  # Discard a previous measurement on retry.
@@ -1430,7 +1440,8 @@ jobs:
           cp qemu-out/fb.png qemu-out/fb.txt qemu-out/regs.txt \
             qemu-out/result.json qemu-out/serial.txt \
             qemu-out/safari.png \
-            qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin stage-logs/ 2>/dev/null || true
+            qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin \
+            qemu-out/home.png qemu-out/spotlight.png stage-logs/ 2>/dev/null || true
           # The raw console log is >2 GB; gzip -1 keeps the artifact small
           # without spending minutes on -9 compression.
           gzip -1 -c qemu-out/qemu.log > stage-logs/qemu.log.gz 2>/dev/null || true

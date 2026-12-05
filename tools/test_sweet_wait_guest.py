@@ -112,7 +112,9 @@ if not v or v == 'FAIL':
 print(f'probe: panel 1125x2436 lit {v}%')
 '''
 
-INPUT_STUB = 'import sys\nopen("gestures.txt", "a").write("x\\n")\nsys.exit(0)\n'
+INPUT_STUB = ('import sys\n'
+              'open("gestures.txt", "a").write(" ".join(sys.argv[1:]) + "\\n")\n'
+              'sys.exit(0)\n')
 
 # A gesture stub that sleeps 2.2 s on tap only and logs swipe immediately --
 # the #50 follow-up repro: the tap is the slow blocking call, the swipe is
@@ -178,7 +180,7 @@ def sandbox(values, snap_log, slow=False, slow_tap=False):
     return tmp
 
 
-def run(tmp, *args, snap=True):
+def run(tmp, *args, snap=True, env_extra=None):
     snap_log = os.path.join(tmp, 'snapped.txt')
     cmd = [BASH, str(SCRIPT), '--mon', 'tcp:127.0.0.1:1', '--outdir', tmp,
            '--settle', '0', '--poll', '0'] + list(args)
@@ -188,6 +190,7 @@ def run(tmp, *args, snap=True):
         cmd += ['--snap-cmd', snap_cmd]
     env = dict(os.environ)
     env['PYTHON'] = sys.executable
+    env.update(env_extra or {})
     r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True,
                        encoding='utf-8', errors='replace', env=env, timeout=120)
     return r, snap_log
@@ -561,6 +564,34 @@ def main():
           and 2.0 <= elapsed < 4.0,
           f'rc={r.returncode} gestures={gestures(tmp)} '
           f'snaps={snaps(snap_log)} elapsed={elapsed:.2f}s')
+
+    # 27-28. A black panel after the boot window is a sleeping display: the
+    # side button is pressed before the unlock swipe, because tap-to-wake
+    # does not wake this guest. A bright panel is never toggled.
+    # WAKE_AFTER is 0 here so the short fixture clock passes the gate.
+    def gesture_kinds(tmp):
+        path = os.path.join(tmp, 'gestures.txt')
+        if not os.path.exists(path):
+            return []
+        seq = [ln.strip() for ln in open(path, encoding='utf-8')]
+        return [('power' if 'key power' in ln else
+                 'tap' if 'tap' in ln else
+                 'swipe' if 'swipe' in ln else ln) for ln in seq]
+
+    tmp = sandbox([0.2, 30], '')
+    r, _ = run(tmp, '--deadline', '60', '--start', '0',
+               env_extra={'WAKE_AFTER': '0'})
+    kinds = gesture_kinds(tmp)
+    check('a dark panel presses power before the unlock swipe',
+          r.returncode == 0 and 'power' in kinds
+          and kinds.index('power') < kinds.index('swipe'),
+          f'rc={r.returncode} gestures={kinds}')
+    tmp = sandbox([30.0], '')
+    r, _ = run(tmp, '--deadline', '60', '--start', '0',
+               env_extra={'WAKE_AFTER': '0'})
+    check('a bright panel does not press power',
+          r.returncode == 0 and 'power' not in gesture_kinds(tmp),
+          f'rc={r.returncode} gestures={gesture_kinds(tmp)}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
