@@ -95,7 +95,7 @@ VNET_FLOW_LINE = ('SWEET VNET: TX flow tcp 10.0.2.15:49152 -> '
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
                 frames=(blank, blank), filt=0, vnet=False,
                 vnet_line=VNET_READY_LINE, names=None, flow=True,
-                safari=True):
+                flow_line=VNET_FLOW_LINE, safari=True):
     out = os.path.join(tmp, 'stage-logs')
     os.makedirs(out, exist_ok=True)
     if record:
@@ -109,7 +109,7 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
     if logs is not False:
         logs = list(logs)
         if vnet and flow:
-            logs.append(VNET_FLOW_LINE)
+            logs.append(flow_line)
         with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
                   newline='\n') as f:
             f.writelines(logs)
@@ -324,7 +324,18 @@ def main():
         rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
         check('#108: a bright unrelated screen without a web flow is refused',
               rc == 1 and verdict_of(so) == 'refused'
-              and 'no web fetch' in so,
+              and 'no page fetch' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True,
+                          flow_line=VNET_FLOW_LINE.replace(
+                              '172.66.147.243', '203.0.113.9'),
+                          frames=(blank, unrelated_ui))
+        rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
+        check('#108: a flow to an unrelated host does not count as the page',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'no page fetch' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:

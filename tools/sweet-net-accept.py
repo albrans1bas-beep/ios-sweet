@@ -72,6 +72,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WEBKIT_RE = 'exec com.apple.WebKit.Networking'
 VNET_RE = 'SWEET VNET:'
 FLOW_RE = 'SWEET VNET: TX flow'
+# The `net=virtio` image pins example.com to these Cloudflare A records
+# (sweet-root-tweaks.py --pin-host in rootfs.yml). The acceptance wants a
+# flow to one of them, so Safari's unrelated background traffic cannot
+# stand in for the page fetch (#108).
+PAGE_IPS = ('172.66.147.243', '104.20.23.154')
 # The readiness contract (#97): the driver prints this only at the end of
 # sweet_vnet_start(), after the thread starts. Every other SWEET VNET: line
 # is probe or failure - "no virtio-mmio transport", "ifnet_attach failed",
@@ -264,13 +269,15 @@ def rung_webkit(outdir):
     return False, 'none of %s contains %r' % (', '.join(seen), WEBKIT_RE)
 
 
-def rung_flow(outdir):
-    """A web flow left the guest: the fetch is real, not a brighter frame.
+def rung_flow(outdir, want_ips=PAGE_IPS):
+    """A web flow to the pinned page address: the fetch is real.
 
     The driver logs `SWEET VNET: TX flow tcp|udp ... -> ...:80|443` for the
     first few web transactions (#108). A Settings screen change cannot make
-    this line, and a DNS query (UDP 53) does not count. Missing logs are
-    unknown; logs without a flow are refused.
+    this line, a DNS query (UDP 53) does not count, and Safari's own
+    background Apple traffic does not match the example.com addresses the
+    image pins. Missing logs are unknown; logs without such a flow are
+    refused.
     """
     seen = []
     for name in LOG_NAMES:
@@ -281,14 +288,23 @@ def rung_flow(outdir):
         try:
             with open(path, encoding='utf-8', errors='replace') as f:
                 for line in f:
-                    if FLOW_RE in line:
-                        return True, '%s: %s' % (name, line.strip()[:160])
+                    if FLOW_RE not in line:
+                        continue
+                    m = re.search(r'->\s*(\d+\.\d+\.\d+\.\d+):(\d+)', line)
+                    if m is None:
+                        continue
+                    if want_ips and m.group(1) not in want_ips:
+                        continue
+                    if m.group(2) not in ('80', '443'):
+                        continue
+                    return True, '%s: %s' % (name, line.strip()[:160])
         except OSError:
             continue
     if not seen:
         return None, 'no captured logs (%s) - cannot tell' % ', '.join(LOG_NAMES)
-    return False, 'no %r line in %s - no web fetch was observed' % (
-        FLOW_RE, ', '.join(seen))
+    return False, ('no %r line to %s:80/443 in %s - no page fetch was observed'
+                   % (FLOW_RE, ', '.join(want_ips) if want_ips else 'a web port',
+                      ', '.join(seen)))
 
 
 def frame_seconds(path):
@@ -352,6 +368,9 @@ def main(argv=None):
                     help='lit-percent rise from first to last frame (default 3.0)')
     ap.add_argument('--min-blocks', type=int, default=4,
                     help='coarse blocks that must move (default 4)')
+    ap.add_argument('--flow-ip', action='append', default=[],
+                    help='page address the virtio flow rung requires (default: '
+                         'the example.com pins in PAGE_IPS); repeatable')
     ap.add_argument('--json', action='store_true', help='print the verdict as JSON')
     ap.add_argument('--mode', choices=('auto', 'usb', 'none', 'virtio'),
                     default='auto',
@@ -373,7 +392,8 @@ def main(argv=None):
     rows = [(first_rung, rung_nic(a.outdir, a.mode)),
             ('webkit', rung_webkit(a.outdir))]
     if a.mode == 'virtio':
-        rows.append(('flow', rung_flow(a.outdir)))
+        rows.append(('flow', rung_flow(
+            a.outdir, tuple(a.flow_ip) if a.flow_ip else PAGE_IPS)))
     rows.append(('body', rung_body(a.outdir, a.min_lift, a.min_blocks,
                                    require_safari=(a.mode == 'virtio'))))
     if any(v is None for _n, (v, _d) in rows):

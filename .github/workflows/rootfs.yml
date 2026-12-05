@@ -615,7 +615,7 @@ jobs:
               set +e
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
-                --deadline "${{ inputs.secs }}" \
+                --deadline $(( ${{ inputs.secs }} * 4 / 5 )) \
                 --start $(( ${{ inputs.secs }} * 35 / 100 )) \
                 --poll 120 --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
@@ -658,7 +658,10 @@ jobs:
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "example.com" || true
                 sleep 1
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
-                sleep 25
+                # TCG + TLS + first paint: 25 s was not enough for the page
+                # body in run 47523692929 (safari.png was a uniform white
+                # frame). Give the load a full minute before the evidence shot.
+                sleep 60
                 python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/safari.png || true
               fi
             fi

@@ -341,6 +341,9 @@ def main():
           "panic_seen = bool(re.search(rb'panic\\(cpu |SWEET EARLY PANIC:', log))" in text
           and "status == 'panic' or panic_seen" in text
           and "status == 'no_panic_observed'" in text)
+    check('wait-guest leaves 20% of the run for the Safari drive (#5)',
+          '--deadline $(( ${{ inputs.secs }} * 4 / 5 ))' in text
+          and '--start $(( ${{ inputs.secs }} * 35 / 100 ))' in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

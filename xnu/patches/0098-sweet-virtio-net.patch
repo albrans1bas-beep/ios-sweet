@@ -453,10 +453,10 @@ index 0000000..10da6a6
 +	/*
 +	 * Direct evidence for the acceptance tool (#108): a TCP segment or
 +	 * UDP datagram leaving for a web port is a fetch starting, not a
-+	 * screen that happened to get brighter. Log the first four flows.
++	 * screen that happened to get brighter. Log the first sixteen flows.
 +	 * UDP matters because Safari may negotiate HTTP/3 (QUIC) at 443.
 +	 */
-+	if (vn.tx_flows < 4 && len >= VNET_HDR_LEN + 14 + 20 + 4) {
++	if (vn.tx_flows < 16 && len >= VNET_HDR_LEN + 14 + 20 + 4) {
 +		const uint8_t *f = buf + VNET_HDR_LEN;
 +		uint32_t ihl = (uint32_t)(f[14] & 0x0f) * 4;
 +
