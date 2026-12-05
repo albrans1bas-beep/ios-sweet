@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,912 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -59,6 +59,8 @@ index 0000000..10da6a6
 +#include <net/kpi_interface.h>
 +#include <net/kpi_protocol.h>
 +#include <net/init.h>
++#include <net/route.h>
++#include <net/route_private.h>
 +#include <netinet/in.h>
 +#include <kern/locks.h>
 +#include <kern/clock.h>
@@ -528,7 +530,10 @@ index 0000000..10da6a6
 +			if (vn.ifp != NULL) {
 +				mbuf_t m = NULL;
 +
-+				if (mbuf_allocpacket(MBUF_DONTWAIT, flen, NULL, &m) != 0) {
++				if (mbuf_gethdr(MBUF_DONTWAIT, MBUF_TYPE_DATA, &m) != 0 ||
++				    mbuf_mclget(MBUF_DONTWAIT, MBUF_TYPE_DATA, &m) != 0 ||
++				    (mbuf_flags(m) & MBUF_EXT) == 0 ||
++				    mbuf_maxlen(m) < flen) {
 +					if (m != NULL) {
 +						mbuf_freem(m);
 +					}
@@ -537,19 +542,18 @@ index 0000000..10da6a6
 +						printf("SWEET VNET: RX no mbuf (%u bytes)\n",
 +						    flen);
 +					}
-+				} else if (mbuf_copyback(m, 0, flen,
-+				    (const void *)(buf + VNET_HDR_LEN),
-+				    MBUF_DONTWAIT) != 0) {
-+					mbuf_freem(m);
-+					vn.rx_drops++;
-+					if (vn.rx_drops <= 8) {
-+						printf("SWEET VNET: RX copy failed (%u bytes)\n",
-+						    flen);
-+					}
 +				} else {
 +					struct ifnet_stat_increment_param stats;
-+					void *frame_header = mbuf_data(m);
++					void *frame_header;
 +
++					/* Same shape as sweet_usb.c, which the guest already
++					 * exercises: a packet mbuf with its length set before
++					 * the Ethernet header is stripped for the stack. */
++					memcpy(mbuf_data(m),
++					    (const void *)(buf + VNET_HDR_LEN), flen);
++					mbuf_setlen(m, flen);
++					mbuf_pkthdr_setlen(m, flen);
++					frame_header = mbuf_data(m);
 +					bzero(&stats, sizeof(stats));
 +					mbuf_pkthdr_setrcvif(m, vn.ifp);
 +					mbuf_pkthdr_setheader(m, frame_header);
@@ -761,6 +765,24 @@ index 0000000..10da6a6
 +	sin->sin_addr.s_addr = htonl(0x0a0002ff);
 +	err = ifnet_ioctl(vn.ifp, PF_INET, SIOCAIFADDR, &ifra);
 +	printf("SWEET VNET: SIOCAIFADDR vnet0 10.0.2.15 rc %d\n", err);
++	{
++		struct sockaddr_in dst, gw, mask;
++
++		memset(&dst, 0, sizeof(dst));
++		dst.sin_len = sizeof(dst);
++		dst.sin_family = AF_INET;
++		memset(&gw, 0, sizeof(gw));
++		gw.sin_len = sizeof(gw);
++		gw.sin_family = AF_INET;
++		gw.sin_addr.s_addr = htonl(0x0a000202);
++		memset(&mask, 0, sizeof(mask));
++		mask.sin_len = sizeof(mask);
++		mask.sin_family = AF_INET;
++		err = rtrequest(RTM_ADD, (struct sockaddr *)&dst,
++		    (struct sockaddr *)&gw, (struct sockaddr *)&mask,
++		    RTF_UP | RTF_GATEWAY, NULL);
++		printf("SWEET VNET: default route 10.0.2.2 rc %d\n", err);
++	}
 +}
 +
 +static int
