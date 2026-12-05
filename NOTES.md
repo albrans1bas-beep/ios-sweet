@@ -6,9 +6,13 @@ Merged main at `c230f04` and regenerated patch 0098 against the XNU
 build tree from run 47412637757. The resulting driver preserves main's
 RX correction. The patch applied cleanly, and replaying the driver
 compile with Clang 19 produced an arm64 Mach-O object. Eight stubbed
-IPv4 setup cases, 30 network acceptance checks, and nine launcher argument
-checks passed. A linked kernel and guest boot are still needed to verify
-vnet0 address readback and the default route.
+IPv4 setup cases passed, along with `tools/test_sweet_net_accept.py` (30/30)
+and `tools/test_qemu_net_virtio.py` (9/9; the optional QEMU binary probe was
+skipped because QEMU is unavailable in this sandbox). XNU run 47459230117
+passed on main at `c230f04`; it did not build this candidate. The `xnu.yml`
+workflow publishes every run's output to the shared `kernel-latest` release,
+so it was not dispatched on this branch. Candidate kernel linking and guest
+readback of vnet0's address and default route remain unverified.
 
 ### 2026-12-04 — virtio IPv4 assignment (#103)
 
