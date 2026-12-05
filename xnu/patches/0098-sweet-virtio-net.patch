@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..10da6a6
+index 0000000..400905e
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,999 @@
+@@ -0,0 +1,1019 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -183,7 +183,8 @@ index 0000000..10da6a6
 +	uint32_t tx_drops;
 +	uint32_t rx_errors;
 +	uint32_t tx_errors;
-+	uint32_t tx_flows;                  /* TCP/UDP frames logged (first few) */
++	uint32_t tx_flows;                  /* general web packets logged */
++	uint8_t tx_page_seen;               /* one bit per pinned page address */
 +
 +	uint8_t mac[ETHER_ADDR_LEN];
 +	bool ready;
@@ -351,6 +352,51 @@ index 0000000..10da6a6
 +	vnet_barrier();
 +}
 +
++/* Called under vnet_lock. Keep one observation per example.com pin
++ * (tools/sweet-net-accept.py PAGE_IPS), independent of the general sample. */
++static void
++vnet_log_web_tx(const uint8_t *f, size_t len)
++{
++	if (vn.tx_flows >= 16 && vn.tx_page_seen == 3) {
++		return;
++	}
++	if (len < 14 + 20 || f[12] != 0x08 || f[13] != 0x00 ||
++	    (f[14] >> 4) != 4 || (f[23] != 6 && f[23] != 17) ||
++	    (f[20] & 0x1f) != 0 || f[21] != 0) {
++		return;
++	}
++	unsigned ihl = (f[14] & 0x0f) * 4;
++	if (ihl < 20 || len < 14 + ihl + 4) {
++		return;
++	}
++	const uint8_t *t = f + 14 + ihl;
++	unsigned dport = (unsigned)(t[2] << 8 | t[3]);
++	if (dport != 80 && dport != 443) {
++		return;
++	}
++
++	uint8_t page = 0;
++	if (f[30] == 172 && f[31] == 66 && f[32] == 147 && f[33] == 243) {
++		page = 1;
++	} else if (f[30] == 104 && f[31] == 20 && f[32] == 23 && f[33] == 154) {
++		page = 2;
++	}
++	if (page) {
++		if (vn.tx_page_seen & page) {
++			return;
++		}
++		vn.tx_page_seen |= page;
++	} else {
++		if (vn.tx_flows >= 16) {
++			return;
++		}
++		vn.tx_flows++;
++	}
++	printf("SWEET VNET: TX flow %s %u.%u.%u.%u:%u -> %u.%u.%u.%u:%u\n",
++	    f[23] == 6 ? "tcp" : "udp", f[26], f[27], f[28], f[29],
++	    (unsigned)(t[0] << 8 | t[1]), f[30], f[31], f[32], f[33], dport);
++}
++
 +/* Start the next queued frame.  Called with vnet_lock held. */
 +static errno_t
 +vnet_if_output(ifnet_t ifp, mbuf_t m)
@@ -450,33 +496,7 @@ index 0000000..10da6a6
 +		    (unsigned)(buf[VNET_HDR_LEN + 12] << 8 |
 +		    buf[VNET_HDR_LEN + 13]));
 +	}
-+	/*
-+	 * Direct evidence for the acceptance tool (#108): a TCP segment or
-+	 * UDP datagram leaving for a web port is a fetch starting, not a
-+	 * screen that happened to get brighter. Log the first sixteen flows.
-+	 * UDP matters because Safari may negotiate HTTP/3 (QUIC) at 443.
-+	 */
-+	if (vn.tx_flows < 16 && len >= VNET_HDR_LEN + 14 + 20 + 4) {
-+		const uint8_t *f = buf + VNET_HDR_LEN;
-+		uint32_t ihl = (uint32_t)(f[14] & 0x0f) * 4;
-+
-+		if (f[12] == 0x08 && f[13] == 0x00 &&
-+		    (f[23] == 6 || f[23] == 17) &&
-+		    ihl >= 20 && len >= VNET_HDR_LEN + 14 + ihl + 4) {
-+			const uint8_t *t = f + 14 + ihl;
-+			unsigned dport = (unsigned)(t[2] << 8 | t[3]);
-+			unsigned sport = (unsigned)(t[0] << 8 | t[1]);
-+
-+			if (dport == 80 || dport == 443) {
-+				printf("SWEET VNET: TX flow %s %u.%u.%u.%u:%u -> "
-+				    "%u.%u.%u.%u:%u\n",
-+				    f[23] == 6 ? "tcp" : "udp",
-+				    f[26], f[27], f[28], f[29], sport,
-+				    f[30], f[31], f[32], f[33], dport);
-+				vn.tx_flows++;
-+			}
-+		}
-+	}
++	vnet_log_web_tx(buf + VNET_HDR_LEN, len);
 +	lck_mtx_unlock(&vnet_lock);
 +
 +	(void)ifnet_stat_increment_out(ifp, 1, (u_int32_t)len, 0);

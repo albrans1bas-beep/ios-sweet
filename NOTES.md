@@ -2,6 +2,12 @@
 
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 
+**Pinned TX diagnostic (#125).** In the host regression on this branch
+(base `4a0394d`), 32 repeated background packets followed by traffic to both
+page pins produced 16 background lines and one line per pin. With synthetic
+frames, the checker refused background-only output and recognized either
+pin. Guest boot and page response verification are still pending.
+
 **Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
 `net=virtio`, `display=none`) is the first run with the corrected panel
 stride (4500), the `/etc/hosts` pin for `example.com`, and the

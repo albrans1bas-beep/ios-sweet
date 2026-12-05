@@ -157,6 +157,64 @@ def device_help(qemu, name):
     return (r.stdout or '') + (r.stderr or '')
 
 
+def check_tx_budget(patch):
+    """Run the patched driver's logger on Ethernet frames without an XNU guest."""
+    compiler = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
+    if not compiler:
+        print('SKIP - no C compiler for the driver TX observation test')
+        return
+
+    source = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+'))
+    helper = re.search(r'static void\nvnet_log_web_tx\(.*?\n}', source, re.S)
+    check('the output path logs the transmitted Ethernet frame',
+          helper is not None and 'vnet_log_web_tx(buf + VNET_HDR_LEN, len);' in source)
+    if helper is None:
+        return
+    harness = '''#include <stdint.h>
+#include <stdio.h>
+static struct { unsigned tx_flows, tx_page_seen; } vn;
+''' + helper.group() + '''
+int main(int argc, char **argv) {
+    uint8_t frame[64];
+    FILE *packets = argc == 2 ? fopen(argv[1], "rb") : NULL;
+    if (!packets) return 1;
+    while (fread(frame, 1, sizeof(frame), packets) == sizeof(frame))
+        vnet_log_web_tx(frame, sizeof(frame));
+    return ferror(packets) || fclose(packets);
+}
+'''
+    def frame(dst, port=443, protocol=6):
+        packet = bytearray(64)
+        packet[12:15] = bytes.fromhex('08 00 45')
+        packet[23] = protocol
+        packet[26:30] = bytes((10, 0, 2, 15))
+        packet[30:34] = bytes(dst)
+        struct.pack_into('>HH', packet, 34, 49152, port)
+        return packet
+
+    background = frame((203, 0, 113, 9))
+    first = (172, 66, 147, 243)
+    second = (104, 20, 23, 154)
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, 'tx.c')
+        exe = os.path.join(tmp, 'tx.exe')
+        packets = os.path.join(tmp, 'frames.bin')
+        with open(src, 'w', encoding='utf-8') as fh:
+            fh.write(harness)
+        subprocess.run([compiler, '-std=c99', '-Wall', '-Werror', src, '-o', exe],
+                       check=True)
+        with open(packets, 'wb') as fh:
+            fh.write(background * 32 + frame(first, 53) + frame(first) * 4
+                     + frame(second, 80, 17) * 4 + background)
+        lines = subprocess.check_output([exe, packets], text=True).splitlines()
+    prefix = 'SWEET VNET: TX flow '
+    check('#125: background packets cannot exhaust either pinned TX observation',
+          lines == [prefix + 'tcp 10.0.2.15:49152 -> 203.0.113.9:443'] * 16
+          + [prefix + 'tcp 10.0.2.15:49152 -> 172.66.147.243:443',
+             prefix + 'udp 10.0.2.15:49152 -> 104.20.23.154:80'],
+          f'{len(lines)} lines')
+
+
 def check_driver_patch():
     """The guest driver's route rules, pinned from the patch (issue #5).
 
@@ -214,12 +272,7 @@ def check_driver_patch():
           and 'mask 0x%08x' in text,
           'the call returns errno_t and the array is NULL terminated')
 
-    check('the driver logs the first web flows with addresses and ports',
-          'SWEET VNET: TX flow' in text
-          and 'vn.tx_flows < 16' in text
-          and 'f[23] == 6 || f[23] == 17' in text
-          and 'dport == 80 || dport == 443' in text,
-          'issue #108: a real fetch leaves a flow line, not just a brighter frame')
+    check_tx_budget(text)
 
     head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)
     if head is None:
