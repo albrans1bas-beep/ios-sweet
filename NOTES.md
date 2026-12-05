@@ -12,7 +12,9 @@ skipped because QEMU is unavailable in this sandbox). XNU run 47459230117
 passed on main at `c230f04`; it did not build this candidate. The `xnu.yml`
 workflow publishes every run's output to the shared `kernel-latest` release,
 so it was not dispatched on this branch. Candidate kernel linking and guest
-readback of vnet0's address and default route remain unverified.
+readback of vnet0's address and default route remain unverified. The branch
+includes current main through `3a0a6d8`, a docs-only update to
+`docs/PROGRESS.md`.
 
 ### 2026-12-04 — virtio IPv4 assignment (#103)
 
