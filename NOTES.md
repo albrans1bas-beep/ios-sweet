@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Integrated virtio driver (#103, #109)
+
+Patch 0098 applies on the CI build tree with its previous 0098 reverted.
+Replaying the driver compile from run 47412637757 produced an arm64 Mach-O
+object. A linked kernel and a guest boot are still needed to check RX,
+read back 10.0.2.15/24, and observe the route return code.
+
 ### 2026-12-04 — virtio IPv4 assignment (#103)
 
 Patch 0098 now assigns the alias through a kernel IPv4 socket. After
@@ -14,6 +21,12 @@ run. The refreshed branch passed 30/30 network acceptance, 9/9 QEMU virtio
 configuration, 56/56 rootfs staging and 25/25 suite-hygiene checks. A boot
 with this driver still needs to verify guest address readback and an
 off-subnet fetch.
+
+### Virtio RX compile check (#109)
+
+Replaying XNU run 47412637757 at 04dd4e1 reproduced both duplicate declarations.
+With patch 0098 corrected, the same driver compiled to an arm64 Mach-O object.
+Full kernel linking and guest panic recovery still need a build and boot.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 

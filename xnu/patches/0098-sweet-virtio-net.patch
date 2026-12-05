@@ -12,10 +12,10 @@ index 207f6b4..eb3a92f 100644
  bsd/dev/sweet_touch.c			standard
 diff --git a/bsd/dev/sweet_vnet.c b/bsd/dev/sweet_vnet.c
 new file mode 100644
-index 0000000..baa6157
+index 0000000..3ce6133
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,948 @@
+@@ -0,0 +1,950 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -531,7 +531,10 @@ index 0000000..baa6157
 +			if (vn.ifp != NULL) {
 +				mbuf_t m = NULL;
 +
-+				if (mbuf_allocpacket(MBUF_DONTWAIT, flen, NULL, &m) != 0) {
++				if (mbuf_gethdr(MBUF_DONTWAIT, MBUF_TYPE_DATA, &m) != 0 ||
++				    mbuf_mclget(MBUF_DONTWAIT, MBUF_TYPE_DATA, &m) != 0 ||
++				    (mbuf_flags(m) & MBUF_EXT) == 0 ||
++				    mbuf_maxlen(m) < flen) {
 +					if (m != NULL) {
 +						mbuf_freem(m);
 +					}
@@ -540,19 +543,18 @@ index 0000000..baa6157
 +						printf("SWEET VNET: RX no mbuf (%u bytes)\n",
 +						    flen);
 +					}
-+				} else if (mbuf_copyback(m, 0, flen,
-+				    (const void *)(buf + VNET_HDR_LEN),
-+				    MBUF_DONTWAIT) != 0) {
-+					mbuf_freem(m);
-+					vn.rx_drops++;
-+					if (vn.rx_drops <= 8) {
-+						printf("SWEET VNET: RX copy failed (%u bytes)\n",
-+						    flen);
-+					}
 +				} else {
 +					struct ifnet_stat_increment_param stats;
-+					void *frame_header = mbuf_data(m);
++					void *frame_header;
 +
++					/* Same shape as sweet_usb.c, which the guest already
++					 * exercises: a packet mbuf with its length set before
++					 * the Ethernet header is stripped for the stack. */
++					memcpy(mbuf_data(m),
++					    (const void *)(buf + VNET_HDR_LEN), flen);
++					mbuf_setlen(m, flen);
++					mbuf_pkthdr_setlen(m, flen);
++					frame_header = mbuf_data(m);
 +					bzero(&stats, sizeof(stats));
 +					mbuf_pkthdr_setrcvif(m, vn.ifp);
 +					mbuf_pkthdr_setheader(m, frame_header);
