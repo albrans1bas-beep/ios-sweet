@@ -221,6 +221,14 @@ def main():
           and 'snapshot name must be' in r.stderr,
           f'rc={r.returncode} sent={fake.commands} err={r.stderr.strip()[:80]!r}')
 
+    for name in ('café;quit', 'café\nquit', 'café\u00a0quit', '"café"', 'a\\b'):
+        fake = FakeQmp()
+        fake.start()
+        r = run_cli(['snapshot-load', name], fake)
+        fake.close()
+        check(f'refuse ambiguous snapshot tag {name!r}',
+              r.returncode == 2 and not fake.commands and 'snapshot name must be' in r.stderr)
+
     # 11: shutdown
     fake = FakeQmp()
     fake.start()

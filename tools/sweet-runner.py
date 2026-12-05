@@ -70,10 +70,9 @@ class Runner:
                          **{'command-line': command})
 
     def snapshot_name(self, name):
-        # The name is pasted into an HMP command line; a name with a space
-        # or a newline would run a second monitor command.
-        if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
-            print(f'snapshot name must be [A-Za-z0-9._-]+, got {name!r}',
+        # Pass the tag verbatim as one unquoted HMP argument.
+        if not name or not all(c.isalpha() or c in '0123456789._-' for c in name):
+            print(f'snapshot name must be letters, ASCII digits, or ._-; got {name!r}',
                   file=sys.stderr)
             sys.exit(2)
         return name

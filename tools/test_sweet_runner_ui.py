@@ -261,7 +261,7 @@ check('QEMU empty-list wording parses to no snapshots',
 # and decodes its bytes the way _run does: without the override the
 # name corrupts, so the main check is not vacuous.
 import subprocess
-from test_sweet_runner import FakeQmp as _TcpFakeQmp
+from test_sweet_runner import FakeQmp as _TcpFakeQmp, run_cli
 
 _40_fake = _TcpFakeQmp(list_text='ID TAG\n1 café\n')
 _40_fake.start()
@@ -293,6 +293,25 @@ finally:
 check('snapshot list keeps a non-ASCII name exact under a cp1252 parent',
       _40_names == ['café'] and _40_real.last_known_good == 'café',
       f'names={_40_names!r}')
+
+# Exercise the real mutation commands with the tag parsed from the list.
+# Each runner subprocess opens its own one-connection monitor fixture.
+for action, command in [('snapshot-save', 'savevm'), ('rollback', 'loadvm'),
+                        ('snapshot-delete', 'delvm')]:
+    monitor = _TcpFakeQmp(list_text='')
+    monitor.start()
+    try:
+        if action == 'rollback':
+            _40_real.mon = f'tcp:127.0.0.1:{monitor.port}'
+            success = _40_real.snapshot_rollback() == 'snapshot loaded: café'
+        else:
+            result = run_cli([action, _40_real.last_known_good or ''], monitor)
+            success = result.returncode == 0
+        check(f'{action} sends the listed Unicode tag unchanged',
+              success and ('human-monitor-command', {'command-line': command + ' café'})
+              in monitor.commands, repr(monitor.commands))
+    finally:
+        monitor.close()
 
 # 19. Snapshot save calls snapshot-save and refreshes the list; a bad
 # name never reaches the tool.

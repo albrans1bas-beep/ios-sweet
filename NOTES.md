@@ -32,6 +32,10 @@ guest actually loaded the page (`safari.png`), whether the first TX
 flow is TCP 443 or QUIC UDP 443, and whether configd ever publishes a
 DNS server for `vnet0`.
 
+**Snapshot tags (#132).** The runner and UI model passed 24/24 and 207/207
+checks on the host. The loopback monitor received the listed tag `café`
+verbatim for save, rollback (load), and delete. Live guest verification is pending.
+
 **Evidence to read in the final run.** The `rootfs-logs` artifact's
 `sweetlog.txt` is the extracted guest ring and carries the guest
 markers (`serial.txt` is often zero bytes - do not use it alone):
