@@ -427,8 +427,9 @@ def parse_pin_hosts(values):
         host, ips = value.split('=', 1)
         host = host.strip()
         ip_list = [ip.strip() for ip in ips.split(',') if ip.strip()]
-        if (not re.match(r'^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$',
-                         host) or not ip_list):
+        label_pattern = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+        if (len(host) > 253 or not ip_list or
+                not all(re.fullmatch(label_pattern, label) for label in host.split('.'))):
             print(f'error: --pin-host needs a host name and at least one '
                   f'IP, got {value!r}', file=sys.stderr)
             sys.exit(1)
@@ -463,35 +464,37 @@ def pin_hosts(root, entries):
               file=sys.stderr)
         sys.exit(1)
     path = os.path.join(etc, 'hosts')
-    old = ''
+    lines = []
     if os.path.isfile(path):
         try:
-            with open(path, encoding='utf-8', errors='replace',
-                      newline='') as f:
-                old = f.read()
+            with open(path, 'rb') as f:
+                lines = f.readlines()
         except OSError as e:
             print(f'error: could not read {path}: {e}', file=sys.stderr)
             sys.exit(1)
-    kept, skipping = [], False
-    for line in old.replace('\r\n', '\n').split('\n'):
-        if line.strip() == HOSTS_BEGIN:
-            skipping = True
-            continue
-        if line.strip() == HOSTS_END:
-            skipping = False
-            continue
-        if not skipping:
-            kept.append(line)
-    while kept and kept[-1] == '':
-        kept.pop()
-    block = [HOSTS_BEGIN]
+    begin = HOSTS_BEGIN.encode('ascii')
+    end = HOSTS_END.encode('ascii')
+    markers = [(i, line.strip()) for i, line in enumerate(lines)
+               if line.strip() in (begin, end)]
+    if markers and [marker for _, marker in markers] != [begin, end]:
+        print(f'error: ambiguous pinned hosts markers in {path}', file=sys.stderr)
+        sys.exit(1)
+
+    block = [begin]
     for host, ips in entries:
         for ip in ips:
-            block.append(f'{ip} {host}')
-    block.append(HOSTS_END)
+            block.append(f'{ip} {host}'.encode('utf-8'))
+    block.append(end)
+    if markers:
+        start, stop = markers[0][0], markers[1][0] + 1
+    else:
+        start = stop = len(lines)
+        if lines and not lines[-1].endswith(b'\n'):
+            lines[-1] += b'\n'
+    lines[start:stop] = [b'\n'.join(block) + b'\n']
     try:
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write('\n'.join(kept + block) + '\n')
+        with open(path, 'wb') as f:
+            f.writelines(lines)
         os.chown(path, 0, 0)
         os.chmod(path, 0o644)
     except OSError as e:

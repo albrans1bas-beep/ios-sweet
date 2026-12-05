@@ -79,6 +79,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -645,6 +646,45 @@ def main():
           and '104.20.23.154 example.com' not in again
           and '127.0.0.1 localhost' in again,
           f'content={again!r}')
+    path = Path(hosts)
+    begin = mod.HOSTS_BEGIN.encode('ascii')
+    end = mod.HOSTS_END.encode('ascii')
+    prefix = b'# caf\xe9\r\n127.0.0.1 localhost\r\n\r\n'
+    suffix = b'192.0.2.7 printer # caf\xe9'
+    pins = [('example.test', ['192.0.2.1'])]
+    for markers in ([begin], [end], [end, begin], [begin, begin, end],
+                    [begin, end, end], [begin, end, begin, end]):
+        original = prefix + b'\n'.join(markers) + b'\n' + suffix
+        path.write_bytes(original)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                mod.pin_hosts(root, pins)
+            except SystemExit as e:
+                code = e.code
+            else:
+                code = 0
+        check('ambiguous hosts markers leave the file intact',
+              code == 1 and path.read_bytes() == original, repr(markers))
+
+    path.write_bytes(prefix)
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.pin_hosts(root, pins)
+        first = path.read_bytes()
+        mod.pin_hosts(root, pins)
+    check('first pin and rerun preserve unmanaged bytes',
+          first.startswith(prefix) and path.read_bytes() == first, repr(first))
+    path.write_bytes(prefix + begin + b'\r\nold mapping\r\n' + end + b'\r\n' + suffix)
+    with contextlib.redirect_stdout(io.StringIO()):
+        mod.pin_hosts(root, pins)
+    updated = path.read_bytes()
+    check('block replacement preserves the prefix and unterminated suffix',
+          updated.startswith(prefix + begin) and updated.endswith(suffix)
+          and b'192.0.2.1 example.test' in updated and b'old mapping' not in updated,
+          repr(updated))
+
+    longest = '.'.join(['x' * 63] * 3 + ['x' * 61])
+    check('parse-pin-host accepts 63-byte labels and a 253-byte name',
+          mod.parse_pin_hosts([longest + '=::1']) == [(longest, ['::1'])], longest)
     grown = mod.parse_pin_hosts(['example.com=1.2.3.4',
                                  'www.example.com=5.6.7.8,9.9.9.9'])
     check('parse-pin-host accepts the repeatable HOST=IP[,IP] form',
@@ -653,6 +693,11 @@ def main():
           f'{grown}')
     for value, why in (('example.com', 'no ='),
                        ('bad host=1.2.3.4', 'bad host'),
+                       ('one..two=::1', 'empty label'),
+                       ('a.-bad=::1', 'leading label hyphen'),
+                       ('bad-.a=::1', 'trailing label hyphen'),
+                       ('x' * 64 + '.test=::1', '64-byte label'),
+                       (longest + 'x=::1', '254-byte name'),
                        ('example.com=nope', 'bad ip')):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

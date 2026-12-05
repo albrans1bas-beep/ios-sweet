@@ -2122,3 +2122,9 @@ Second trap found the same night: `--resume` uses the payload/kernel you pass no
 snapshot from a different kernel sha makes the ring dump addresses wrong.  A gate that
 only greps for `SWEET ` must therefore FAIL on an empty ring instead of warning.
 
+
+### Rootfs host pinning (#116–118, 2026-12-05)
+
+Against main at `d6f8230`, 13 regression checks failed on marker handling,
+unmanaged bytes, or DNS label validation. All 80 root-tweaks checks passed
+with the fix using temporary roots and mocked ownership.
