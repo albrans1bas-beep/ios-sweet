@@ -375,11 +375,11 @@ def main():
     check('Safari screen is staged with the run logs',
           text.count('qemu-out/safari.png') >= 2,
           f'count={text.count("qemu-out/safari.png")}')
-    check('a virtio smoke shorter than the UI gate fails loudly (#105)',
+    check('a virtio smoke shorter than the default fails loudly (#105)',
           "inputs.net == 'virtio'" in text
           and '!inputs.skip_smoke' in text
-          and 'fromJSON(inputs.secs) < 2400' in text
-          and 'needs secs >= 2400' in text)
+          and 'fromJSON(inputs.secs) < 1800' in text
+          and 'needs secs >= 1800' in text)
     check('the network tool inventory lists guest-absolute symlinks (#100)',
           '-L "/mnt/iosroot/$p"' in text
           and 'symlink target:' in text)

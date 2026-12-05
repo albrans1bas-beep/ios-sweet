@@ -23,7 +23,7 @@ default route via 10.0.2.2 itself. `sweet-net-accept.py --mode virtio`
 requires the `SWEET VNET: vnet0 up` line, the WebKit.Networking exec, a
 `SWEET VNET: TX flow ...:80|443` line, and `safari.png` lit above an
 early frame; unrelated screen changes no longer pass (#108). The virtio
-smoke requires `secs >= 2400` before it builds (#105). `sweet-keys.py`
+smoke drives Safari from the default 1800 s onwards (#105). `sweet-keys.py`
 typing now reaches a keyboard-primary HID service (#114, patch 0100).
 `/etc/hosts` pins `example.com` to its Cloudflare A records because iOS
 resolves through configd/mDNSResponder, not `/etc/resolv.conf`; the

@@ -72,14 +72,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Issue #105: the Safari drive and the network acceptance live in the
-      # full-length UI gate (secs >= 2400). A shorter virtio smoke would build
-      # the whole image, skip the drive, and then fail acceptance for a reason
-      # that is not networking - fail before the 40-minute build instead.
-      - name: Require a full-length virtio smoke
-        if: inputs.net == 'virtio' && !inputs.skip_smoke && fromJSON(inputs.secs) < 2400
+      - name: Check the minimum virtio smoke duration
+        if: inputs.net == 'virtio' && !inputs.skip_smoke && fromJSON(inputs.secs) < 1800
         run: |
-          echo "::error::net=virtio needs secs >= 2400: the Safari drive and the web-flow acceptance run in the full-length UI gate (issue #105); re-dispatch with secs=2400 or more"
+          echo "::error::net=virtio needs secs >= 1800 to wait for home and drive Safari"
           exit 1
 
       - name: Free root disk
@@ -553,6 +549,7 @@ jobs:
           # savevm needs qcow2 (a raw disk cannot hold an internal
           # snapshot), and the base image stays pristine for the gate
           # job, which downloads it as the overlay's backing file.
+          smoke_start=$SECONDS
           sudo env PATH="$PATH" QEMU_SYSTEM_AARCH64="${QEMU_SYSTEM_AARCH64:-}" python3 tools/qemu-sweet.py "$BIG"/payload.bin qemu-out \
             --secs "${{ inputs.secs }}" --snap-every "${{ inputs.snap_every }}" --kernel kernel/kernel.development.sweet --disk "$BIG"/rootfs.img --overlay \
             --dump-symbol sweet_log_ring:0x400000 --dump-symbol sweet_log_total:8 \
@@ -570,10 +567,9 @@ jobs:
           [ -e qemu-out/qemu.log ] || : > qemu-out/qemu.log
           python3 tools/sweet-log-growth.py --log qemu-out/qemu.log             --interval 60 --samples 90 --max-mb 64             --jsonl qemu-out/log-growth.jsonl > qemu-out/log-growth.log 2>&1 &
           echo $! > qemu-out/growth.pid
-          # On a full-length run, drive the UI once it should be interactive:
-          # unlock, tap the first home-screen icon, then assert the app exec'd
-          # (the launch used to die in xpcproxy).
-          if [ "${{ inputs.secs }}" -ge 2400 ]; then
+          SMOKE_SECS="${{ inputs.secs }}"
+          MON=""
+          if [ "$SMOKE_SECS" -ge 2400 ] || [ "${{ inputs.net }}" = virtio ]; then
             for i in $(seq 1 60); do
               grep -qE '^(tcp:127|unix:)' qemu-out/mon.txt 2>/dev/null && break
               sleep 2
@@ -612,63 +608,64 @@ jobs:
             SNAPSHOT_TAKEN=""
             PROBE_FAILED=""
             if [ -n "$MON" ]; then
-              # Only the virtio run needs the last 20% for the Safari drive;
-              # net=none/usb keep the full window so a late home screen still
-              # gets its snapshot (#126).
-              WAIT_DEADLINE=${{ inputs.secs }}
-              if [ "${{ inputs.net }}" = "virtio" ]; then
-                WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))
+              if [ "$SMOKE_SECS" -lt 2400 ]; then
+                # Reserve the final minutes for Safari, including the 90 s
+                # capture delay. Account for time spent opening the monitor.
+                budget=$((10#$SMOKE_SECS - (SECONDS - smoke_start) - 310))
+                if (( budget > 0 )); then
+                  timeout "${budget}s" bash tools/sweet-wait-guest.sh --mon "$MON" --outdir qemu-out \
+                    --deadline "$budget" --start "$((budget / 3))" --poll 60 ||
+                    echo "Safari readiness unconfirmed; attempting navigation"
+                else
+                  echo "Safari drive skipped: insufficient smoke time after monitor setup"
+                  MON=""
+                fi
+              else
+                # Only the virtio run needs the last 20% for the Safari drive;
+                # net=none/usb keep the full window so a late home screen still
+                # gets its snapshot (#126).
+                WAIT_DEADLINE=${{ inputs.secs }}
+                if [ "${{ inputs.net }}" = "virtio" ]; then
+                  WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))
+                fi
+                set +e
+                bash tools/sweet-wait-guest.sh \
+                  --mon "$MON" --outdir qemu-out \
+                  --deadline "$WAIT_DEADLINE" \
+                  --start $(( ${{ inputs.secs }} * 35 / 100 )) \
+                  --poll 120 --lo 20 --hi 45 \
+                  --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
+                WAIT_RC=$?
+                set -e
+                case $WAIT_RC in
+                  0) SNAPSHOT_TAKEN=1
+                     echo "SNAPSHOT_TAKEN=1" >> "$GITHUB_ENV"
+                     echo "snapshot resume1 saved -- the gate can resume from this run" ;;
+                  3) echo "the guest never reached the home band before --secs" ;;
+                  4) PROBE_FAILED=1
+                     echo "the probe could not read the panel at all" ;;
+                  *) echo "wait-guest exited $WAIT_RC" ;;
+                esac
+                # The app-launch evidence (M0) is still wanted whether or not the
+                # snapshot landed: tap Settings and show the screen after it.
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
+                sleep 25
+                python3 tools/sweet-latency.py --mon "$MON" --probe || true
               fi
-              set +e
-              bash tools/sweet-wait-guest.sh \
-                --mon "$MON" --outdir qemu-out \
-                --deadline "$WAIT_DEADLINE" \
-                --start $(( ${{ inputs.secs }} * 35 / 100 )) \
-                --poll 120 --lo 20 --hi 45 \
-                --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
-              WAIT_RC=$?
-              set -e
-              case $WAIT_RC in
-                0) SNAPSHOT_TAKEN=1
-                   echo "SNAPSHOT_TAKEN=1" >> "$GITHUB_ENV"
-                   echo "snapshot resume1 saved -- the gate can resume from this run" ;;
-                3) echo "the guest never reached the home band before --secs" ;;
-                4) PROBE_FAILED=1
-                   echo "the probe could not read the panel at all" ;;
-                *) echo "wait-guest exited $WAIT_RC" ;;
-              esac
-              # The app-launch evidence (M0) is still wanted whether or not the
-              # snapshot landed: tap Settings and show the screen after it.
-              python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
-              sleep 25
-              python3 tools/sweet-latency.py --mon "$MON" --probe || true
-              # W2 virtio-net: the network acceptance needs Safari to run.
-              # The M0 tap above leaves the guest in Settings, so go Home
-              # and tap the dock icon. This image's dock carries a single
-              # centered Safari icon, not the four-slot layout: run
-              # 47508939412 tapped 432 2210 and hit empty dock. The
-              # working live7 home capture (screenD.png, 1125x2436) puts
-              # the icon tile at x 473..652, y 2175..2354, so its center
-              # is 562 2265.
-              # Launching Safari is not enough for the acceptance rung:
-              # it needs a page fetch, so tap the bottom address pill
-              # (iOS 16 puts it at the bottom), type a real host and
-              # press return. sweet-shot after the load keeps the screen
-              # as evidence even when the run fails later.
-              if [ "${{ inputs.net }}" = "virtio" ]; then
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
+              if [ "${{ inputs.net }}" = "virtio" ] && [ -n "$MON" ]; then
+                timeout 15s python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
                 sleep 5
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2265 || true
+                timeout 15s python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2265 || true
                 sleep 15
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
+                timeout 15s python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
                 sleep 3
                 # Hardware-keyboard Safari focuses the address field with
                 # Command-L; the tap above can land on the tab bar instead.
-                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out cmd+l || true
+                timeout 15s python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out cmd+l || true
                 sleep 1
-                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "example.com" || true
+                timeout 15s python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "example.com" || true
                 sleep 1
-                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
+                timeout 15s python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
                 # TCG + TLS + first paint: 25 s was not enough for the page
                 # body in run 47523692929 (safari.png was a uniform white
                 # frame). Give the load 90 s before the evidence shot.
@@ -691,7 +688,7 @@ jobs:
             # before `wait $QPID` ends the run. `|| true` so a failed
             # measurement never fails a boot that otherwise worked — the
             # gate skips missing metrics by design.
-            if [ -n "$MON" ]; then
+            if [ "$SMOKE_SECS" -ge 2400 ] && [ -n "$MON" ]; then
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
             fi

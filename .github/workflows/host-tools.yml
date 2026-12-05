@@ -363,6 +363,10 @@ jobs:
         run: python3 tools/test_sweet_metric_gate.py
       - name: Boot-to-home derivation tests (29 checks, fake fb PNGs, no guest)
         run: python3 tools/test_sweet_boot_to_home.py
+
+      - name: Replay Safari smoke scheduling
+        shell: bash
+        run: bash tools/test_sweet_safari_smoke.sh
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
       - name: Boot report tests (38 checks, fake logs, no guest)
