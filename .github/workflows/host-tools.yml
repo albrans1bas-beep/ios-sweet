@@ -385,7 +385,7 @@ jobs:
         run: python3 tools/test_sweet_log_bundle.py
       - name: Reset tests (24 checks, fake run dirs, no guest)
         run: python3 tools/test_sweet_reset.py
-      - name: Runner control tests (18 checks, fake QMP over TCP, no guest)
+      - name: Runner control tests (19 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_runner.py
       - name: Crash symbolication tests (25 checks, fake ipsw, no guest)
         run: python3 tools/test_sweet_crash.py
