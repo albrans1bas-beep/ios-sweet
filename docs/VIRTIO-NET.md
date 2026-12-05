@@ -142,9 +142,9 @@ mDNSResponder does read `/etc/hosts` as LocalOnly records. `--pin-host`
 writes a marked block there, so `example.com` resolves to its real
 Cloudflare addresses. The TCP/TLS connection still goes to the real
 site - this is static name resolution, not a local page stub - but it
-does not prove that configd DNS works. Packet evidence decides that:
-a DNS query to 10.0.2.3 means mDNSResponder used the resolver; no query
-means the hosts block answered.
+does not prove that configd DNS works. To verify DNS, capture a lookup for a fresh,
+unpinned name on the guest link. Check the question name, destination
+resolver and matching reply. A cached answer can also avoid a query.
 
 ## Battery / thermal / power stubs
 
@@ -181,10 +181,11 @@ samples and drops them, instead of blocking on a missing device.
 5. `SWEET VNET: first RX` and `first TX` lines plus the periodic
    `rx ... tx ... frames` counters - frames are crossing the device.
    `first TX` only names an EtherType, so it cannot prove a DNS query.
-   The driver's `SWEET VNET: TX flow` lines can: a `udp ... -> 10.0.2.3:53`
-   line means mDNSResponder queried the slirp resolver; no `:53` line
-   means the `/etc/hosts` pin answered. The page connection is the
-   `tcp ... -> <pinned IP>:443` line (HTTP is 80; QUIC is `udp :443`).
+   A `SWEET VNET: TX flow` to 10.0.2.3:53 records a destination,
+   protocol and port. It identifies neither the query name nor the
+   sending process. The driver samples at most 256 general packets, so
+   a missing line cannot establish a hosts-file hit. A TX to a pinned
+   address on port 80 or 443 records an outbound web packet.
 6. Safari loads `http://example.com` - a page renders. The drive taps
    the dock icon, focuses the field with Command-L, types the name and
    presses Return, waits 90 s, then saves `qemu-out/safari.png`. The
@@ -208,7 +209,7 @@ revived with a guest-side USB host/CDC-ECM driver.
   mDNSResponder reads configd's `dns_configuration`, and `vnet0` has
   no configd service. The `net=virtio` image pins `example.com` in
   `/etc/hosts` as the fallback; whether a DNS query reaches 10.0.2.3
-  is still unproven and is read from the first TX frames.
+  requires the DNS capture described above.
 - Answered in #97: the driver logs `SWEET VNET:` on probe and on
   failure too, so the acceptance tool now requires the success-only
   marker `SWEET VNET: vnet0 up` — the last line `sweet_vnet_start()`
