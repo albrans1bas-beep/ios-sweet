@@ -317,6 +317,20 @@ def main():
         raised = True
     check('decoder: an unsupported colour type is refused loudly', raised)
 
+    # W2 (issue #5): the dock in this image carries one centered Safari
+    # icon, not the four-slot layout. Run 47508939412 tapped 432 2210
+    # (the four-slot guess) and hit empty dock. The center is measured
+    # from the live7 home capture screenD.png (1125x2436): the icon
+    # tile spans x 473..652, y 2175..2354.
+    text = open(WORKFLOW, encoding='utf-8').read()
+    check('Safari dock tap uses the measured single-icon center',
+          'tap 562 2265' in text and 'tap 432 2210' not in text)
+    check('Safari drive types a real host and presses return',
+          '--type "example.com"' in text and '--outdir qemu-out ret' in text)
+    check('Safari screen is staged with the run logs',
+          text.count('qemu-out/safari.png') >= 2,
+          f'count={text.count("qemu-out/safari.png")}')
+
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1

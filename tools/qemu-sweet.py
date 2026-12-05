@@ -129,29 +129,17 @@ def ring_text(ring, total):
 
 
 def fb_stride(outdir, tag=''):
-    """Row stride of the surface the guest is presenting now.
+    """Row stride of the panel the host reads (the *destination*).
 
-    The boot surface starts at FB_W*4 (4500), but after `SWEET FB: display on`
-    backboardd swaps to surfaces whose log line reports `bpr 4608` - a
-    padded row. Decoding those with 4500 shifts every row and reads a
-    black panel even though the guest drew (issue #69, rootfs run 101:
-    SpringBoard ran, the ring had six swaps with bpr 4608, and fb.png was
-    0.55 % lit). The ring is pmemsaved next to every framebuffer, so read
-    the last bpr it reports; fall back to the boot stride when there is
-    no swap yet. The range check refuses a nonsense value from a torn ring.
+    The SWEET FB: swap ... bpr N log reports the source IOSurface's
+    row bytes (4608 for a 1125-wide surface). The compositor copies that
+    surface into the boot framebuffer, whose row bytes are the panel
+    stride logged by AppleCLCD (4500). Decoding with the source bpr
+    shifted every row (run 117 FBDBG: dst rowBytes 4500, src bpr 4608),
+    so the destination stride is always the boot stride; the ring is no
+    longer consulted for it.
     """
-    try:
-        ring = open(f'{outdir}/sweet_log_ring{tag}.bin', 'rb').read()
-        total = open(f'{outdir}/sweet_log_total{tag}.bin', 'rb').read()
-    except OSError:
-        return FB_STRIDE
-    swaps = re.findall(r'SWEET FB: swap \d+ layer \d+ surface \d+ '
-                       r'\d+x\d+ fmt 0x[0-9a-fA-F]+ bpr (\d+)',
-                       ring_text(ring, total))
-    if not swaps:
-        return FB_STRIDE
-    stride = int(swaps[-1])
-    return stride if FB_W * 4 <= stride <= FB_W * 8 else FB_STRIDE
+    return FB_STRIDE
 
 
 def payload_data(payload, va, size):

@@ -1,10 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-### Virtio guest checklist (#102, 2026-12-04)
+### Virtio guest checklist (#102, #119, 2026-12-05)
 
-Checked the helper's address readback and the driver's separate default-route
-return code against `d990c8c`. Network acceptance, rootfs staging and hygiene
-passed (30/30, 56/56 and 25/25). An off-subnet guest fetch remains unverified.
+Checked the address and route markers, first TX format, and both workflow
+pins against `d6f8230`. Host suites passed for virtio (16/16), acceptance
+(31/31), rootfs staging (66/66), and hygiene (25/25). Guest DNS and
+off-subnet fetching still need a booted run.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 

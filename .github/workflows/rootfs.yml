@@ -241,14 +241,21 @@ jobs:
           # Issue #5: net=virtio also writes /etc/resolv.conf with QEMU
           # user NAT's DNS (10.0.2.3); the guest bring-up has no
           # DHCP-learned resolver for the virtio-net interface yet.
-          # It also installs the com.sweet.vnet LaunchDaemon, which
-          # configures vnet0 as 10.0.2.15/24 at boot. The driver separately
-          # attempts the default route via 10.0.2.2.
+          # The driver attempts 10.0.2.15/24 and a default route via
+          # 10.0.2.2. The staged com.sweet.vnet LaunchDaemon provides an
+          # address-only fallback.
           # Issue #95: 42b2568 dropped that flag and
           # virtio staged DNS alone, so keep it on this branch.
           TWEAK_ARGS=()
           if [ "${{ inputs.net }}" = "virtio" ]; then
             TWEAK_ARGS+=(--resolv-conf)
+            # iOS resolves through mDNSResponder/configd, not
+            # /etc/resolv.conf. Until configd learns a DNS server for
+            # vnet0, pin example.com in /etc/hosts (mDNSResponder's
+            # LocalOnly path) so the fetch is still a real connection
+            # to the real site; the addresses are example.com's current
+            # Cloudflare anycast A records (issue #5).
+            TWEAK_ARGS+=(--pin-host example.com=172.66.147.243,104.20.23.154)
             if [ -f tools/sweet-vnet-up ]; then
               TWEAK_ARGS+=(--install-vnet-up)
             else
@@ -501,7 +508,7 @@ jobs:
           NET_ARGS=()
           case "${{ inputs.net }}" in
             usb) NET_ARGS+=(--net) ;;
-            virtio) NET_ARGS+=(--net-virtio); CMDLINE="$CMDLINE sweetnet=1" ;;
+            virtio) NET_ARGS+=(--net-virtio); CMDLINE="$CMDLINE sweetnet=1 sweetfbdbg=1" ;;
           esac
           python3 tools/mkpayload.py kernel/kernel.development.sweet "$BIG"/sweet-qemu.adt \
             "$BIG"/payload.bin --cmdline "$CMDLINE"
@@ -611,13 +618,29 @@ jobs:
               python3 tools/sweet-latency.py --mon "$MON" --probe || true
               # W2 virtio-net: the network acceptance needs Safari to run.
               # The M0 tap above leaves the guest in Settings, so go Home
-              # and tap the dock's second slot (Safari) before the
-              # acceptance step reads the ring/frames.
+              # and tap the dock icon. This image's dock carries a single
+              # centered Safari icon, not the four-slot layout: run
+              # 47508939412 tapped 432 2210 and hit empty dock. The
+              # working live7 home capture (screenD.png, 1125x2436) puts
+              # the icon tile at x 473..652, y 2175..2354, so its center
+              # is 562 2265.
+              # Launching Safari is not enough for the acceptance rung:
+              # it needs a page fetch, so tap the bottom address pill
+              # (iOS 16 puts it at the bottom), type a real host and
+              # press return. sweet-shot after the load keeps the screen
+              # as evidence even when the run fails later.
               if [ "${{ inputs.net }}" = "virtio" ]; then
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
                 sleep 5
-                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 432 2210 || true
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2265 || true
+                sleep 15
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
+                sleep 3
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "example.com" || true
+                sleep 1
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
                 sleep 25
+                python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/safari.png || true
               fi
             fi
             # #1: a probe that could not see the screen is a different
@@ -1342,6 +1365,7 @@ jobs:
           mkdir -p stage-logs
           cp qemu-out/fb.png qemu-out/fb.txt qemu-out/regs.txt \
             qemu-out/result.json qemu-out/serial.txt \
+            qemu-out/safari.png \
             qemu-out/sweet_log_ring.bin qemu-out/sweet_log_total.bin stage-logs/ 2>/dev/null || true
           # The raw console log is >2 GB; gzip -1 keeps the artifact small
           # without spending minutes on -9 compression.

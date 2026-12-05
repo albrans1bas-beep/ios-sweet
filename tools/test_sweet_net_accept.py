@@ -90,7 +90,7 @@ VNET_READY_LINE = ('SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via '
 
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
                 frames=(blank, blank), filt=0, vnet=False,
-                vnet_line=VNET_READY_LINE):
+                vnet_line=VNET_READY_LINE, names=None):
     out = os.path.join(tmp, 'stage-logs')
     os.makedirs(out, exist_ok=True)
     if record:
@@ -108,8 +108,8 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
     for i, fn in enumerate(frames):
         if fn is None:
             continue
-        write_png(os.path.join(out, 'fb-%03ds.png' % (60 * (i + 1))),
-                  PANEL_W, PANEL_H, fn, filt=filt)
+        name = names[i] if names else 'fb-%03ds.png' % (60 * (i + 1))
+        write_png(os.path.join(out, name), PANEL_W, PANEL_H, fn, filt=filt)
     return out
 
 
@@ -149,6 +149,19 @@ def main():
         rc, so, se = run(out)
         check('all three rows hold -> accepted, exit 0',
               rc == 0 and verdict_of(so) == 'accepted',
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    # A 40-minute run has 4-digit seconds. String order puts
+    # fb-1200s before fb-240s, so the drawn frame becomes the "first"
+    # and the blank one the "last" -- a loaded page reads as refused.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, frames=(blank, drawn),
+                          names=('fb-240s.png', 'fb-1200s.png'))
+        rc, so, se = run(out)
+        check('framebuffer frames sort by seconds, not by string',
+              rc == 0 and verdict_of(so) == 'accepted'
+              and 'fb-240s.png lit=' in so
+              and '-> fb-1200s.png lit=' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:

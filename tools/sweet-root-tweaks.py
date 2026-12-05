@@ -2,7 +2,8 @@
 """Apply the SWEET bring-up changes to an iOS root made by tools/mkiosroot.sh.
 
   sudo sweet-root-tweaks.py [--ls-preseed] [--install-bridge]
-      [--bridge-binary PATH] [--resolv-conf] MOUNTED_ROOT
+      [--bridge-binary PATH] [--resolv-conf]
+      [--pin-host HOST=IP[,IP]] MOUNTED_ROOT
 
 MOUNTED_ROOT is the HFS+ image mounted read-write (Linux: run
 `fsck.hfsplus -fy` on the image, then `mount -t hfsplus -o loop,force`).
@@ -65,12 +66,23 @@ screen (image versions v8-v14 in NOTES.md):
                   yet, so the virtio-net interface needs one before a real URL
                   fetch can work. Off by default; rootfs.yml passes it only
                   for net=virtio. Unproven in a booted guest.
+  pin-host        W2 virtio-net (opt-in with --pin-host HOST=IP[,IP],
+                  repeatable): give /etc/hosts a marked block so the name
+                  resolves without configd DNS. iOS resolves through
+                  mDNSResponder, which reads /etc/hosts as LocalOnly
+                  records; /etc/resolv.conf is not consulted on iOS. The
+                  connection still goes to the real address, so the fetch
+                  is real even while configd has no DNS server for vnet0.
+                  Existing hosts lines are kept, the block is replaced on a
+                  re-run, and a bad host/IP or missing /etc fails loudly.
 """
-import glob, os, plistlib, shutil, sys
+import glob, ipaddress, os, plistlib, re, shutil, sys
 
 BUILD, VERSION = '20H392', '16.7.16'
 MOBILE = 501
 RESOLV_CONF = 'nameserver 10.0.2.3\n'
+HOSTS_BEGIN = '# BEGIN SWEET pinned hosts (issue #5)'
+HOSTS_END = '# END SWEET pinned hosts'
 
 # The four apps mkiosroot.sh keeps for first boot (docs/LS-PRESEED.md):
 # (app directory in the image, known CFBundleIdentifier fallback).
@@ -404,6 +416,90 @@ def resolv_conf(root):
     print('resolv.conf', os.path.relpath(path, root))
 
 
+def parse_pin_hosts(values):
+    """Validate --pin-host HOST=IP[,IP] values into [(host, [ip, ...])]."""
+    entries = []
+    for value in values:
+        if '=' not in value:
+            print(f'error: --pin-host needs HOST=IP[,IP], got {value!r}',
+                  file=sys.stderr)
+            sys.exit(1)
+        host, ips = value.split('=', 1)
+        host = host.strip()
+        ip_list = [ip.strip() for ip in ips.split(',') if ip.strip()]
+        if (not re.match(r'^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$',
+                         host) or not ip_list):
+            print(f'error: --pin-host needs a host name and at least one '
+                  f'IP, got {value!r}', file=sys.stderr)
+            sys.exit(1)
+        for ip in ip_list:
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                print(f'error: --pin-host {host} has an invalid IP: {ip!r}',
+                      file=sys.stderr)
+                sys.exit(1)
+        entries.append((host, ip_list))
+    return entries
+
+
+def pin_hosts(root, entries):
+    """W2 virtio-net (opt-in, --pin-host only): static name resolution.
+
+    iOS resolves names through mDNSResponder, which reads /etc/hosts as
+    LocalOnly records; configd, not /etc/resolv.conf, supplies unicast DNS.
+    Until configd has a DNS server for vnet0, pin the URL's name here so a
+    fetch can be real (the connection still goes to the pinned address).
+
+    The lines live in a marked block so a re-run replaces exactly them and
+    keeps any other hosts content. /etc is a symlink to private/etc on iOS;
+    os.path.isdir and the open below follow it. Fails loudly on a missing
+    /etc or an unwritable hosts file, before shipping a half-configured
+    image. Idempotent. Unproven in a booted guest.
+    """
+    etc = os.path.join(root, 'etc')
+    if not os.path.isdir(etc):
+        print(f'error: no /etc directory at {etc}; cannot write hosts',
+              file=sys.stderr)
+        sys.exit(1)
+    path = os.path.join(etc, 'hosts')
+    old = ''
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding='utf-8', errors='replace',
+                      newline='') as f:
+                old = f.read()
+        except OSError as e:
+            print(f'error: could not read {path}: {e}', file=sys.stderr)
+            sys.exit(1)
+    kept, skipping = [], False
+    for line in old.replace('\r\n', '\n').split('\n'):
+        if line.strip() == HOSTS_BEGIN:
+            skipping = True
+            continue
+        if line.strip() == HOSTS_END:
+            skipping = False
+            continue
+        if not skipping:
+            kept.append(line)
+    while kept and kept[-1] == '':
+        kept.pop()
+    block = [HOSTS_BEGIN]
+    for host, ips in entries:
+        for ip in ips:
+            block.append(f'{ip} {host}')
+    block.append(HOSTS_END)
+    try:
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(kept + block) + '\n')
+        os.chown(path, 0, 0)
+        os.chmod(path, 0o644)
+    except OSError as e:
+        print(f'error: could not write {path}: {e}', file=sys.stderr)
+        sys.exit(1)
+    print('hosts', os.path.relpath(path, root))
+
+
 def vnet_up(root, binary=None):
     """W2 virtio-net (opt-in, --install-vnet-up only): address the link.
 
@@ -489,6 +585,7 @@ def main():
     install_bridge_flag = '--install-bridge' in argv
     resolv_conf_flag = '--resolv-conf' in argv
     install_vnet_up_flag = '--install-vnet-up' in argv
+    pin_host_values = []
     bridge_binary = None
     vnet_up_binary = None
     args = []
@@ -497,6 +594,12 @@ def main():
         a = argv[i]
         if a in ('--ls-preseed', '--install-bridge', '--resolv-conf',
                  '--install-vnet-up'):
+            i += 1
+        elif a == '--pin-host' and i + 1 < len(argv):
+            pin_host_values.append(argv[i + 1])
+            i += 2
+        elif a.startswith('--pin-host='):
+            pin_host_values.append(a.split('=', 1)[1])
             i += 1
         elif a == '--bridge-binary' and i + 1 < len(argv):
             bridge_binary = argv[i + 1]
@@ -524,6 +627,8 @@ def main():
         install_bridge(root, bridge_binary)
     if resolv_conf_flag:
         resolv_conf(root)
+    if pin_host_values:
+        pin_hosts(root, parse_pin_hosts(pin_host_values))
     if install_vnet_up_flag:
         vnet_up(root, vnet_up_binary)
     activation(root)

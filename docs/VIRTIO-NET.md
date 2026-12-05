@@ -15,14 +15,22 @@ first 5 minutes; Safari loads a page; `NSURLSession` does not hang.
   with `nameserver 10.0.2.3` into the image, installs a
   `com.sweet.vnet` LaunchDaemon that runs the `sweet-vnet-up` helper
   (built from `tools/sweet-vnet-up.c`) as the userland fallback. The
-  driver attempts IPv4 address setup and a default route via 10.0.2.2
-  at attach. The staged image ships neither `ifconfig` nor `route`.
-  The workflow runs the smoke with `--net-virtio`. `tools/sweet-net-accept.py
+  driver itself sets `vnet0` to 10.0.2.15/24 with `SIOCAIFADDR`
+  (`ifnet_ioctl`, PF_INET) and installs the default route via
+  `rtrequest` at attach, because the staged image ships no `ifconfig`
+  or `route` (the driver attaches the link but owns no address, and
+  iOS has no DHCP client for a raw KPI ifnet), and runs the smoke with
+  `--net-virtio`. `tools/sweet-net-accept.py
   --mode virtio` takes the driver's `SWEET VNET: vnet0 up` readiness
   line as its first rung (any `SWEET VNET:` line used to count, including
   failure diagnostics — #97 fixed that: probe and failure lines share
-  the prefix and never count).
-  **Off-subnet connectivity still needs a successful guest fetch.**
+  the prefix and never count). #98 fixed the same shape in the guest
+  script itself: a failed `route add` used to be swallowed and the
+  script still printed "configured" — now it only reports configured
+  on a successful add or after verifying the gateway and interface
+  are already there, and exits 1 otherwise.
+  **No booted guest has run this path, and no result here proves
+  networking works.**
 - **Approach 1 (`--net`: `qemu-xhci` + `usb-net`) is dead as staged.**
   Patch `xnu/patches/0075-sweet-usb-ecm.patch` (`bsd/dev/sweet_usb.c`)
   implements the **phone as a USB device**: the DWC device controller
@@ -102,8 +110,9 @@ What exists on the host/rootfs side today:
   exclusion with `--net`, and no no-NIC notice.
 - `.github/workflows/rootfs.yml` `net: virtio`: adds `sweetnet=1` to
   the baked payload cmdline, runs `sweet-root-tweaks.py
-  --resolv-conf --install-vnet-up` while the image is mounted
-  (`/etc/resolv.conf`, `nameserver 10.0.2.3`; the helper and the
+  --resolv-conf --pin-host example.com=<current A records>
+  --install-vnet-up` while the image is mounted (`/etc/resolv.conf`,
+  `nameserver 10.0.2.3`; an `/etc/hosts` block; the helper and the
   `com.sweet.vnet` job), and launches the smoke with `--net-virtio`.
   The helper is built by `xnu.yml` from `tools/sweet-vnet-up.c` and
   published to `kernel-latest`; `net=virtio` fails loudly if it is
@@ -114,7 +123,25 @@ What exists on the host/rootfs side today:
   with the same prefix do not count (#97). Rungs 2 (WebKit.Networking
   exec) and 3 (blank → drawn frame) are unchanged.
 
-Use the guest checks below to verify address setup and an off-subnet fetch.
+None of those is proof. The missing pieces are the driver binding the
+mmio transport, a configured address on `vnet0`, and a real fetch.
+
+### Why /etc/hosts is pinned
+
+iOS does not use `/etc/resolv.conf` for name resolution. `getaddrinfo`
+asks mDNSResponder, and mDNSResponder gets unicast DNS servers from
+configd (`dns_configuration_copy`), not from the file configd writes on
+macOS. A raw KPI ifnet like `vnet0` has no configd network service, so
+no DNS server is published for it yet.
+
+mDNSResponder does read `/etc/hosts` as LocalOnly records. `--pin-host`
+writes a marked block there, so `example.com` resolves to its real
+Cloudflare addresses. The TCP/TLS connection still goes to the pinned
+site. To check unicast DNS separately, capture guest traffic on the
+virtio link while looking up a fresh, unpinned name. Look for a DNS
+question naming that host sent to 10.0.2.3 and its matching reply.
+A lookup without a visible query could use a cached answer or a hosts
+entry. Record guest DNS as unverified without resolver evidence.
 
 ## Battery / thermal / power stubs
 
@@ -140,21 +167,24 @@ samples and drops them, instead of blocking on a missing device.
    first rung. Probe-only lines mean the driver started but never
    brought the interface up; no line means the driver did not reach
    its probe/ring setup, whatever QEMU had attached.
-3. Look for the helper's console line in the ring dump:
-   `SWEET VNET: configured vnet0 10.0.2.15/24 (default route pending)`.
-   The helper emits it after raising the interface and reading back 10.0.2.15.
-   The suffix describes the helper, which does not install a route.
-4. Check the driver's separate `SWEET VNET: default route 10.0.2.2 rc`
-   line. Zero means XNU accepted the route-add request. Record a nonzero
-   code or a missing line separately from the helper result.
-5. Run `cat /etc/resolv.conf` and look for `nameserver 10.0.2.3`.
-   This checks the staged resolver setting. The DNS server is on-link.
-6. Run `ping -c 2 10.0.2.2`. A reply verifies on-link reachability
-   to the NAT gateway.
-7. Open `http://example.com` in Safari and verify that the guest fetches
-   and renders the page. Record off-subnet connectivity as unverified
-   until that check succeeds.
-8. Ring dump for the first 5 minutes shows no hardware-query timeouts.
+3. Ring dump contains the driver's `SWEET VNET: in_control SIOCAIFADDR
+   vnet0 10.0.2.15 rc 0` and the following `SWEET VNET: ifa ... mask
+   ...` line. The image has no `ifconfig`; `SIOCAIFADDR` is the address
+   path and the driver calls it with `kernproc`. A `configured vnet0`
+   line from `sweet-vnet-up` is optional now (launchd has never been
+   observed running the new job) and not evidence by itself.
+4. `SWEET VNET: default route 10.0.2.2 rc 0 (scope N)` - the default
+   route installed after `SIOCAIFADDR` added the connected /24.
+5. `SWEET VNET: first RX` and `first TX` lines plus the periodic
+   `rx ... tx ... frames` counters - frames are crossing the device.
+   The first TX line reports one frame's length and EtherType. Use the
+   packet capture above to check DNS. Both pinned addresses are outside
+   10.0.2.0/24. With the default route in step 4, the next hop is
+   10.0.2.2. Expect ARP for that gateway only if its MAC needs resolving.
+6. Safari loads `http://example.com` - a page renders. The URL bar
+   screenshot `qemu-out/safari.png` is the visual evidence; `stage-logs`
+   must come back `NET_VERDICT=accepted`.
+7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
 
 The usb checks (`ifconfig ue0`) only apply if approach 1 is ever
 revived with a guest-side USB host/CDC-ECM driver.
@@ -167,9 +197,11 @@ revived with a guest-side USB host/CDC-ECM driver.
 - Does the driver configure 10.0.2.15 itself, or does iOS need a DHCP
   client on `vnet0` first? slirp's DHCP is minimal; watch for the
   interface staying down.
-- Does the resolver at `/etc/resolv.conf` get used by
-  `mDNSResponder`/`getaddrinfo`, or does iOS read its DNS from another
-  store?
+- Answered: `/etc/resolv.conf` is not used for iOS name resolution.
+  mDNSResponder reads configd's `dns_configuration`, and `vnet0` has
+  no configd service. The `net=virtio` image pins `example.com` in
+  `/etc/hosts` as the fallback; whether a DNS query reaches 10.0.2.3
+  still needs a guest packet capture.
 - Answered in #97: the driver logs `SWEET VNET:` on probe and on
   failure too, so the acceptance tool now requires the success-only
   marker `SWEET VNET: vnet0 up` — the last line `sweet_vnet_start()`
