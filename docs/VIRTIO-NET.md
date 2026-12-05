@@ -191,6 +191,10 @@ samples and drops them, instead of blocking on a missing device.
    shot must contain dark page content (not a uniform white frame), the
    ring must carry a `SWEET VNET: TX flow ... -> <pinned IP>:80|443`
    line, and `stage-logs` must come back `NET_VERDICT=accepted`.
+   After the screenshot, Safari opens a separate per-run page on the slirp
+   host. Acceptance requires its load callback in `safari-probe.json`.
+   The callback proves a guest-to-host HTTP response. The screenshot
+   and pinned TX line remain the evidence for the external navigation.
 7. Ring dump for the first 5 minutes shows no hardware-query timeouts.
 
 The usb checks (`ifconfig ue0`) only apply if approach 1 is ever

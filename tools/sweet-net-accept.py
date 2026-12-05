@@ -34,6 +34,9 @@ and nothing else:
                      `flow` row: the driver must log a TCP/UDP web flow
                      (port 80/443) that a screen change cannot fabricate.
 
+Virtio acceptance also requires a mobile Safari load callback from a separate
+controlled page on the slirp host. It measures guest-to-host HTTP.
+
 Exit 0 accepted, 1 refused, 2 usage, 3 unknown.
 
 --mode virtio judges the in-progress virtio-net path (docs/VIRTIO-NET.md):
@@ -389,6 +392,21 @@ def rung_body(outdir, min_lift, min_blocks, require_safari=False):
     return False, 'the page did not draw: ' + detail
 
 
+def rung_page(outdir):
+    try:
+        with open(os.path.join(outdir, 'safari-probe.json'), encoding='utf-8') as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None, 'controlled Safari probe evidence missing or unreadable'
+    if isinstance(record, dict):
+        url = record.get('url')
+        callback = record.get('safari_load_callback')
+        if (isinstance(url, str) and re.fullmatch(r'http://10\.0\.2\.2:[0-9]+/[0-9a-f]{32}', url)
+                and isinstance(callback, bool)):
+            return callback, f'{url} Safari load callback {"received" if callback else "timed out"}'
+    return None, 'invalid controlled Safari probe record'
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Issue #5 network acceptance test.')
     ap.add_argument('outdir', help='directory holding result.json, logs and fb-*.png')
@@ -431,6 +449,11 @@ def main(argv=None):
         verdict, code = 'accepted', 0
     else:
         verdict, code = 'refused', 1
+    if a.mode == 'virtio':
+        page, detail = rung_page(a.outdir)
+        rows.append(('page', (page, detail)))
+        if verdict == 'accepted' and page is not True:
+            verdict, code = ('unknown', 3) if page is None else ('refused', 1)
     result = {'app': a.app, 'verdict': verdict, 'exit': code,
               'rows': [{'rung': n, 'ok': v, 'detail': d} for n, (v, d) in rows]}
     if a.json:

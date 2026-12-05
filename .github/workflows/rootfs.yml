@@ -549,6 +549,7 @@ jobs:
             if [ -f "$f" ]; then sha256sum "$f"; else echo "MISSING: $f"; fi
           done
           mkdir -p qemu-out
+          rm -f qemu-out/safari-probe.json
           # #1: --overlay so the boot writes through a qcow2 overlay:
           # savevm needs qcow2 (a raw disk cannot hold an internal
           # snapshot), and the base image stays pristine for the gate
@@ -674,6 +675,9 @@ jobs:
                 # frame). Give the load 90 s before the evidence shot.
                 sleep 90
                 python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/safari.png || true
+                # Preserve the external-page screenshot before the independent
+                # guest-to-host HTTP load check.
+                python3 tools/sweet-safari-probe.py --mon "$MON" --output qemu-out/safari-probe.json || echo "Safari callback unavailable"
               fi
             fi
             # #1: a probe that could not see the screen is a different
@@ -1415,6 +1419,8 @@ jobs:
         if: always()
         run: |
           mkdir -p stage-logs
+          rm -f stage-logs/safari-probe.json
+          if [ -f qemu-out/safari-probe.json ]; then cp qemu-out/safari-probe.json stage-logs/; fi
           cp qemu-out/fb.png qemu-out/fb.txt qemu-out/regs.txt \
             qemu-out/result.json qemu-out/serial.txt \
             qemu-out/safari.png \
