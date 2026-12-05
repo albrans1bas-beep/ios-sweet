@@ -1,0 +1,240 @@
+diff --git a/bsd/dev/sweet_virtio.c b/bsd/dev/sweet_virtio.c
+index 18384b3..abb6197 100644
+--- a/bsd/dev/sweet_virtio.c
++++ b/bsd/dev/sweet_virtio.c
+@@ -725,8 +725,8 @@ static const struct cdevsw sweet_vio_cdevsw = {
+  * QEMU's virtio-tablet-device / virtio-keyboard-device sit on the same
+  * virtio-mmio strap as the disk. The tablet reports absolute coordinates
+  * (EV_ABS ABS_X/ABS_Y + BTN_TOUCH), the mouse relative ones and the keyboard
+- * Linux key codes; all of it is forwarded to the HID services
+- * (sweet_hid_touch / sweet_hid_key) that backboardd already talks to. Only
++ * Linux key codes. Events go to the touch, consumer-control and keyboard
++ * HID services that backboardd connects to. Only
+  * the event queue (queue 0) is used and it is polled from a kernel thread, so
+  * no interrupt wiring is needed.
+  */
+@@ -742,6 +742,7 @@ static const struct cdevsw sweet_vio_cdevsw = {
+ 
+ #define VIN_CFG_ID_NAME      1
+ #define VIN_CFG_ABS_INFO     4
++#define VIN_CFG_EV_BITS      0x11
+ #define VIN_EV_SYN           0
+ #define VIN_EV_KEY           1
+ #define VIN_EV_REL           2
+@@ -753,6 +754,7 @@ static const struct cdevsw sweet_vio_cdevsw = {
+ #define VIN_REL_Y            1
+ #define VIN_BTN_LEFT         0x110
+ #define VIN_BTN_TOUCH        0x14a
++#define VIN_KEY_A            30
+ #define VIN_KEY_HOME         102
+ #define VIN_KEY_HOMEPAGE     172
+ #define VIN_KEY_POWER        116
+@@ -803,6 +805,8 @@ static struct {
+ } vin;
+ 
+ extern void sweet_hid_key(int key, int down);
++extern void sweet_hid_keyboard_key(uint32_t usage, int down);
++extern void sweet_hid_publish_keyboard(void);
+ extern void sweet_hid_touch(int finger, int down, int x, int y);
+ void sweet_input_start(uintptr_t window_pa, uint32_t window_size);
+ 
+@@ -842,6 +846,18 @@ vin_read_name(vm_offset_t regs, char *name, uint32_t namesize)
+ 	name[n] = 0;
+ }
+ 
++/* Mouse and tablet devices can report EV_KEY for buttons. Look for KEY_A. */
++static bool
++vin_has_keyboard(vm_offset_t regs)
++{
++	volatile uint8_t *cfg = (volatile uint8_t *)(regs + REG_CONFIG);
++	const unsigned int byte = VIN_KEY_A / 8;
++
++	cfg[0] = VIN_CFG_EV_BITS;
++	cfg[1] = VIN_EV_KEY;
++	return cfg[2] > byte && (cfg[8 + byte] & (1u << (VIN_KEY_A % 8))) != 0;
++}
++
+ static void
+ vin_read_abs(vm_offset_t regs)
+ {
+@@ -948,6 +964,27 @@ vin_flush(void)
+ 	vin.moved = false;
+ }
+ 
++/* Linux evdev codes indexed to USB HID Keyboard/Keypad usages. */
++static const uint8_t vin_keyboard_usage[] = {
++	[1] = 0x29,							/* Esc */
++	[2] = 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,	/* 1..0 */
++	[12] = 0x2d, 0x2e, 0x2a, 0x2b,				/* - = Backspace Tab */
++	[16] = 0x14, 0x1a, 0x08, 0x15, 0x17, 0x1c, 0x18, 0x0c, 0x12, 0x13,	/* Q..P */
++	[26] = 0x2f, 0x30, 0x28, 0xe0,				/* [ ] Enter Left Ctrl */
++	[VIN_KEY_A] = 0x04, 0x16, 0x07, 0x09, 0x0a, 0x0b, 0x0d, 0x0e, 0x0f,	/* A..L */
++	[39] = 0x33, 0x34, 0x35, 0xe1, 0x31,			/* ; ' grave Left Shift backslash */
++	[44] = 0x1d, 0x1b, 0x06, 0x19, 0x05, 0x11, 0x10,	/* Z..M */
++	[51] = 0x36, 0x37, 0x38, 0xe5,				/* , . / Right Shift */
++	[56] = 0xe2, 0x2c, 0x39,					/* Left Alt Space Caps Lock */
++	[59] = 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43,	/* F1..F10 */
++	[87] = 0x44, 0x45,						/* F11 F12 */
++	[96] = 0x58, 0xe4,						/* Keypad Enter Right Ctrl */
++	[100] = 0xe6,							/* Right Alt */
++	[103] = 0x52, 0x4b, 0x50, 0x4f, 0x4d, 0x51, 0x4e,	/* Up PgUp Left Right End Down PgDn */
++	[110] = 0x49, 0x4c,						/* Insert Delete */
++	[125] = 0xe3, 0xe7,						/* Left and Right GUI */
++};
++
+ static void
+ vin_event(uint16_t type, uint16_t code, uint32_t value)
+ {
+@@ -982,6 +1019,12 @@ vin_event(uint16_t type, uint16_t code, uint32_t value)
+ 			vin.keys++;
+ 			break;
+ 		default:
++			/* Forward transitions. iOS handles key repeat. */
++			if (value <= 1 && code < sizeof(vin_keyboard_usage) &&
++			    vin_keyboard_usage[code] != 0) {
++				sweet_hid_keyboard_key(vin_keyboard_usage[code], value);
++				vin.keys++;
++			}
+ 			break;
+ 		}
+ 		break;
+@@ -1082,6 +1125,7 @@ sweet_input_start(uintptr_t window_pa, uint32_t window_size)
+ {
+ 	struct vdesc *desc;
+ 	thread_t thread;
++	bool has_keyboard = false;
+ 	uint32_t max;
+ 	ppnum_t pn;
+ 
+@@ -1198,6 +1242,7 @@ sweet_input_start(uintptr_t window_pa, uint32_t window_size)
+ 		vin_wr(regs, REG_STATUS, VST_ACKNOWLEDGE | VST_DRIVER | VST_FEATURES_OK |
+ 		    VST_DRIVER_OK);
+ 		t->ready = true;
++		has_keyboard |= vin_has_keyboard(regs);
+ 
+ 		printf("SWEET INPUT: virtio-input \"%s\" at transport %d (%#x), "
+ 		    "queue %u, abs %d..%d x %d..%d\n", t->name, t->slot,
+@@ -1214,6 +1259,9 @@ sweet_input_start(uintptr_t window_pa, uint32_t window_size)
+ 
+ 	if (kernel_thread_start(vin_thread, NULL, &thread) == KERN_SUCCESS) {
+ 		thread_deallocate(thread);
++		if (has_keyboard) {
++			sweet_hid_publish_keyboard();
++		}
+ 	} else {
+ 		printf("SWEET INPUT: kernel_thread_start failed\n");
+ 	}
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index 27bc49d..dc1dc02 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -7,19 +7,22 @@
+  * compiled here from IOHIDFamily-1915.140.3, the version the iOS 16.7
+  * userland ships) and reads serialized IOHIDEvents from the user client's
+  * shared queue. This file has the minimal IOHIDEventService base class and
+- * two services:
++ * three services:
+  *
+  *   SweetHIDButtons  consumer-control keys (power, volume, home)
+  *   SweetHIDTouch    the built-in touch screen (digitizer collections)
++ *   SweetHIDKeyboard virtio keyboard (standard keyboard usages)
+  *
+  * Hardware drivers feed them through the C entry points sweet_hid_key()
+- * and sweet_hid_touch(). Boot-arg sweethidtest=N (seconds) presses Home
++ * and sweet_hid_touch(), plus sweet_hid_keyboard_key() for virtio.
++ * Boot-arg sweethidtest=N (seconds) presses Home
+  * every N seconds, to test the event path without input hardware.
+  */
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOTimerEventSource.h>
+ #include <libkern/c++/OSArray.h>
++#include <os/atomic_private.h>
+ #include <pexpert/pexpert.h>
+ 
+ #include "IOHIDEventService.h"
+@@ -375,6 +378,20 @@ private:
+ };
+ OSDefineMetaClassAndStructors(SweetHIDTouch, IOHIDEventService);
+ 
++class SweetHIDKeyboard : public IOHIDEventService {
++	OSDeclareDefaultStructors(SweetHIDKeyboard);
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	void key(UInt32 usage, bool down);
++protected:
++	virtual UInt32 getPrimaryUsagePage() APPLE_KEXT_OVERRIDE { return kHIDPage_GenericDesktop; }
++	virtual UInt32 getPrimaryUsage() APPLE_KEXT_OVERRIDE { return kHIDUsage_GD_Keyboard; }
++	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 3; }
++	virtual OSString *getTransport() APPLE_KEXT_OVERRIDE { return OSString::withCString("Virtio"); }
++};
++OSDefineMetaClassAndStructors(SweetHIDKeyboard, IOHIDEventService);
++
++static SweetHIDKeyboard *gSweetKeyboard;
+ static SweetHIDButtons *gSweetButtons;
+ static SweetHIDTouch *gSweetTouch;
+ 
+@@ -538,6 +555,46 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 	collection->release();
+ }
+ 
++bool
++SweetHIDKeyboard::start(IOService *provider)
++{
++	if (!IOHIDEventService::start(provider)) {
++		return false;
++	}
++	setProperty(kIOHIDBuiltInKey, kOSBooleanFalse);
++	os_atomic_store(&gSweetKeyboard, this, release);
++	registerService();
++	IOLog("SWEET HID: virtio keyboard registered\n");
++	return true;
++}
++
++void
++SweetHIDKeyboard::key(UInt32 usage, bool down)
++{
++	IOHIDEvent *event = IOHIDEvent::keyboardEvent(mach_absolute_time(),
++	    kHIDPage_KeyboardOrKeypad, usage, down);
++	if (event) {
++		dispatchEvent(event);
++		event->release();
++	}
++}
++
++extern "C" void
++sweet_hid_publish_keyboard(void)
++{
++	IOService::publishResource("SweetVirtioKeyboard");
++}
++
++extern "C" void
++sweet_hid_keyboard_key(uint32_t usage, int down)
++{
++	SweetHIDKeyboard *keyboard = os_atomic_load(&gSweetKeyboard, acquire);
++
++	if (keyboard) {
++		keyboard->key(usage, down != 0);
++	}
++}
++
+ /* key: 0 power (side button), 1 volume up, 2 volume down, 3 home */
+ extern "C" void
+ sweet_hid_key(int key, int down)
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 92f3e26..8dbd6f2 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -78,6 +78,12 @@ const char * gIOKernelConfigTables =
+     "     'IOMatchCategory' = SweetHIDTouch;"
+     "   },"
+     "   {"
++    "     'IOClass'         = SweetHIDKeyboard;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = SweetHIDKeyboard;"
++    "     'IOResourceMatch' = SweetVirtioKeyboard;"
++    "   },"
++    "   {"
+     "     'IOClass'         = SweetBattery;"
+     "     'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = SweetBattery;"

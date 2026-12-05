@@ -1,5 +1,18 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-05 - virtio keyboard path for Safari (#114)
+
+Patch 0100 forwards virtio keyboard presses and releases through a dedicated
+HID keyboard service. The service matches only after a bound virtio-input
+device advertises the A key. Home, power and volume still use the consumer
+controls service.
+
+The offline guest handler check passed for `example.com` plus Return,
+shifted punctuation, hardware buttons and touch. The host key suite passed
+53 checks. All three patched XNU files compiled to ARM64 objects using the
+build tree from Actions run 47510446182. A full kernel link and booted Safari
+navigation are pending.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
