@@ -358,6 +358,13 @@ def main():
     check('panic metric: a booted ring makes an incomplete fb decode measured zero',
           rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
           f'rc={rc} metrics={metrics}')
+    tmp = tempfile.mkdtemp()
+    rc, out, metrics = metric_run(
+        tmp, 'blank_screen',
+        b'SWEET VIO TEST: level 1: 20 checks, 0 failures\nexec SpringBoard\n')
+    check('panic metric: a blank frame with a booted ring is measured zero too',
+          rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
+          f'rc={rc} metrics={metrics}')
     for status, ring, why in (
             ('incomplete_decode',
              b'SWEET VIO TEST: level 1: 20 checks, 1 failures\nexec SpringBoard\n',
