@@ -42,10 +42,15 @@
  static SweetHIDTouch *gSweetTouch;
  
  bool
-@@ -409,6 +430,36 @@
- 	}
- }
- 
+@@ -404,6 +425,37 @@
+ 	if (event) {
+ 		IOLog("SWEET HID: key 0x%x %s (%u clients)\n", (unsigned)usage, down ? "down" : "up",
+ 		    _clients ? _clients->getCount() : 0);
++		dispatchEvent(event);
++		event->release();
++	}
++}
++
 +bool
 +SweetHIDKeyboard::start(IOService *provider)
 +{
@@ -72,14 +77,10 @@
 +			    (unsigned)usage, down ? "down" : "up",
 +			    _clients ? _clients->getCount() : 0);
 +		}
-+		dispatchEvent(event);
-+		event->release();
-+	}
-+}
- 
- void
- SweetHIDButtons::testFired(OSObject *owner, IOTimerEventSource *sender)
-@@ -554,6 +605,15 @@
+ 		dispatchEvent(event);
+ 		event->release();
+ 	}
+@@ -553,6 +605,15 @@
  }
  
  extern "C" void

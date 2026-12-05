@@ -107,6 +107,12 @@ def main():
           and '--type "example.com"' in wf
           and 'sweet-keys.py --mon "$MON" --outdir qemu-out ret' in wf)
 
+    xnu = open(os.path.join(ROOT, '.github/workflows/xnu.yml'),
+               encoding='utf-8').read()
+    check('the xnu build verifies the keyboard, vnet and fbdbg markers',
+          'SweetHIDKeyboard' in xnu and 'SWEET VNET:' in xnu
+          and 'sweet_fbdbg' in xnu)
+
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1

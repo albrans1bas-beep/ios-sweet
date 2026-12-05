@@ -361,7 +361,7 @@ jobs:
         run: python3 tools/test_sweet_watchdog.py
       - name: Metric gate tests (8 checks, issue #8 safety rule, no guest)
         run: python3 tools/test_sweet_metric_gate.py
-      - name: Boot-to-home derivation tests (29 checks, fake fb PNGs, no guest)
+      - name: Boot-to-home derivation tests (30 checks, fake fb PNGs, no guest)
         run: python3 tools/test_sweet_boot_to_home.py
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
@@ -403,7 +403,7 @@ jobs:
         run: python3 tools/test_sweet_qemu.py
       - name: Virtio-net flag tests (18 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_qemu_net_virtio.py
-      - name: Virtio keyboard tests (13 checks, patch text, no guest)
+      - name: Virtio keyboard tests (14 checks, patch text, no guest)
         run: python3 tools/test_sweet_virtio_keyboard.py
       - name: Network acceptance tool tests (37 checks, fake logs/PNGs, no guest)
         run: python3 tools/test_sweet_net_accept.py
