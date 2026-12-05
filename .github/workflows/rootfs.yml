@@ -623,7 +623,7 @@ jobs:
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
                 --deadline "$WAIT_DEADLINE" \
-                --start $(( ${{ inputs.secs }} * 35 / 100 )) \
+                --start $(( ${{ inputs.secs }} * 25 / 100 )) \
                 --poll 120 --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
               WAIT_RC=$?

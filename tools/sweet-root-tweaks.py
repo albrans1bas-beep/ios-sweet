@@ -661,7 +661,14 @@ def main():
     merge_pref(root, 'com.apple.springboard', {
         'BKNoWatchdogs': True,
         'FBLaunchWatchdogExceptions': {'com.apple.purplebuddy': 100.0},
-        'MCForceShowCloudConfigurationUI': False})
+        'MCForceShowCloudConfigurationUI': False,
+        # Keep the panel awake: with the display asleep, every CI probe
+        # read a black frame and the home band was never seen (runs
+        # 47550520851, 47559717457, 47571865665). The side-button event is
+        # delivered but does not wake this guest, so prevent the lock.
+        # The simulator uses the same key.
+        'SBDeviceLockBlocked': True,
+        'SBAutoLockTime': 0})
     merge_pref(root, 'com.apple.purplebuddy', {
         'SetupDone': True, 'SetupFinishedAllSteps': True, 'SetupVersion': 11,
         'daemonizeNeedsToRun': False})
