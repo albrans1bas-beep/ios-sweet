@@ -438,9 +438,12 @@ def parse_pin_hosts(values):
                   f'one IP, got {value!r}', file=sys.stderr)
             sys.exit(1)
         for ip in ip_list:
+            raw = ip
             try:
-                ipaddress.ip_address(ip)
+                ipaddress.ip_address(raw)
             except ValueError:
+                raw = None
+            if raw is None or '%' in raw or any(ord(ch) > 127 for ch in raw):
                 print(f'error: --pin-host {host} has an invalid IP: {ip!r}',
                       file=sys.stderr)
                 sys.exit(1)

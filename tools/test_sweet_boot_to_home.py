@@ -358,6 +358,21 @@ def main():
     check('panic metric: a booted ring makes an incomplete fb decode measured zero',
           rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
           f'rc={rc} metrics={metrics}')
+    for status, ring, why in (
+            ('incomplete_decode',
+             b'SWEET VIO TEST: level 1: 20 checks, 1 failures\nexec SpringBoard\n',
+             'failed self-test'),
+            ('watchdog_hung',
+             b'SWEET VIO TEST: level 1: 20 checks, 0 failures\nexec SpringBoard\n',
+             'hung launcher'),
+            ('incomplete_decode',
+             b'SWEET VIO TEST: level 1\nexec SpringBoard\n',
+             'truncated self-test')):
+        tmp = tempfile.mkdtemp()
+        rc, out, metrics = metric_run(tmp, status, ring)
+        check(f'panic metric: {why} does not become a measured zero (#128)',
+              rc == 0 and 'panic_count' not in metrics,
+              f'rc={rc} metrics={metrics}')
     tmp = tempfile.mkdtemp()
     os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
     with open(os.path.join(tmp, 'qemu-out/result.json'), 'w') as f:

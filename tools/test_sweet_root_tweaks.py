@@ -751,6 +751,17 @@ def main():
     check('parse-pin-host accepts a 63-character label (#118)',
           mod.parse_pin_hosts(['a' * 63 + '.test=192.0.2.1'])
           == [('a' * 63 + '.test', ['192.0.2.1'])])
+    for value in ('example.test=fe80::1%eth0',
+                  'example.test=fe80::1%r\u00e9seau'):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                mod.parse_pin_hosts([value])
+                code = None
+            except SystemExit as e:
+                code = e.code
+        check(f'parse-pin-host rejects the scoped IP {value[-12:]!r} (#127)',
+              code == 1, err.getvalue().strip())
 
     # vnet-up: binary + plist + cache entry, idempotent, two loud failures.
     root = fresh_root(mod)
