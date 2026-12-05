@@ -32,7 +32,7 @@ index a62416c..d096ad1 100644
  
  
  	if (!fConsolePaused) {
-@@ -390,12 +409,24 @@ AppleCLCD::present(const uint8_t *rec)
+@@ -390,12 +409,26 @@ AppleCLCD::present(const uint8_t *rec)
  		    s->memory == NULL || last > s->memory->getLength()) {
  			src = 0;
  		}
@@ -43,16 +43,19 @@ index a62416c..d096ad1 100644
 +			    s->elementWidth, s->elementHeight, s->memory, last, w, h, dx, dy);
 +		}
  		if (src != 0 && bpe == 4) {
++			uint64_t src0 = src + s->offset +
++			    (uint64_t)sy * s->bytesPerRow + (uint64_t)sx * 4;
  			for (int32_t y = 0; y < h; y++) {
  				memcpy((void *)(fPixels + (uint64_t)(dy + y) * fRowBytes + (uint64_t)dx * 4),
- 				    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),
+-				    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),
++				    (const void *)(src0 + (uint64_t)y * s->bytesPerRow),
  				    (size_t)w * 4);
  			}
 +			if (dbg && dbg_logs < 40) {
 +				dbg_logs++;
-+				IOLog("SWEET FBDBG: copy dst 0x%llx src 0x%llx %dx%d\n",
++				IOLog("SWEET FBDBG: copy dst 0x%llx src0 0x%llx off %d src %d,%d %dx%d\n",
 +				    (unsigned long long)(fPixels + (uint64_t)dy * fRowBytes + (uint64_t)dx * 4),
-+				    (unsigned long long)src, w, h);
++				    (unsigned long long)src0, s->offset, sx, sy, w, h);
 +			}
  		}
  		s->release();

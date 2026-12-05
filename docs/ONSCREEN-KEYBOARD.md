@@ -19,7 +19,7 @@ keyboard.
   half worked, but the guest half did not: the virtio-input driver in
   patch 0082/0092 forwarded only Home, power and volume to
   `sweet_hid_key`, so `sweet-keys.py --type` reached QEMU and was dropped
-  in `vin_event`. Patch 0099 adds `SweetHIDKeyboard` (a keyboard-primary
+  in `vin_event`. Patch 0100 adds `SweetHIDKeyboard` (a keyboard-primary
   IOHIDEventService, product 3) and maps the Linux key codes QEMU's
   virtio keyboard delivers to USB HID page-0x07 usages, with press and
   release. Home (Linux 102) stays the iOS Home button. Still unproven in

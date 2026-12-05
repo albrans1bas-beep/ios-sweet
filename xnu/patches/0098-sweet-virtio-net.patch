@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,971 @@
+@@ -0,0 +1,999 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -183,6 +183,7 @@ index 0000000..10da6a6
 +	uint32_t tx_drops;
 +	uint32_t rx_errors;
 +	uint32_t tx_errors;
++	uint32_t tx_flows;                  /* TCP/UDP frames logged (first few) */
 +
 +	uint8_t mac[ETHER_ADDR_LEN];
 +	bool ready;
@@ -448,6 +449,33 @@ index 0000000..10da6a6
 +		    (unsigned)len,
 +		    (unsigned)(buf[VNET_HDR_LEN + 12] << 8 |
 +		    buf[VNET_HDR_LEN + 13]));
++	}
++	/*
++	 * Direct evidence for the acceptance tool (#108): a TCP segment or
++	 * UDP datagram leaving for a web port is a fetch starting, not a
++	 * screen that happened to get brighter. Log the first four flows.
++	 * UDP matters because Safari may negotiate HTTP/3 (QUIC) at 443.
++	 */
++	if (vn.tx_flows < 4 && len >= VNET_HDR_LEN + 14 + 20 + 4) {
++		const uint8_t *f = buf + VNET_HDR_LEN;
++		uint32_t ihl = (uint32_t)(f[14] & 0x0f) * 4;
++
++		if (f[12] == 0x08 && f[13] == 0x00 &&
++		    (f[23] == 6 || f[23] == 17) &&
++		    ihl >= 20 && len >= VNET_HDR_LEN + 14 + ihl + 4) {
++			const uint8_t *t = f + 14 + ihl;
++			unsigned dport = (unsigned)(t[2] << 8 | t[3]);
++			unsigned sport = (unsigned)(t[0] << 8 | t[1]);
++
++			if (dport == 80 || dport == 443) {
++				printf("SWEET VNET: TX flow %s %u.%u.%u.%u:%u -> "
++				    "%u.%u.%u.%u:%u\n",
++				    f[23] == 6 ? "tcp" : "udp",
++				    f[26], f[27], f[28], f[29], sport,
++				    f[30], f[31], f[32], f[33], dport);
++				vn.tx_flows++;
++			}
++		}
 +	}
 +	lck_mtx_unlock(&vnet_lock);
 +

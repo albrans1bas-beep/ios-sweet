@@ -27,6 +27,12 @@ and nothing else:
 3. The body drew     at least two framebuffer frames and the later one is lit,
                      in the coarse block grid, well above the earlier blank one:
                      the blank page -> drawn page change #5 asks to see.
+                     For --mode virtio the later frame is `safari.png`, the
+                     screenshot taken after the URL drive, not an arbitrary
+                     late fb-*.png - otherwise Settings or the home screen
+                     could pass as the page (#108). --mode virtio also adds a
+                     `flow` row: the driver must log a TCP/UDP web flow
+                     (port 80/443) that a screen change cannot fabricate.
 
 Exit 0 accepted, 1 refused, 2 usage, 3 unknown.
 
@@ -65,6 +71,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEBKIT_RE = 'exec com.apple.WebKit.Networking'
 VNET_RE = 'SWEET VNET:'
+FLOW_RE = 'SWEET VNET: TX flow'
 # The readiness contract (#97): the driver prints this only at the end of
 # sweet_vnet_start(), after the thread starts. Every other SWEET VNET: line
 # is probe or failure - "no virtio-mmio transport", "ifnet_attach failed",
@@ -257,6 +264,33 @@ def rung_webkit(outdir):
     return False, 'none of %s contains %r' % (', '.join(seen), WEBKIT_RE)
 
 
+def rung_flow(outdir):
+    """A web flow left the guest: the fetch is real, not a brighter frame.
+
+    The driver logs `SWEET VNET: TX flow tcp|udp ... -> ...:80|443` for the
+    first few web transactions (#108). A Settings screen change cannot make
+    this line, and a DNS query (UDP 53) does not count. Missing logs are
+    unknown; logs without a flow are refused.
+    """
+    seen = []
+    for name in LOG_NAMES:
+        path = os.path.join(outdir, name)
+        if not os.path.isfile(path):
+            continue
+        seen.append(name)
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if FLOW_RE in line:
+                        return True, '%s: %s' % (name, line.strip()[:160])
+        except OSError:
+            continue
+    if not seen:
+        return None, 'no captured logs (%s) - cannot tell' % ', '.join(LOG_NAMES)
+    return False, 'no %r line in %s - no web fetch was observed' % (
+        FLOW_RE, ', '.join(seen))
+
+
 def frame_seconds(path):
     """Seconds named in an fb-<n>s.png file, for chronological order.
 
@@ -269,27 +303,42 @@ def frame_seconds(path):
     return int(m.group(1)) if m else float('inf')
 
 
-def rung_body(outdir, min_lift, min_blocks):
+def rung_body(outdir, min_lift, min_blocks, require_safari=False):
     shot = load_shot()
     if shot is None:
         return None, ('tools/sweet-shot.py will not load - no agreed definition of "lit" '
                       'to measure the frame with')
     frames = sorted(glob.glob(os.path.join(outdir, 'fb-*.png')),
                     key=lambda p: (frame_seconds(p), p))
-    if len(frames) < 2:
-        return None, 'only %d framebuffer frame(s) - blank->drawn is not measurable' % len(frames)
-    first = read_png(frames[0])
-    last = read_png(frames[-1])
+    safari = os.path.join(outdir, 'safari.png')
+    if require_safari:
+        # The virtio drive takes this screenshot after tapping Safari, typing
+        # the URL and pressing Return. Comparing it to an early black frame
+        # is the page-load evidence; comparing two arbitrary fb-*.png frames
+        # could pass on Settings or the home screen (#108).
+        if not frames:
+            return None, ('no fb-*.png frame before the Safari drive - '
+                          'blank->drawn is not measurable')
+        if not os.path.isfile(safari):
+            return None, ('no safari.png after the URL drive - cannot tell '
+                          'whether the page drew')
+        first_path, last_path = frames[0], safari
+    else:
+        if len(frames) < 2:
+            return None, 'only %d framebuffer frame(s) - blank->drawn is not measurable' % len(frames)
+        first_path, last_path = frames[0], frames[-1]
+    first = read_png(first_path)
+    last = read_png(last_path)
     if first is None or last is None:
         return None, 'could not decode %s' % (
-            os.path.basename(frames[0] if first is None else frames[-1]))
+            os.path.basename(first_path if first is None else last_path))
     ga, gb = grid(*first), grid(*last)   # (w, h, buf, stride)
     moved = sum(1 for x, y in zip(ga, gb) if abs(x - y) >= 18)
     la = 100.0 * shot.lit_fraction(first[2])
     lb = 100.0 * shot.lit_fraction(last[2])
     detail = ('%s lit=%.1f%% -> %s lit=%.1f%% lift=%+.1f blocks_moved=%d'
-              % (os.path.basename(frames[0]), la, os.path.basename(frames[-1]), lb,
-                 lb - la, moved))
+              % (os.path.basename(first_path), la,
+                 os.path.basename(last_path), lb, lb - la, moved))
     if (lb - la) >= min_lift and moved >= min_blocks:
         return True, detail
     return False, 'the page did not draw: ' + detail
@@ -322,8 +371,11 @@ def main(argv=None):
 
     first_rung = 'vnet' if a.mode == 'virtio' else 'nic'
     rows = [(first_rung, rung_nic(a.outdir, a.mode)),
-            ('webkit', rung_webkit(a.outdir)),
-            ('body', rung_body(a.outdir, a.min_lift, a.min_blocks))]
+            ('webkit', rung_webkit(a.outdir))]
+    if a.mode == 'virtio':
+        rows.append(('flow', rung_flow(a.outdir)))
+    rows.append(('body', rung_body(a.outdir, a.min_lift, a.min_blocks,
+                                   require_safari=(a.mode == 'virtio'))))
     if any(v is None for _n, (v, _d) in rows):
         verdict, code = 'unknown', 3
     elif all(v for _n, (v, _d) in rows):

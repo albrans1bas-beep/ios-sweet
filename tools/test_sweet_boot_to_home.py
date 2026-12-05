@@ -330,6 +330,17 @@ def main():
     check('Safari screen is staged with the run logs',
           text.count('qemu-out/safari.png') >= 2,
           f'count={text.count("qemu-out/safari.png")}')
+    check('a virtio smoke shorter than the UI gate fails loudly (#105)',
+          "inputs.net == 'virtio'" in text
+          and 'fromJSON(inputs.secs) < 2400' in text
+          and 'needs secs >= 2400' in text)
+    check('the network tool inventory lists guest-absolute symlinks (#100)',
+          '-L "/mnt/iosroot/$p"' in text
+          and 'symlink target:' in text)
+    check('the panic metric counts a ring panic and leaves uncertain runs unmeasured (#107)',
+          "panic_seen = bool(re.search(rb'panic\\(cpu |SWEET EARLY PANIC:', log))" in text
+          and "status == 'panic' or panic_seen" in text
+          and "status == 'no_panic_observed'" in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

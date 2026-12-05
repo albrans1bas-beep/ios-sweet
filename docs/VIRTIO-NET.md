@@ -117,11 +117,15 @@ What exists on the host/rootfs side today:
   The helper is built by `xnu.yml` from `tools/sweet-vnet-up.c` and
   published to `kernel-latest`; `net=virtio` fails loudly if it is
   not there, instead of staging a half-configured image.
-- `tools/sweet-net-accept.py --mode virtio`: the first acceptance rung
-  is the driver's `SWEET VNET: vnet0 up` readiness line in the captured
-  ring/log, not `result.json`'s network value. Probe and failure lines
-  with the same prefix do not count (#97). Rungs 2 (WebKit.Networking
-  exec) and 3 (blank → drawn frame) are unchanged.
+- `tools/sweet-net-accept.py --mode virtio`: rung 1 is the driver's
+  `SWEET VNET: vnet0 up` readiness line in the captured ring/log, not
+  `result.json`'s network value; probe and failure lines with the same
+  prefix do not count (#97). Rung 2 is the WebKit.Networking exec, rung
+  3 is a web flow (`SWEET VNET: TX flow tcp|udp ...:80|443`), and rung 4
+  compares an early framebuffer frame to `safari.png`, the screenshot
+  taken after the URL drive. A Settings screen that happens to get
+  brighter can neither produce the flow line nor the post-drive
+  screenshot (#108).
 
 None of those is proof. The missing pieces are the driver binding the
 mmio transport, a configured address on `vnet0`, and a real fetch.

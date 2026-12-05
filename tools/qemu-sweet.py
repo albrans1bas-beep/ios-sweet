@@ -1020,15 +1020,14 @@ def main():
                 break
         if next_snap is not None and time.time() - t0 >= next_snap:
             buf = f'{out}/fb-snap.raw'
-            # Dump the kernel log ring with every snapshot: a run that is killed
-            # (server restart, crash) then still leaves a readable boot log.
-            # Read far enough for the widest row fb_stride() can return
-            # (FB_STRIDE_MAX = FB_W*8: the guest aligns rows to 256 bytes,
-            # 4500 -> 4608 for a 1125 panel), then decode with the bpr the
-            # guest last reported (#69).
+            # Dump exactly the boot framebuffer: FB_STRIDE * FB_H. The
+            # decoder uses the panel stride now, so the old FB_STRIDE_MAX
+            # window (twice the panel, issue #113) only added I/O.
             ring_tag = f'-{int(next_snap):03d}s'
 
-            saves = [(FB_BASE, FB_STRIDE_MAX * FB_H, buf)]
+            saves = [(FB_BASE, FB_STRIDE * FB_H, buf)]
+            # The kernel log ring rides in the same stop, so a run that is
+            # killed still leaves a readable boot log at each snapshot.
             saves += [(va + phys_base - virt_base, size,
                        f'{out}/{name}{ring_tag}.bin')
                       for name, va, size in dumps]
@@ -1047,7 +1046,7 @@ def main():
     result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
     if p.poll() is None:
 
-        saves = [(FB_BASE, FB_STRIDE_MAX * FB_H, f'{out}/fb.raw')]
+        saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
         saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
                   for name, va, size in dumps]
         _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)

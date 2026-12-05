@@ -197,6 +197,29 @@ def main():
             qs.FB_W, qs.FB_H, qs.FB_STRIDE = old_w, old_h, old_stride
             qs.FB_STRIDE_MAX = old_stride_max
 
+        # 10. Issue #113: the pmemsaves must ask for the panel, not the old
+        # double-size window. The decoder always uses the panel stride now,
+        # so FB_STRIDE_MAX * FB_H read 10.9 MB past the panel on every frame.
+        src = open(qs.__file__, encoding='utf-8').read()
+        check('both pmemsaves request FB_STRIDE * FB_H, not FB_STRIDE_MAX (#113)',
+              src.count('(FB_BASE, FB_STRIDE * FB_H,') == 2
+              and 'FB_STRIDE_MAX * FB_H' not in src,
+              f'panel_saves={src.count("(FB_BASE, FB_STRIDE * FB_H,")}')
+
+        # 11. Issue #111: the copy trace must report the first byte the
+        # memcpy reads, not the surface base, when offset/sx/sy are nonzero.
+        fbdbg_path = os.path.join(os.path.dirname(os.path.abspath(
+            qs.__file__)), '..', 'xnu', 'patches', '0099-sweet-fbdbg.patch')
+        fbdbg = open(fbdbg_path, encoding='utf-8').read()
+        fbdbg_live = '\n'.join(ln for ln in fbdbg.splitlines()
+                               if not ln.startswith('-'))
+        check('the copy trace and the memcpy share the first-row pointer (#111)',
+              'uint64_t src0 = src + s->offset +' in fbdbg_live
+              and '(const void *)(src0 + (uint64_t)y * s->bytesPerRow)' in fbdbg_live
+              and 'src0 0x%llx' in fbdbg_live
+              and '(const void *)(src + s->offset + (uint64_t)(sy + y)'
+              not in fbdbg_live)
+
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')
     return 0 if passed == len(results) else 1

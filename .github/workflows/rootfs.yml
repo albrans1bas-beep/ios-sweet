@@ -72,6 +72,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Issue #105: the Safari drive and the network acceptance live in the
+      # full-length UI gate (secs >= 2400). A shorter virtio smoke would build
+      # the whole image, skip the drive, and then fail acceptance for a reason
+      # that is not networking - fail before the 40-minute build instead.
+      - name: Require a full-length virtio smoke
+        if: inputs.net == 'virtio' && fromJSON(inputs.secs) < 2400
+        run: |
+          echo "::error::net=virtio needs secs >= 2400: the Safari drive and the web-flow acceptance run in the full-length UI gate (issue #105); re-dispatch with secs=2400 or more"
+          exit 1
+
       - name: Free root disk
         run: |
           df -h /
@@ -230,10 +240,19 @@ jobs:
           # absent; list the candidates here (report-only) before the
           # tweak step decides how to address vnet0.
           echo '--- network tools in the staged rootfs (issue #5) ---'
+          # -L as well as -e: an iOS tool is often a symlink to a
+          # guest-absolute path (/usr/libexec/...), which -e resolves
+          # against the runner and misses (#100). Print the entry and its
+          # target; do not claim the target exists inside the guest.
           for p in sbin/ifconfig usr/sbin/ifconfig bin/ifconfig \
                    usr/bin/ifconfig sbin/route usr/sbin/route \
                    usr/sbin/ipconfig usr/libexec/ipconfig sbin/ipconfig; do
-            if [ -e "/mnt/iosroot/$p" ]; then ls -l "/mnt/iosroot/$p"; fi
+            if [ -e "/mnt/iosroot/$p" ] || [ -L "/mnt/iosroot/$p" ]; then
+              ls -l "/mnt/iosroot/$p"
+              if [ -L "/mnt/iosroot/$p" ]; then
+                echo "  symlink target: $(readlink "/mnt/iosroot/$p")"
+              fi
+            fi
           done
           # W8 rung 2, item 4: install the bridge helper when xnu.yml
           # published one; without it the image simply has no bridge and
@@ -963,14 +982,32 @@ jobs:
           else:
               if snaps:
                   print('boot_to_home not measured: no snapshot in the 20-45% home band')
-          # panic_count / hfs_errors from the run's own outputs.
-          try:
-              result = json.load(open('qemu-out/result.json'))
-              put('panic_count', 1 if result.get('status') == 'panic' else 0, '')
-          except Exception:
-              pass
+          # panic_count / hfs_errors from the run's own outputs. A panic
+          # is a panic in either source: the launcher's decoded fb text
+          # can miss one (result status incomplete_decode) while the ring
+          # records it, and a false zero passed the gate in run
+          # 47404355222 (#107). If neither source can establish a clean
+          # run, leave the metric out - the gate fails a missing safety
+          # metric instead of reading it as zero (issue #8).
+          log = b''
           try:
               log = open('sweetlog.txt', 'rb').read()
+          except Exception:
+              pass
+          panic_seen = bool(re.search(rb'panic\(cpu |SWEET EARLY PANIC:', log))
+          try:
+              result = json.load(open('qemu-out/result.json'))
+          except Exception:
+              result = {}
+          status = result.get('status')
+          if status == 'panic' or panic_seen:
+              put('panic_count', 1, '')
+          elif status == 'no_panic_observed':
+              put('panic_count', 0, '')
+          else:
+              print('panic_count not measured: status=%r, no explicit '
+                    'panic in the ring' % (status,))
+          try:
               put('hfs_errors', len(re.findall(rb'hfs_swap_BTNode|BlockMarkFreeInternal', log)), '')
           except Exception:
               pass

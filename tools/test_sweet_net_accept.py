@@ -88,9 +88,14 @@ VNET_READY_LINE = ('SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via '
                    '10.0.2.2, dns 10.0.2.3')
 
 
+VNET_FLOW_LINE = ('SWEET VNET: TX flow tcp 10.0.2.15:49152 -> '
+                  '172.66.147.243:443\n')
+
+
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
                 frames=(blank, blank), filt=0, vnet=False,
-                vnet_line=VNET_READY_LINE, names=None):
+                vnet_line=VNET_READY_LINE, names=None, flow=True,
+                safari=True):
     out = os.path.join(tmp, 'stage-logs')
     os.makedirs(out, exist_ok=True)
     if record:
@@ -99,9 +104,12 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
             json.dump({'status': 'no_panic_observed', 'network': network}, f)
     if logs is None:
         logs = ['boot\n', 'exec com.apple.WebKit.Networking\n']
-        if vnet:
+        if vnet and vnet_line:
             logs.append(vnet_line + '\n')
     if logs is not False:
+        logs = list(logs)
+        if vnet and flow:
+            logs.append(VNET_FLOW_LINE)
         with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
                   newline='\n') as f:
             f.writelines(logs)
@@ -110,6 +118,9 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
             continue
         name = names[i] if names else 'fb-%03ds.png' % (60 * (i + 1))
         write_png(os.path.join(out, name), PANEL_W, PANEL_H, fn, filt=filt)
+    if vnet and safari and frames:
+        write_png(os.path.join(out, 'safari.png'), PANEL_W, PANEL_H,
+                  frames[-1], filt=filt)
     return out
 
 
@@ -231,7 +242,8 @@ def main():
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
-        out = make_outdir(tmp, network='virtio-net')
+        out = make_outdir(tmp, network='virtio-net', vnet=True,
+                          vnet_line=None, frames=(blank, drawn))
         rc, so, se = run(out, '--mode', 'virtio')
         check('virtio mode with no SWEET VNET line -> refused, rung named',
               rc == 1 and verdict_of(so) == 'refused'
@@ -251,7 +263,8 @@ def main():
                   'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
-        out = make_outdir(tmp, network='virtio-net', frames=(blank, drawn),
+        out = make_outdir(tmp, network='virtio-net', vnet=True, vnet_line=None,
+                          frames=(blank, drawn),
                           logs=['boot\n', 'exec com.apple.WebKit.Networking\n',
                                 'SWEET VNET: sweetnet=1, probing virtio-mmio\n',
                                 'SWEET VNET: virtio-net at transport 0 (0x0)\n',
@@ -270,11 +283,11 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, network='virtio-net', vnet=True,
-                          frames=(drawn,))
+                          frames=(drawn,), safari=False)
         rc, so, se = run(out, '--mode', 'virtio')
-        check('virtio mode still needs two frames: one frame -> unknown',
+        check('virtio mode with no safari.png -> unknown, not a drawn page',
               rc == 3 and verdict_of(so) == 'unknown'
-              and 'not measurable' in so,
+              and 'safari.png' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -295,8 +308,42 @@ def main():
             pass
         check('virtio --json names the first rung vnet and keeps the others',
               doc is not None
-              and [r['rung'] for r in doc['rows']] == ['vnet', 'webkit', 'body'],
+              and [r['rung'] for r in doc['rows']]
+              == ['vnet', 'webkit', 'flow', 'body'],
               'rows=%s' % (doc and [r['rung'] for r in doc['rows']]))
+
+    # --- #108: a screen change alone is not a page load --------------------
+    def unrelated_ui(x, y):
+        # Settings-like: a bright lower-left panel, dark elsewhere.
+        return ((225, 225, 225) if y > PANEL_H // 4 and x < PANEL_W * 3 // 4
+                else (24, 24, 24))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True, flow=False,
+                          frames=(blank, unrelated_ui))
+        rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
+        check('#108: a bright unrelated screen without a web flow is refused',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'no web fetch' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True, flow=True,
+                          safari=False, frames=(blank, unrelated_ui))
+        rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
+        check('#108: a bright unrelated screen without safari.png is not accepted',
+              rc == 3 and verdict_of(so) == 'unknown'
+              and 'safari.png' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True, flow=True,
+                          frames=(unrelated_ui, unrelated_ui))
+        rc, so, se = run(out, '--mode', 'virtio')
+        check('#108: an unchanged unrelated screen does not count as a page',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'did not draw' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:
         out = make_outdir(tmp, network='none')

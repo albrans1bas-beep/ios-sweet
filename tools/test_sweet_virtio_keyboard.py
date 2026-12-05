@@ -17,7 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-PATCH = os.path.join(ROOT, 'xnu/patches/0099-sweet-virtio-keyboard-hid.patch')
+PATCH = os.path.join(ROOT, 'xnu/patches/0100-sweet-virtio-keyboard-hid.patch')
 QEMU = os.path.join(HERE, 'qemu-sweet.py')
 WORKFLOW = os.path.join(ROOT, '.github/workflows/rootfs.yml')
 KEYS = os.path.join(HERE, 'sweet-keys.py')
