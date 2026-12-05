@@ -619,6 +619,7 @@ def main():
     if len(args) != 1 or not os.path.isdir(os.path.join(args[0], 'System/Library/xpc')):
         sys.exit(__doc__)
     root = args[0]
+    pins = parse_pin_hosts(pin_host_values)
     launchd(root)
     containers(root)
     if ls_preseed_flag:
@@ -627,8 +628,8 @@ def main():
         install_bridge(root, bridge_binary)
     if resolv_conf_flag:
         resolv_conf(root)
-    if pin_host_values:
-        pin_hosts(root, parse_pin_hosts(pin_host_values))
+    if pins:
+        pin_hosts(root, pins)
     if install_vnet_up_flag:
         vnet_up(root, vnet_up_binary)
     activation(root)

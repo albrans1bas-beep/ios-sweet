@@ -79,6 +79,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -211,6 +212,12 @@ def fresh_root(mod):
                 exist_ok=True)
     os.makedirs(os.path.join(root, 'etc'), exist_ok=True)
     return root
+
+
+def root_snapshot(root):
+    return {path.relative_to(root): (path.stat().st_mode,
+                                     path.read_bytes() if path.is_file() else None)
+            for path in Path(root).rglob('*')}
 
 
 def fake_bridge_binary(root):
@@ -814,6 +821,16 @@ def main():
     check('CLI --resolv-conf writes the user-NAT resolver',
           code is None and content == mod.RESOLV_CONF,
           f'code={code} content={content!r}')
+    root = fresh_root(mod)
+    before = root_snapshot(root)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code, _ = run_main(mod, '--resolv-conf', '--pin-host=valid.test=1.2.3.4',
+                           '--pin-host', 'example.com=not-an-ip', root)
+    check('CLI rejects a bad second pin before changing the root',
+          code == 1 and 'invalid IP' in err.getvalue()
+          and root_snapshot(root) == before)
+
     root = fresh_root(mod)
     code, out = run_main(mod, '--pin-host', 'example.com=1.2.3.4,5.6.7.8',
                          root)
