@@ -57,6 +57,7 @@ import glob
 import importlib.util
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -256,12 +257,25 @@ def rung_webkit(outdir):
     return False, 'none of %s contains %r' % (', '.join(seen), WEBKIT_RE)
 
 
+def frame_seconds(path):
+    """Seconds named in an fb-<n>s.png file, for chronological order.
+
+    Plain string order puts fb-1200s before fb-240s, so the "last"
+    frame of a 40-minute run would be older than the first and a
+    loaded page would read as un-drawn. A file that does not match
+    sorts after the numbered ones; it is not evidence of a moment.
+    """
+    m = re.search(r'fb-(\d+)s\.png$', os.path.basename(path))
+    return int(m.group(1)) if m else float('inf')
+
+
 def rung_body(outdir, min_lift, min_blocks):
     shot = load_shot()
     if shot is None:
         return None, ('tools/sweet-shot.py will not load - no agreed definition of "lit" '
                       'to measure the frame with')
-    frames = sorted(glob.glob(os.path.join(outdir, 'fb-*.png')))
+    frames = sorted(glob.glob(os.path.join(outdir, 'fb-*.png')),
+                    key=lambda p: (frame_seconds(p), p))
     if len(frames) < 2:
         return None, 'only %d framebuffer frame(s) - blank->drawn is not measurable' % len(frames)
     first = read_png(frames[0])
