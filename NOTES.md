@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-05 — framebuffer copy trace (#111)
+
+Patch 0099 now logs the first source byte copied. It applies to the framebuffer
+source reconstructed through 0098. Eight host cases checked the trace and
+destination bytes with zero and nonzero offsets and crop origins. All 12
+framebuffer stride checks passed. Guest verification is still pending.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
