@@ -69,6 +69,14 @@ class Runner:
         return self.call('human-monitor-command',
                          **{'command-line': command})
 
+    def snapshot_mutation(self, command):
+        # savevm, loadvm and delvm are silent on success. Their errors can
+        # arrive as monitor output inside a successful QMP reply.
+        diagnostic = self.hmp(command).rstrip()
+        if diagnostic:
+            print(f'{command}: {diagnostic}', file=sys.stderr)
+            sys.exit(1)
+
     def snapshot_name(self, name):
         # The name is pasted into an HMP command line; a name with a space
         # or a newline would run a second monitor command.
@@ -87,7 +95,7 @@ class Runner:
         self.snapshot_name(name)
         self.call('stop')
         try:
-            self.hmp(f'savevm {name}')
+            self.snapshot_mutation(f'savevm {name}')
         finally:
             self.call('cont')
         print(f'snapshot saved: {name}')
@@ -96,7 +104,7 @@ class Runner:
         self.snapshot_name(name)
         self.call('stop')
         try:
-            self.hmp(f'loadvm {name}')
+            self.snapshot_mutation(f'loadvm {name}')
         finally:
             self.call('cont')
         print(f'snapshot loaded: {name}')
@@ -107,7 +115,7 @@ class Runner:
 
     def snapshot_delete(self, name):
         self.snapshot_name(name)
-        self.hmp(f'delvm {name}')
+        self.snapshot_mutation(f'delvm {name}')
         print(f'snapshot deleted: {name}')
 
     def shutdown(self):

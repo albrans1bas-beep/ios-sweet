@@ -1,4 +1,9 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
+### 2026-12-05 - Snapshot runner diagnostics (#131)
+
+The branch passes 22/22 runner checks with a loopback QMP monitor.
+Save, load and delete exit 1 on HMP diagnostic text. Save and load
+still send cont after a failure. Live guest verification is pending.
 
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 

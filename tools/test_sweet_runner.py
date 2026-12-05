@@ -69,9 +69,10 @@ def load_tool():
 class FakeQmp(threading.Thread):
     """Minimal QMP: greeting, capabilities, records every command."""
 
-    def __init__(self, list_text='(no snapshots)\n', error_for=None):
+    def __init__(self, list_text='(no snapshots)\n', error_for=None, mutation_text=''):
         super().__init__(daemon=True)
         self.list_text = list_text
+        self.mutation_text = mutation_text
         self.error_for = error_for
         self.commands = []  # [(execute, arguments)] in arrival order
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -105,7 +106,9 @@ class FakeQmp(threading.Thread):
                     f.write(json.dumps({'return': {'status': 'running',
                                                    'running': True}}) + '\n')
                 elif ex == 'human-monitor-command':
-                    f.write(json.dumps({'return': self.list_text}) + '\n')
+                    command = msg['arguments']['command-line']
+                    reply = self.list_text if command == 'info snapshots' else self.mutation_text
+                    f.write(json.dumps({'return': reply}) + '\n')
                 else:
                     f.write(json.dumps({'return': {}}) + '\n')
             f.flush()
@@ -209,6 +212,22 @@ def main():
                                  {'command-line': 'delvm resume1'})]
           and 'snapshot deleted: resume1' in r.stdout,
           f'rc={r.returncode} sent={fake.commands}')
+
+    # HMP can return a diagnostic inside a successful QMP response.
+    diagnostic = 'No block device can accept snapshots'
+    for action, command in (('snapshot-save', 'savevm'), ('snapshot-load', 'loadvm'),
+                            ('snapshot-delete', 'delvm')):
+        fake = FakeQmp(mutation_text=diagnostic + '\r\n')
+        fake.start()
+        r = run_cli([action, 'resume1'], fake)
+        fake.close()
+        want = [('human-monitor-command', {'command-line': f'{command} resume1'})]
+        if command != 'delvm':
+            want = [('stop', {}), *want, ('cont', {})]
+        check(f'{action} reports the HMP diagnostic and exits with failure',
+              r.returncode != 0 and diagnostic in r.stderr and not r.stdout
+              and fake.commands == want,
+              f'rc={r.returncode} sent={fake.commands} err={r.stderr.strip()!r}')
 
     # 10b: a name that would run a second HMP command is refused before
     # any QMP traffic.
