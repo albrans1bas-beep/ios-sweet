@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,949 @@
+@@ -0,0 +1,963 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -62,6 +62,8 @@ index 0000000..10da6a6
 +#include <net/route.h>
 +#include <net/route_private.h>
 +#include <netinet/in.h>
++#include <netinet/in_var.h>
++#include <sys/proc.h>
 +#include <kern/locks.h>
 +#include <kern/clock.h>
 +#include <kern/sched_prim.h>
@@ -745,7 +747,7 @@ index 0000000..10da6a6
 +static void
 +vnet_set_address(void)
 +{
-+	struct ifaliasreq ifra;
++	struct in_aliasreq ifra;
 +	struct sockaddr_in *sin;
 +	int err;
 +
@@ -763,8 +765,20 @@ index 0000000..10da6a6
 +	sin->sin_len = sizeof(*sin);
 +	sin->sin_family = AF_INET;
 +	sin->sin_addr.s_addr = htonl(0x0a0002ff);
-+	err = ifnet_ioctl(vn.ifp, PF_INET, SIOCAIFADDR, &ifra);
-+	printf("SWEET VNET: SIOCAIFADDR vnet0 10.0.2.15 rc %d\n", err);
++	/*
++	 * ifnet_ioctl(PF_INET, SIOCAIFADDR) is not the address path: the
++	 * ethernet protocol's ioctl treats the argument as an ifaddr,
++	 * does ARP setup and returns 0, so runs 47506698269 and
++	 * 47511510711 printed rc 0 with no address on the interface (no
++	 * SWEET NET: line from in_control either).  Call in_control()
++	 * directly with kernproc, the way ifconfig's socket ioctl would
++	 * arrive: it allocates the ifaddr, plumbs PF_INET, applies the
++	 * /24 mask and installs the connected route itself.
++	 */
++	err = in_control(NULL, SIOCAIFADDR, (caddr_t)&ifra, vn.ifp,
++	    kernproc);
++	printf("SWEET VNET: in_control SIOCAIFADDR vnet0 10.0.2.15 rc %d\n",
++	    err);
 +	{
 +		struct sockaddr_in dst, gw, mask;
 +		unsigned int scope = ifnet_index(vn.ifp);

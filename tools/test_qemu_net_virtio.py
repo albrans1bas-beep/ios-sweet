@@ -163,11 +163,15 @@ def check_driver_patch():
     Two kernels were spent on this: 0.0.0.0 as the on-link gateway
     returned ENETUNREACH (run 47506698269), and NULL panicked inside
     ifa_ifwithroute_common with far=1 (run 47511510711) because it
-    reads sockaddr->sa_family at NULL+1. SIOCAIFADDR already installs
-    the connected route through in_ifinit -> rtinit, so the driver must
-    not add it again; only the default route is the driver's job. The
-    added-line count is checked because a wrong hunk header makes
-    git apply reject the patch before the kernel build starts.
+    reads sockaddr->sa_family at NULL+1. Both runs also printed
+    "SIOCAIFADDR rc 0" with no address: ifnet_ioctl(PF_INET,
+    SIOCAIFADDR) reaches the ethernet protocol's ARP-only ioctl, not
+    in_control, so the call was a no-op. The address must go through
+    in_control(NULL, ..., kernproc), which installs the ifaddr and the
+    connected route through in_ifinit -> rtinit; only the default
+    route is the driver's own job. The added-line count is checked
+    because a wrong hunk header makes git apply reject the patch
+    before the kernel build starts.
     """
     try:
         with open(DRIVER_PATCH, encoding='utf-8', errors='replace') as fh:
@@ -183,6 +187,12 @@ def check_driver_patch():
     check('the driver never passes a NULL gateway to rtrequest_scoped',
           null_gateway is None,
           f'offset={null_gateway.start()}' if null_gateway else '')
+
+    in_control = 'in_control(NULL, SIOCAIFADDR, (caddr_t)&ifra, vn.ifp,'
+    check('SIOCAIFADDR reaches in_control, not the ARP-only ifnet_ioctl',
+          in_control in text and 'kernproc' in text
+          and 'ifnet_ioctl(vn.ifp, PF_INET, SIOCAIFADDR' not in text,
+          f'in_control={in_control in text}')
 
     check('the connected 10.0.2.0/24 route is left to SIOCAIFADDR',
           '0x0a000200' not in text,
