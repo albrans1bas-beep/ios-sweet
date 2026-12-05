@@ -79,6 +79,10 @@ def blank(x, y):
     return (0, 0, 0)
 
 
+def white(x, y):
+    return (255, 255, 255)
+
+
 def drawn(x, y):
     # the Safari content region filled in, the way a page that loaded looks
     return (240, 240, 240) if y > PANEL_H // 3 else (20, 20, 20)
@@ -336,6 +340,15 @@ def main():
         check('#108: a flow to an unrelated host does not count as the page',
               rc == 1 and verdict_of(so) == 'refused'
               and 'no page fetch' in so,
+              'rc=%d verdict=%s' % (rc, verdict_of(so)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = make_outdir(tmp, network='virtio-net', vnet=True, flow=True,
+                          frames=(blank, white))
+        rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
+        check('#108: a uniform white post-drive frame is not a drawn page',
+              rc == 1 and verdict_of(so) == 'refused'
+              and 'page body is blank' in so,
               'rc=%d verdict=%s' % (rc, verdict_of(so)))
 
     with tempfile.TemporaryDirectory() as tmp:

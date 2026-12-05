@@ -319,6 +319,30 @@ def frame_seconds(path):
     return int(m.group(1)) if m else float('inf')
 
 
+def dark_share(rgb, w, h, stride, top=None, bottom=None):
+    """Percent of content-region pixels that are clearly dark.
+
+    A uniform white Safari frame is not a drawn page: example.com renders
+    black heading/body text, so the post-drive shot must contain some dark
+    pixels outside the status and URL bars. The bars are 10%/8% of the
+    panel height; sampled every 4 px. The exact figure is diagnostic, the
+    floor only rejects all-white.
+    """
+    top = h // 10 if top is None else top
+    bottom = h // 12 if bottom is None else bottom
+    dark = total = 0
+    for y in range(top, max(top + 1, h - bottom), 4):
+        off = y * stride
+        for x in range(0, w, 4):
+            o = off + x * 4
+            if o + 2 >= len(rgb):
+                continue
+            total += 1
+            if (rgb[o] + rgb[o + 1] + rgb[o + 2]) // 3 < 96:
+                dark += 1
+    return 100.0 * dark / max(1, total)
+
+
 def rung_body(outdir, min_lift, min_blocks, require_safari=False):
     shot = load_shot()
     if shot is None:
@@ -355,6 +379,11 @@ def rung_body(outdir, min_lift, min_blocks, require_safari=False):
     detail = ('%s lit=%.1f%% -> %s lit=%.1f%% lift=%+.1f blocks_moved=%d'
               % (os.path.basename(first_path), la,
                  os.path.basename(last_path), lb, lb - la, moved))
+    if require_safari:
+        dk = dark_share(last[2], last[0], last[1], last[3])
+        detail += ' dark=%.2f%%' % dk
+        if dk < 0.10:
+            return False, 'the page body is blank (no dark content): ' + detail
     if (lb - la) >= min_lift and moved >= min_blocks:
         return True, detail
     return False, 'the page did not draw: ' + detail
