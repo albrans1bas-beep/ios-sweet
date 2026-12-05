@@ -45,6 +45,11 @@ markers (`serial.txt` is often zero bytes - do not use it alone):
 prints `NET_VERDICT=accepted`. Do not claim networking from the verdict
 alone: quote the pinned-IP flow line and the screenshot.
 
+**Guest wake regression (#130).** On base `658a55a`, all 31 host checks passed
+with the strengthened bright-panel fixture. Removing only the darkness guard
+made that check alone fail: the gesture log gained a power press before tap
+and swipe. The dark-panel control passed in both runs.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096

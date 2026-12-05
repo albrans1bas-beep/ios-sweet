@@ -583,15 +583,16 @@ def main():
                env_extra={'WAKE_AFTER': '0'})
     kinds = gesture_kinds(tmp)
     check('a dark panel presses power before the unlock swipe',
-          r.returncode == 0 and 'power' in kinds
-          and kinds.index('power') < kinds.index('swipe'),
+          r.returncode == 0 and kinds == ['power', 'tap', 'swipe'],
           f'rc={r.returncode} gestures={kinds}')
-    tmp = sandbox([30.0], '')
+    # Start above the ready band so the bright panel reaches the wake guard.
+    tmp = sandbox([60, 30], '')
     r, _ = run(tmp, '--deadline', '60', '--start', '0',
                env_extra={'WAKE_AFTER': '0'})
-    check('a bright panel does not press power',
-          r.returncode == 0 and 'power' not in gesture_kinds(tmp),
-          f'rc={r.returncode} gestures={gesture_kinds(tmp)}')
+    kinds = gesture_kinds(tmp)
+    check('a bright panel unlocks without pressing power',
+          r.returncode == 0 and kinds == ['tap', 'swipe'],
+          f'rc={r.returncode} gestures={kinds}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
