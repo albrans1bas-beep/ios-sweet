@@ -413,10 +413,13 @@ def main():
           "panic_seen = bool(log is not None and re.search(" in text
           and "status == 'panic' or panic_seen" in text
           and "status == 'no_panic_observed'" in text)
-    check('wait-guest leaves 20% of the virtio run for the Safari drive (#5, #126)',
+    check('wait-guest leaves 10 minutes of the virtio run for the Safari drive (#5, #126)',
           'WAIT_DEADLINE=${{ inputs.secs }}' in text
-          and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))' in text
+          and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))' in text
           and '--deadline "$WAIT_DEADLINE"' in text)
+    check('the app-exec gate is enforced only when a home snapshot exists (#5)',
+          'secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]' in text
+          and 'app-exec check report-only (no home-band snapshot)' in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

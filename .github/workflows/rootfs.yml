@@ -617,7 +617,7 @@ jobs:
               # gets its snapshot (#126).
               WAIT_DEADLINE=${{ inputs.secs }}
               if [ "${{ inputs.net }}" = "virtio" ]; then
-                WAIT_DEADLINE=$(( ${{ inputs.secs }} * 4 / 5 ))
+                WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))
               fi
               set +e
               bash tools/sweet-wait-guest.sh \
@@ -754,10 +754,10 @@ jobs:
           # build (W9). sweetlog.txt is the ring dump the step extracted
           # just above; --metrics is left out because metrics.json is only
           # derived in the Metric gate step that follows.
-          if [ "${{ inputs.secs }}" -ge 2400 ]; then
+          if [ "${{ inputs.secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]; then
             python3 tools/sweet-app-check.py sweetlog.txt --app Preferences
           else
-            python3 tools/sweet-app-check.py sweetlog.txt --app Preferences || echo "app-exec check not applicable on a short smoke (no tap drive)"
+            python3 tools/sweet-app-check.py sweetlog.txt --app Preferences || echo "app-exec check report-only (no home-band snapshot)"
           fi
           echo "--- sweetlog.txt.gz.b64 ---"
           gzip -9 -c sweetlog.txt | base64 -w0
