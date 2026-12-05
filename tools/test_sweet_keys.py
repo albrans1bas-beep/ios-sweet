@@ -18,6 +18,8 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -25,6 +27,7 @@ import sys
 import tempfile
 import threading
 from contextlib import redirect_stdout
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -335,6 +338,37 @@ def test_cli_keys(tmp):
           str(cli_qcodes(qmp)))
 
 
+def test_smoke_keyboard_trace(tmp):
+    root = Path(HERE).parent
+    workflow = (root / ".github/workflows/rootfs.yml").read_text(encoding="utf-8")
+    patch = (root / "xnu/patches/0100-sweet-virtio-keyboard-hid.patch").read_text(
+        encoding="utf-8")
+    _, stage = load_keys(tmp)
+    with FakeQMP(tmp) as qmp:
+        for line in workflow.split(" --out qemu-out/safari.png", 1)[0].splitlines():
+            if not line.lstrip().startswith("python3 tools/sweet-keys.py "):
+                continue
+            args = shlex.split(line)[2:]
+            if args[-2:] == ["||", "true"]:
+                args = args[:-2]
+            args[args.index("$MON")] = qmp.endpoint
+            result = run_cli(stage, args, tmp)
+            check("workflow key command succeeds", result.returncode == 0, result.stderr)
+
+    chords = cli_qcodes(qmp)
+    expected = ([["meta_l", "space"], ["shift", "s"]] + [[ch] for ch in "afari"]
+                + [["ret"], ["meta_l", "l"]] + [[ch] for ch in "example"]
+                + [["dot"], ["c"], ["o"], ["m"], ["ret"]])
+    check("Spotlight and Safari drive reaches URL Return", chords == expected, str(chords))
+
+    # Each qcode in a QMP chord generates a press and a release in the guest.
+    transitions = 2 * sum(len(chord) for chord in chords)
+    limit = re.search(r"if \(logged < (\d+)\) \{\s*\+\s*logged\+\+;", patch)
+    check("guest trace covers every transition through URL Return",
+          limit and transitions <= int(limit[1]),
+          f"{transitions} transitions, limit {limit[1] if limit else 'missing'}")
+
+
 def test_cli_errors(tmp):
     keys, stage = load_keys(tmp)
     with FakeQMP(tmp) as qmp:
@@ -377,7 +411,7 @@ def test_no_af_unix(tmp):
 def main():
     tests = [test_resolve_key, test_press, test_type_text,
              test_send_error, test_cli_type, test_cli_stdin,
-             test_cli_keys, test_cli_errors, test_no_af_unix]
+             test_cli_keys, test_smoke_keyboard_trace, test_cli_errors, test_no_af_unix]
     for t in tests:
         with tempfile.TemporaryDirectory() as tmp:
             t(tmp)

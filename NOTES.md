@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-05 — Safari keyboard trace (#114)
+
+On base `d531e58`, the scripted Spotlight launch and Safari navigation send
+48 keyboard transitions through the URL Return. The proposed guest trace
+covers those 48 events. The host regression replays the workflow against
+a recording QMP monitor. Guest delivery still needs a smoke run with a
+kernel built from this change.
+
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 
 **Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
