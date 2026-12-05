@@ -322,8 +322,9 @@ def main():
     def metric_run(tmp, status, ring):
         out = os.path.join(tmp, 'qemu-out')
         os.makedirs(out, exist_ok=True)
-        with open(os.path.join(out, 'result.json'), 'w', encoding='utf-8') as f:
-            json.dump({'status': status}, f)
+        if status is not None:
+            with open(os.path.join(out, 'result.json'), 'w', encoding='utf-8') as f:
+                json.dump({'status': status}, f)
         with open(os.path.join(tmp, 'sweetlog.txt'), 'wb') as f:
             f.write(ring)
         return run_block(tmp)
@@ -358,6 +359,32 @@ def main():
     check('panic metric: a booted ring makes an incomplete fb decode measured zero',
           rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
           f'rc={rc} metrics={metrics}')
+    # #128: exercise the shipped producer with partial and contradictory evidence.
+    passed = b'SWEET VIO TEST: level 1: 20 checks, 0 failures\n'
+    springboard = b'exec SpringBoard\n'
+    for label, status, ring in (
+        ('failed checks', 'incomplete_decode', passed.replace(b'0 failures', b'1 failures') + springboard),
+        ('zero checks', 'incomplete_decode', passed.replace(b'20 checks', b'0 checks') + springboard),
+        ('truncated summary', 'incomplete_decode', b'SWEET VIO TEST: level 1: 20 checks, 0\n' + springboard),
+        ('missing SpringBoard', 'incomplete_decode', passed),
+        ('different executable', 'incomplete_decode', passed + b'exec SpringBoardHelper\n'),
+        ('watchdog hang', 'watchdog_hung', passed + springboard),
+        ('missing result', None, passed + springboard),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out, metrics = metric_run(tmp, status, ring)
+            check(f'panic metric: {label} stays unmeasured',
+                  rc == 0 and 'panic_count' not in metrics and 'panic_count not measured' in out,
+                  f'rc={rc} metrics={metrics}')
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out, metrics = metric_run(tmp, 'incomplete_decode',
+                                      passed + springboard + b'SWEET EARLY PANIC: synthetic\n')
+        check('panic metric: explicit panic overrides successful boot evidence',
+              rc == 0 and metrics.get('panic_count', {}).get('value') == 1,
+              f'rc={rc} metrics={metrics}')
+        rc, out, metrics = metric_run(tmp, 'incomplete_decode', springboard)
+        check('panic metric: recomputing with insufficient evidence clears the old count',
+              rc == 0 and 'panic_count' not in metrics, f'rc={rc} metrics={metrics}')
     tmp = tempfile.mkdtemp()
     os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
     with open(os.path.join(tmp, 'qemu-out/result.json'), 'w') as f:

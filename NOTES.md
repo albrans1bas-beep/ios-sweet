@@ -2,6 +2,11 @@
 
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 
+**Panic metric (#128).** Host replay against `bad6b2c` recorded zero for a
+failed level-1 self-test and for a watchdog hang. On the fix branch both
+leave the count unmeasured. Boot-to-home passed 39/39 and metric-gate
+passed 8/8 on the host. Guest verification is pending.
+
 **Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
 `net=virtio`, `display=none`) is the first run with the corrected panel
 stride (4500), the `/etc/hosts` pin for `example.com`, and the
