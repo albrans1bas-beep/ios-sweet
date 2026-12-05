@@ -1,27 +1,8 @@
 #!/usr/bin/env python3
-"""Framebuffer-stride regression tests for tools/qemu-sweet.py (issue #69).
+"""Panel capture geometry, ring reconstruction, and framebuffer decoder tests.
 
-Rootfs run 101 booted the guest (`exec SpringBoard`, `SWEET FB: display on`,
-20/20 guest checks, no panic) but every fb-*.png was black. The guest's
-own ring said why: after display on, backboardd swaps to surfaces with
-`bpr 4608`, while the launcher decoded every row with the boot surface's
-4500-byte stride. Each row was offset by 108 bytes, so the panel was
-scrambled into black. This suite pins the repair:
-
-  1. ring_text reconstructs a wrapped kernel ring (sweetlog-extract rule);
-  2. fb_stride takes the last `bpr` from the guest's swap lines;
-  3. fb_stride falls back to the boot stride before the first swap;
-  4. fb_stride falls back when no ring was pmemsaved;
-  5. fb_stride refuses a torn/nonsense bpr;
-  6. write_png decodes a padded row at the stride the guest reports;
-  7. the same image decoded with the old 4500-style stride is wrong;
-  8. decode_screen honours the reported stride for fbcon glyph rows.
-  9. the pmemsave covers the widest stride fb_stride() accepts: the old
-     save rounded the width to 16 px (4544 bytes for a 1125 panel) while
-     the guest reports bpr 4608, so write_png died on the last rows and
-     rootfs run 47319157477 died at its first snapshot (issue #69).
-
-Pure Python, no QEMU and no display, so it runs on both CI hosts.
+Exercise periodic and final requests from the launcher with a synthetic
+payload and monitor. Decoder fixtures also cover explicitly padded rows.
 """
 import importlib.util
 import os
@@ -29,6 +10,10 @@ import struct
 import sys
 import tempfile
 import zlib
+from pathlib import Path
+from unittest import mock
+
+from test_sweet_qemu import fake_payload
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location(
@@ -83,6 +68,54 @@ def png_pixels(path):
     return rows
 
 
+def check_capture_requests(tmp, panel, width, height):
+    payload = Path(tmp, 'payload.bin')
+    payload.write_bytes(fake_payload())
+    out = Path(tmp, panel or 'default')
+    argv = ['qemu-sweet', str(payload), str(out), '--secs', '2',
+            '--snap-every', '1', '--max-log', '0']
+    if panel:
+        argv.extend(['--panel', panel])
+    boot_geometry = []
+    build_image = qs.build_image
+
+    def record_image(payload):
+        image = build_image(payload)
+        phys_base, ram, args_pa, _, _ = image
+        # boot_args.Video contains base, display, row bytes, width, height, depth.
+        boot_geometry.extend(struct.unpack_from('<6Q', ram, args_pa - phys_base + 40))
+        return image
+
+    requests = []
+
+    def monitor(mon, *commands, pmemsaves=()):
+        for address, size, filename in pmemsaves:
+            requests.append((Path(filename).name, address, size))
+            with open(filename, 'wb') as frame:
+                frame.truncate(size)
+        return [''] * len(commands)
+
+    with (mock.patch.object(sys, 'argv', argv),
+          mock.patch.object(qs, 'find_qemu', return_value='fake-qemu'),
+          mock.patch.object(qs, 'subprocess') as process,
+          mock.patch.object(qs, 'time') as clock,
+          mock.patch.object(qs, 'qmp', monitor),
+          mock.patch.object(qs, 'build_image', record_image),
+          mock.patch.multiple(qs, FB_W=qs.FB_W, FB_H=qs.FB_H,
+                              FB_STRIDE=qs.FB_STRIDE)):
+        process.Popen.return_value.poll.return_value = None
+        process.run.return_value.stdout = 'fake QEMU'
+        clock.time.side_effect = [0, 0, 1, 2]
+        qs.main()
+
+    check(f'{width}x{height} boot framebuffer geometry',
+          boot_geometry == [qs.FB_BASE, 1, width * 4, width, height, 32])
+    size = width * height * 4
+    check(f'{width}x{height} periodic and final framebuffer requests',
+          requests == [(name, qs.FB_BASE, size) for name in ('fb-snap.raw', 'fb.raw')],
+          repr(requests))
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='sweet-fb-stride-') as tmp:
         # 1. A wrapped ring: total > size, so the text starts mid-buffer
@@ -126,15 +159,13 @@ def main():
         check('fb_stride refuses an implausible bpr',
               qs.fb_stride(d) == qs.FB_W * 4)
 
-        check('FB_STRIDE_MAX covers the 64-pixel padded bpr (run 106)',
-              qs.FB_STRIDE_MAX >= 4608, f'max={qs.FB_STRIDE_MAX}')
+        check_capture_requests(tmp, None, 1125, 2436)
+        check_capture_requests(tmp, '37x19', 37, 19)
 
         # 6-7. Decode a padded row: a red pixel at row 1, column 0.
         old_w, old_h, old_stride = qs.FB_W, qs.FB_H, qs.FB_STRIDE
-        old_stride_max = qs.FB_STRIDE_MAX
         try:
             qs.FB_W, qs.FB_H, qs.FB_STRIDE = 16, 2, 64
-            qs.FB_STRIDE_MAX = qs.FB_W * 8   # mirrors main()'s --panel update
             padded = bytearray(80 * 2)
             # BGRA bytes in memory: ff 00 00 ff is red in write_png's order.
             padded[80:84] = b'\x00\x00\xff\xff'
@@ -175,27 +206,8 @@ def main():
                   'A' in screen and 'A' not in screen_old,
                   f'new={screen.strip()[:20]!r} old={screen_old.strip()[:20]!r}')
 
-            # 9. The pmemsave must cover the widest stride fb_stride()
-            # accepts. A 16 px panel reports a padded stride of 80 here,
-            # the same shape as 4500 -> 4608 on the real panel.
-            guest_stride = 80
-            frame = bytearray(qs.FB_STRIDE_MAX * qs.FB_H)
-            frame[(qs.FB_H - 1) * guest_stride:
-                  (qs.FB_H - 1) * guest_stride + 4] = b'\x00\x00\xff\xff'
-            last = os.path.join(tmp, 'last-row.png')
-            qs.write_png(last, bytes(frame), guest_stride)
-            rows = png_pixels(last)
-            check('pmemsave covers the widest accepted stride',
-                  rows[-1][0] == (255, 0, 0), f'pixel={rows[-1][0]}')
-            old_save = (max(qs.FB_STRIDE,
-                            ((qs.FB_W + 15) // 16) * 16 * 4)
-                        * qs.FB_H)
-            check('the old 16 px-rounded save is shorter than the padded frame',
-                  old_save < guest_stride * qs.FB_H,
-                  f'old={old_save} need={guest_stride * qs.FB_H}')
         finally:
             qs.FB_W, qs.FB_H, qs.FB_STRIDE = old_w, old_h, old_stride
-            qs.FB_STRIDE_MAX = old_stride_max
 
     passed = sum(1 for _, ok in results if ok)
     print(f'{len(results)} checks, {passed} passed')

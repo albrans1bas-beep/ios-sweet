@@ -46,6 +46,11 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+Issue #113: the periodic and shutdown captures now request one destination
+panel from QMP. Host tests recorded 10,962,000 bytes for 1125x2436 and
+2,812 bytes for 37x19 in both paths. Guest timing and brightness remain unmeasured.
+
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container
