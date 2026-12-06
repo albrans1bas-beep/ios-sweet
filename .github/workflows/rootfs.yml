@@ -681,7 +681,9 @@ jobs:
                 sleep 2
                 python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/spotlight.png || true
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "Safari" || true
-                sleep 1
+                sleep 15
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
+                sleep 3
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
                 sleep 20
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 562 2320 || true
@@ -691,7 +693,9 @@ jobs:
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out cmd+l || true
                 sleep 1
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out --type "example.com" || true
-                sleep 1
+                sleep 3
+                python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
+                sleep 3
                 python3 tools/sweet-keys.py --mon "$MON" --outdir qemu-out ret || true
                 # TCG + TLS + first paint: 25 s was not enough for the page
                 # body in run 47523692929 (safari.png was a uniform white
