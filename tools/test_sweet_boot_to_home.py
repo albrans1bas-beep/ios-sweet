@@ -429,6 +429,12 @@ def main():
           'WAIT_DEADLINE=${{ inputs.secs }}' in text
           and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))' in text
           and '--deadline "$WAIT_DEADLINE"' in text)
+    check('virtio probes from 10% and polls every 60 s so the guest stays awake',
+          'WAIT_START=$(( ${{ inputs.secs }} * 10 / 100 ))' in text
+          and 'WAIT_POLL=60' in text
+          and '--start "$WAIT_START"' in text
+          and '--poll "$WAIT_POLL"' in text
+          and 'WAIT_START=$(( ${{ inputs.secs }} * 25 / 100 ))' in text)
     check('the app-exec gate is enforced only when a home snapshot exists (#5)',
           'secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]' in text
           and 'app-exec check report-only (no home-band snapshot)' in text)

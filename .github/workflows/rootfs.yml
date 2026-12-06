@@ -616,15 +616,26 @@ jobs:
               # net=none/usb keep the full window so a late home screen still
               # gets its snapshot (#126).
               WAIT_DEADLINE=${{ inputs.secs }}
+              WAIT_START=$(( ${{ inputs.secs }} * 25 / 100 ))
+              WAIT_POLL=120
               if [ "${{ inputs.net }}" = "virtio" ]; then
+                # Leave 10 minutes for the Safari drive after the home
+                # screen; a fixed reserve is safer than a fraction on
+                # 60-80 min runs. Probe from 10% and poll fast: the guest
+                # sleeps ~2 min after the last touch, and once asleep it
+                # never wakes (power and swipe both read black - tested
+                # live on the workstation, matching CI runs 47550520851,
+                # 47559717457, 47571865665). Frequent taps keep it awake.
                 WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))
+                WAIT_START=$(( ${{ inputs.secs }} * 10 / 100 ))
+                WAIT_POLL=60
               fi
               set +e
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
                 --deadline "$WAIT_DEADLINE" \
-                --start $(( ${{ inputs.secs }} * 25 / 100 )) \
-                --poll 120 --lo 20 --hi 45 \
+                --start "$WAIT_START" \
+                --poll "$WAIT_POLL" --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
               WAIT_RC=$?
               set -e
