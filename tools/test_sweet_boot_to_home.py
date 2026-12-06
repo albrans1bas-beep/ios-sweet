@@ -209,16 +209,25 @@ def check_wake_schedule(workflow):
         os.mkdir(os.path.join(tmp, 'tools'))
         waiter = os.path.join(tmp, 'tools', 'sweet-wait-guest.sh')
         with open(waiter, 'w', encoding='utf-8', newline='\n') as f:
-            f.write('printf "%s\\n" "$@"\n')
+            f.write('printf "%s\\n" "$@" > waiter.args\n')
         for mode, expected in (('virtio', ('4200', '480', '60')),
                                ('usb', ('4800', '1200', '120')),
                                ('none', ('4800', '1200', '120'))):
             script = stanza.replace('${{ inputs.net }}', mode)
-            run = subprocess.run(['bash', '-c', script], cwd=tmp,
+            # Keep shell quoting and line continuations out of the Windows command line.
+            with open(os.path.join(tmp, 'replay.sh'), 'w', encoding='utf-8', newline='\n') as f:
+                f.write(script)
+            args_path = os.path.join(tmp, 'waiter.args')
+            if os.path.exists(args_path):
+                os.remove(args_path)
+            run = subprocess.run(['bash', 'replay.sh'], cwd=tmp,
                                  env=dict(os.environ, MON='test-monitor'),
                                  capture_output=True, text=True,
                                  encoding='utf-8', errors='replace')
-            args = run.stdout.splitlines()
+            args = []
+            if os.path.exists(args_path):
+                with open(args_path, encoding='utf-8') as f:
+                    args = f.read().splitlines()
             options = dict(zip(args[::2], args[1::2]))
             actual = tuple(options.get(flag) for flag in ('--deadline', '--start', '--poll'))
             check(f'{mode} waiter receives the expected deadline, start and poll (#135)',
