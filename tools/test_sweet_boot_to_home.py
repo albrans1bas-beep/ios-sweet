@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -203,13 +204,15 @@ def check_wake_schedule(workflow):
     """Replay the monitor-present path up to the waiter return-code check (#135)."""
     start = workflow.index('if [ -n "$MON" ]; then', workflow.index('SNAPSHOT_TAKEN=""'))
     end = workflow.index('WAIT_RC=$?', start)
+    # Resolve PATH before CreateProcess can select the System32 WSL launcher.
+    bash = shutil.which('bash') or 'bash'
     stanza = workflow[start:end] + 'fi'
     stanza = stanza.replace('${{ inputs.secs }}', '4800')
     with tempfile.TemporaryDirectory() as tmp:
         os.mkdir(os.path.join(tmp, 'tools'))
         waiter = os.path.join(tmp, 'tools', 'sweet-wait-guest.sh')
         with open(waiter, 'w', encoding='utf-8', newline='\n') as f:
-            f.write('printf "%s\\n" "$@" > waiter.args\n')
+            f.write('printf "%s\\n" "$@"\n')
         for mode, expected in (('virtio', ('4200', '480', '60')),
                                ('usb', ('4800', '1200', '120')),
                                ('none', ('4800', '1200', '120'))):
@@ -217,22 +220,17 @@ def check_wake_schedule(workflow):
             # Keep shell quoting and line continuations out of the Windows command line.
             with open(os.path.join(tmp, 'replay.sh'), 'w', encoding='utf-8', newline='\n') as f:
                 f.write(script)
-            args_path = os.path.join(tmp, 'waiter.args')
-            if os.path.exists(args_path):
-                os.remove(args_path)
-            run = subprocess.run(['bash', 'replay.sh'], cwd=tmp,
+            run = subprocess.run([bash, 'replay.sh'], cwd=tmp,
                                  env=dict(os.environ, MON='test-monitor'),
                                  capture_output=True, text=True,
                                  encoding='utf-8', errors='replace')
-            args = []
-            if os.path.exists(args_path):
-                with open(args_path, encoding='utf-8') as f:
-                    args = f.read().splitlines()
+            args = run.stdout.splitlines()
             options = dict(zip(args[::2], args[1::2]))
             actual = tuple(options.get(flag) for flag in ('--deadline', '--start', '--poll'))
             check(f'{mode} waiter receives the expected deadline, start and poll (#135)',
                   run.returncode == 0 and actual == expected,
-                  f'expected={expected} actual={actual} {run.stderr.strip()}')
+                  f'expected={expected} actual={actual}' if run.returncode == 0 else
+                  f'{bash} exited {run.returncode}: {run.stdout} {run.stderr}')
 
 
 def main():
