@@ -157,6 +157,94 @@ def device_help(qemu, name):
     return (r.stdout or '') + (r.stderr or '')
 
 
+def check_flow_logging(patch):
+    """Compile the driver logger and feed it Ethernet frames on the host."""
+    compiler = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
+    if not compiler:
+        print('SKIP - no C compiler for the driver flow observation test')
+        return
+
+    source = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+'))
+    helper = re.search(r'static void\nvnet_log_web_flow\(.*?\n}', source, re.S)
+    check('both driver paths log the Ethernet frame in the correct direction',
+          helper is not None and 'vnet_log_web_flow(buf + VNET_HDR_LEN, len, false);' in source
+          and 'vnet_log_web_flow((const uint8_t *)(buf + VNET_HDR_LEN), flen, true);'
+          in ' '.join(source.split()))
+    if helper is None:
+        return
+    harness = '''#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+static struct {
+    uint32_t tx_flows, rx_flows;
+    uint8_t tx_page_seen, rx_page_seen;
+} vn;
+''' + helper.group() + '''
+int main(int argc, char **argv) {
+    uint8_t frame[64];
+    FILE *packets = argc == 2 ? fopen(argv[1], "rb") : NULL;
+    if (!packets) return 1;
+    int direction;
+    while ((direction = fgetc(packets)) != EOF) {
+        if (fread(frame, 1, sizeof(frame), packets) != sizeof(frame)) return 1;
+        vnet_log_web_flow(frame, sizeof(frame), direction != 0);
+    }
+    return ferror(packets) || fclose(packets);
+}
+'''
+
+    def frame(peer, port=443, protocol=6, rx=False, fragment=0):
+        guest = (10, 0, 2, 15)
+        packet = bytearray(64)
+        packet[12:15] = bytes.fromhex('08 00 45')
+        struct.pack_into('>H', packet, 16, len(packet) - 14)
+        struct.pack_into('>H', packet, 20, fragment)
+        packet[23] = protocol
+        packet[26:34] = bytes(peer + guest if rx else guest + peer)
+        ports = (port, 49152) if rx else (49152, port)
+        struct.pack_into('>HH', packet, 34, *ports)
+        return bytes([rx]) + packet
+
+    first = (172, 66, 147, 243)
+    second = (104, 20, 23, 154)
+    background = frame((203, 0, 113, 9))
+    dns = frame((10, 0, 2, 3), 53, 17, rx=True)
+    tx = 'SWEET VNET: TX flow tcp 10.0.2.15:49152 -> '
+    rx = 'SWEET VNET: RX flow tcp 172.66.147.243:443 -> 10.0.2.15:49152'
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, 'flow.c')
+        exe = os.path.join(tmp, 'flow.exe')
+        packets = os.path.join(tmp, 'frames.bin')
+        with open(src, 'w', encoding='utf-8') as fh:
+            fh.write(harness)
+        subprocess.run([compiler, '-std=c99', '-Wall', '-Werror', src, '-o', exe],
+                       check=True)
+
+        def logs(records):
+            with open(packets, 'wb') as fh:
+                fh.write(records)
+            return subprocess.check_output([exe, packets], text=True).splitlines()
+
+        for count in (63, 64, 65):
+            lines = logs(frame(first, 53) + background * 256 + frame(first) * 4
+                         + frame(second, 80, 17) * 4 + background + dns * count
+                         + frame(first, rx=True) * 4 + frame(second, 80, 17, rx=True) * 4)
+            check(f'#125/#133: pinned requests and replies survive {count} DNS replies',
+                  lines == [tx + '172.66.147.243:53'] + [tx + '203.0.113.9:443'] * 255
+                  + [tx + '172.66.147.243:443',
+                     'SWEET VNET: TX flow udp 10.0.2.15:49152 -> 104.20.23.154:80']
+                  + ['SWEET VNET: RX flow udp 10.0.2.3:53 -> 10.0.2.15:49152'] * min(count, 64)
+                  + [rx, 'SWEET VNET: RX flow udp 104.20.23.154:80 -> 10.0.2.15:49152'])
+
+        for offset in (2, 256):
+            check(f'#134: continuation offset {offset} contributes no TX or RX records',
+                  logs(frame(first, protocol=17, fragment=offset)
+                       + frame(first, protocol=17, rx=True, fragment=offset)) == [])
+        check('#134: first fragments with transport ports still log in both directions',
+              logs(frame(first, fragment=0x2000) + frame(first, rx=True, fragment=0x2000))
+              == [tx + '172.66.147.243:443', rx])
+
+
 def check_driver_patch():
     """The guest driver's route rules, pinned from the patch (issue #5).
 
@@ -214,17 +302,7 @@ def check_driver_patch():
           and 'mask 0x%08x' in text,
           'the call returns errno_t and the array is NULL terminated')
 
-    check('the driver logs the first web flows with addresses and ports',
-          'SWEET VNET: TX flow' in text
-          and 'vn.tx_flows < 256' in text
-          and 'f[23] == 6 || f[23] == 17' in text
-          and 'dport == 53 || dport == 80 || dport == 443' in text,
-          'issue #108: a real fetch leaves a flow line, not just a brighter frame')
-
-    check('the driver logs web replies too, so a fetch has a response',
-          'SWEET VNET: RX flow' in text
-          and 'vn.rx_flows < 64' in text,
-          'the request line alone is not a page')
+    check_flow_logging(text)
 
     head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)
     if head is None:

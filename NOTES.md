@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Virtio flow logging candidate (#125, #133, #134)
+
+Host checks on the candidate based on `ee15db0` compiled the driver logger
+and fed its output to virtio acceptance. A pinned reply after 63, 64, or
+65 DNS replies passed. With only a continuation fragment after 64 replies,
+acceptance refused. The virtio and acceptance suites passed 23 and 37
+checks respectively. Kernel build and guest boot verification are pending.
+
 ### >>> UPDATE 2026-12-05 - virtio-net acceptance in flight <<<
 
 **Active runs.** Rootfs `47523692929` (head `d6f8230`, `secs=3000`,
