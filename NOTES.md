@@ -41,13 +41,18 @@ required `job-id`/`tag` and every run logged "Parameter 'job-id' is
 missing" (no `resume1`, no M0 gate). `658a55a` switches to HMP
 `savevm`/`loadvm`/`delvm`.
 
-**Latest run:** `47607494337` (head `ee15db0`, `secs=4800`) is the first
-with `spc` Spotlight, the always-on panel, the request+reply rung and
-the HMP snapshot. Read its `rootfs-logs` artifact: `sweetlog.txt` for
-`SWEET HID: keyboard`, `exec MobileSafari`, `SWEET VNET: TX/RX flow`,
-`SWEET NET: kernel_task vnet0 add address 10.0.2.15`, and
-`home.png`/`spotlight.png`/`safari.png` for the screen. `serial.txt` is
-often empty; the ring is the evidence.
+**Latest run:** `47634272986` (head `481133c`, `secs=4800`). The guest ring
+shows the whole keyboard drive reaching the HID service - Command-Space,
+"Safari", Return twice, Command-L, "example.com", Return twice - but no
+`exec MobileSafari` and no `TX flow` to the pinned address: Spotlight
+opened a text field yet never launched the app, and the panel stayed
+black. So the keyboard path is proven, the app-launch path is not.
+
+The display still goes black after ~1000 s in most runs even with
+`sweetfb_alwayson` (display power requests ignored) and the lock-block
+prefs; a live workstation boot reached the home screen (28.8%) but went
+black after ~2 min idle, and neither the power key nor a swipe woke it.
+That wake defect is the main remaining blocker for any visual CI proof.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
