@@ -401,7 +401,7 @@ jobs:
         run: python3 tools/test_sweet_mkpayload.py
       - name: Launcher tests (20 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_sweet_qemu.py
-      - name: Virtio-net flag tests (18 checks, fake QEMU on PATH, no guest)
+      - name: Virtio-net flag tests (20 checks, fake QEMU on PATH, no guest)
         run: python3 tools/test_qemu_net_virtio.py
       - name: Virtio keyboard tests (14 checks, patch text, no guest)
         run: python3 tools/test_sweet_virtio_keyboard.py

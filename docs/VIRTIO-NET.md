@@ -121,11 +121,13 @@ What exists on the host/rootfs side today:
   `SWEET VNET: vnet0 up` readiness line in the captured ring/log, not
   `result.json`'s network value; probe and failure lines with the same
   prefix do not count (#97). Rung 2 is the WebKit.Networking exec, rung
-  3 is a web flow (`SWEET VNET: TX flow tcp|udp ...:80|443`), and rung 4
+  3 is a matched web exchange: a `SWEET VNET: TX flow` request to the
+  pinned example.com address on 80/443 and a `SWEET VNET: RX flow`
+  reply from it (both lines, not just a brighter screen), and rung 4
   compares an early framebuffer frame to `safari.png`, the screenshot
-  taken after the URL drive. A Settings screen that happens to get
-  brighter can neither produce the flow line nor the post-drive
-  screenshot (#108).
+  taken after the URL drive and required to contain dark page content.
+  A Settings screen that happens to get brighter can produce none of
+  these (#108).
 
 None of those is proof. The missing pieces are the driver binding the
 mmio transport, a configured address on `vnet0`, and a real fetch.
