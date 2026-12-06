@@ -199,6 +199,33 @@ def small_frames(tmpdir, spec):
     return outdir
 
 
+def check_wake_schedule(workflow):
+    """Replay the monitor-present path up to the waiter return-code check (#135)."""
+    start = workflow.index('if [ -n "$MON" ]; then', workflow.index('SNAPSHOT_TAKEN=""'))
+    end = workflow.index('WAIT_RC=$?', start)
+    stanza = workflow[start:end] + 'fi'
+    stanza = stanza.replace('${{ inputs.secs }}', '4800')
+    with tempfile.TemporaryDirectory() as tmp:
+        os.mkdir(os.path.join(tmp, 'tools'))
+        waiter = os.path.join(tmp, 'tools', 'sweet-wait-guest.sh')
+        with open(waiter, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('printf "%s\\n" "$@"\n')
+        for mode, expected in (('virtio', ('4200', '480', '60')),
+                               ('usb', ('4800', '1200', '120')),
+                               ('none', ('4800', '1200', '120'))):
+            script = stanza.replace('${{ inputs.net }}', mode)
+            run = subprocess.run(['bash', '-c', script], cwd=tmp,
+                                 env=dict(os.environ, MON='test-monitor'),
+                                 capture_output=True, text=True,
+                                 encoding='utf-8', errors='replace')
+            args = run.stdout.splitlines()
+            options = dict(zip(args[::2], args[1::2]))
+            actual = tuple(options.get(flag) for flag in ('--deadline', '--start', '--poll'))
+            check(f'{mode} waiter receives the expected deadline, start and poll (#135)',
+                  run.returncode == 0 and actual == expected,
+                  f'expected={expected} actual={actual} {run.stderr.strip()}')
+
+
 def main():
     block = extract_gate_block()
     check('the shipped block is the lit-band derivation, not the sha-diff',
@@ -425,16 +452,7 @@ def main():
           "panic_seen = bool(log is not None and re.search(" in text
           and "status == 'panic' or panic_seen" in text
           and "status == 'no_panic_observed'" in text)
-    check('wait-guest leaves 10 minutes of the virtio run for the Safari drive (#5, #126)',
-          'WAIT_DEADLINE=${{ inputs.secs }}' in text
-          and 'WAIT_DEADLINE=$(( ${{ inputs.secs }} - 600 ))' in text
-          and '--deadline "$WAIT_DEADLINE"' in text)
-    check('virtio probes from 10% and polls every 60 s so the guest stays awake',
-          'WAIT_START=$(( ${{ inputs.secs }} * 10 / 100 ))' in text
-          and 'WAIT_POLL=60' in text
-          and '--start "$WAIT_START"' in text
-          and '--poll "$WAIT_POLL"' in text
-          and 'WAIT_START=$(( ${{ inputs.secs }} * 25 / 100 ))' in text)
+    check_wake_schedule(text)
     check('the app-exec gate is enforced only when a home snapshot exists (#5)',
           'secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]' in text
           and 'app-exec check report-only (no home-band snapshot)' in text)

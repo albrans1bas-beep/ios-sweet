@@ -1,5 +1,10 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+**Wake schedule regression (#135).** The host test records the waiter's
+deadline, start and poll arguments for virtio, USB and no NIC at 4800 s.
+Linux passed 39/39 on the workflow from `855162e`. Changing only the
+virtio comparison to USB failed the virtio and USB checks (37/39).
+
 ### >>> UPDATE 2026-12-06 - virtio-net: address/route/traffic proven, Safari page still open <<<
 
 **What is proven in a booted CI guest** (run `47523692929`, kernel
