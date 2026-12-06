@@ -223,7 +223,8 @@ int main(int argc, char **argv) {
         def logs(records):
             with open(packets, 'wb') as fh:
                 fh.write(records)
-            return subprocess.check_output([exe, packets], text=True).splitlines()
+            return subprocess.check_output(
+                [exe, packets], encoding='utf-8', errors='replace').splitlines()
 
         for count in (63, 64, 65):
             lines = logs(frame(first, 53) + background * 256 + frame(first) * 4

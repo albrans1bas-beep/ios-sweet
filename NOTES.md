@@ -56,6 +56,9 @@ and fed its output to virtio acceptance. A pinned reply after 63, 64, or
 65 DNS replies passed. With only a continuation fragment after 64 replies,
 acceptance refused. The virtio and acceptance suites passed 23 and 37
 checks respectively. Kernel build and guest boot verification are pending.
+After reconciling with `d8dac95`, the fixture decodes logger output as UTF-8
+with replacement. All 25 hygiene, 23 virtio and 37 acceptance checks passed.
+The real-device probe skipped because qemu-system-aarch64 was unavailable.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
