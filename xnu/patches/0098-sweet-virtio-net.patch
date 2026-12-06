@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..10da6a6
 --- /dev/null
 +++ b/bsd/dev/sweet_vnet.c
-@@ -0,0 +1,999 @@
+@@ -0,0 +1,1030 @@
 +/*
 + * SWEET virtio-net (QEMU virt board): virtio-mmio transport + virtio-net.
 + *
@@ -183,7 +183,8 @@ index 0000000..10da6a6
 +	uint32_t tx_drops;
 +	uint32_t rx_errors;
 +	uint32_t tx_errors;
-+	uint32_t tx_flows;                  /* TCP/UDP frames logged (first few) */
++	uint32_t tx_flows;                  /* TCP/UDP frames logged (first 256) */
++	uint32_t rx_flows;                  /* replies logged (first 64) */
 +
 +	uint8_t mac[ETHER_ADDR_LEN];
 +	bool ready;
@@ -595,6 +596,36 @@ index 0000000..10da6a6
 +					stats.bytes_in = flen;
 +					vn.rx_frames++;
 +					vn.rx_bytes += flen;
++					/*
++					 * Response evidence (#108): log the first web/DNS
++					 * replies, so a TX to the page address can be matched
++					 * by an answer from it instead of a brighter screen.
++					 */
++					if (vn.rx_flows < 64 && flen >= ETHER_HDR_LEN + 20) {
++						const uint8_t *f =
++						    (const uint8_t *)(buf + VNET_HDR_LEN);
++						uint32_t ihl = (uint32_t)(f[14] & 0x0f) * 4;
++
++						if (f[12] == 0x08 && f[13] == 0x00 &&
++						    (f[23] == 6 || f[23] == 17) &&
++						    ihl >= 20 && flen >= ETHER_HDR_LEN + ihl + 4) {
++							const uint8_t *t = f + 14 + ihl;
++							unsigned sport =
++							    (unsigned)(t[0] << 8 | t[1]);
++
++							if (sport == 53 || sport == 80 ||
++							    sport == 443) {
++								printf("SWEET VNET: RX flow %s "
++								    "%u.%u.%u.%u:%u -> "
++								    "%u.%u.%u.%u:%u\n",
++								    f[23] == 6 ? "tcp" : "udp",
++								    f[26], f[27], f[28], f[29], sport,
++								    f[30], f[31], f[32], f[33],
++								    (unsigned)(t[2] << 8 | t[3]));
++								vn.rx_flows++;
++							}
++						}
++					}
 +					if (!vn.first_rx) {
 +						uint8_t *f = (uint8_t *)(buf + VNET_HDR_LEN);
 +						vn.first_rx = true;

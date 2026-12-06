@@ -358,6 +358,13 @@ def main():
     check('panic metric: a booted ring makes an incomplete fb decode measured zero',
           rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
           f'rc={rc} metrics={metrics}')
+    tmp = tempfile.mkdtemp()
+    rc, out, metrics = metric_run(
+        tmp, 'blank_screen',
+        b'SWEET VIO TEST: level 1: 20 checks, 0 failures\nexec SpringBoard\n')
+    check('panic metric: a blank frame with a booted ring is measured zero too',
+          rc == 0 and metrics.get('panic_count', {}).get('value') == 0,
+          f'rc={rc} metrics={metrics}')
     for status, ring, why in (
             ('incomplete_decode',
              b'SWEET VIO TEST: level 1: 20 checks, 1 failures\nexec SpringBoard\n',
@@ -406,6 +413,11 @@ def main():
           and '!inputs.skip_smoke' in text
           and 'fromJSON(inputs.secs) < 2400' in text
           and 'needs secs >= 2400' in text)
+    check('the smoke keeps the display awake with sweetfb_alwayson (#5)',
+          'sweetfb_alwayson=1' in text
+          and 'sweetfb_alwayson' in open(
+              os.path.join(os.path.dirname(WORKFLOW), 'xnu.yml'),
+              encoding='utf-8').read())
     check('the network tool inventory lists guest-absolute symlinks (#100)',
           '-L "/mnt/iosroot/$p"' in text
           and 'symlink target:' in text)

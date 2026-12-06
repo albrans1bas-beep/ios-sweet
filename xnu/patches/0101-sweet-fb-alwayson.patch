@@ -1,0 +1,24 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -535,6 +535,21 @@
+ 	case kSweetFBRequestPowerChange:
+ 		if (args->scalarInputCount >= 1) {
+ 			bool off = args->scalarInput[0] == 0;
++			int always = 0;
++			/*
++			 * sweetfb_alwayson=1: ignore the display power request.
++			 * Backboardd stops swapping while the panel is off, and
++			 * after a power cycle the panel kept the faded black
++			 * frame - the CI probes then read ~0.2 % for the rest
++			 * of the run (runs 47550520851, 47559717457,
++			 * 47571865665) even though the guest was alive.
++			 */
++			if (PE_parse_boot_argn("sweetfb_alwayson", &always,
++			    sizeof(always)) && always != 0) {
++				IOLog("SWEET FB: display %s ignored (sweetfb_alwayson)\n",
++				    off ? "off" : "on");
++				break;
++			}
+ 			IOLockLock(fFB->fLock);
+ 			if (off != fFB->fPowerOff) {
+ 				fFB->fPowerOff = off;

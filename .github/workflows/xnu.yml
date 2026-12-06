@@ -89,7 +89,7 @@ jobs:
         # applied, or malformed)" and keeps going, so a stale or misplaced patch
         # silently disappears from the kernel.  Assert a marker from each.
         run: |
-          for m in sweet_eat_logged sweetpanel 'SWEET VNET:' SweetHIDKeyboard sweet_fbdbg; do
+          for m in sweet_eat_logged sweetpanel 'SWEET VNET:' SweetHIDKeyboard sweet_fbdbg sweetfb_alwayson; do
             if ! grep -rq "$m" dxb/xnu; then
               echo "::error::patch marker missing from the source tree: $m"
               exit 1

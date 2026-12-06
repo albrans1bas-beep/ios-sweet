@@ -523,7 +523,7 @@ jobs:
           # Issue #5: net=virtio adds sweetnet=1, the gate for the
           # in-progress guest virtio-net driver. The default (none) and
           # the usb experiment keep the cmdline byte-identical.
-          CMDLINE="rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
+          CMDLINE="rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetfb_alwayson=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
           NET_ARGS=()
           case "${{ inputs.net }}" in
             usb) NET_ARGS+=(--net) ;;
@@ -623,7 +623,7 @@ jobs:
               bash tools/sweet-wait-guest.sh \
                 --mon "$MON" --outdir qemu-out \
                 --deadline "$WAIT_DEADLINE" \
-                --start $(( ${{ inputs.secs }} * 35 / 100 )) \
+                --start $(( ${{ inputs.secs }} * 25 / 100 )) \
                 --poll 120 --lo 20 --hi 45 \
                 --snap-cmd "python3 tools/sweet-runner.py --mon '$MON' snapshot-save resume1"
               WAIT_RC=$?
@@ -1032,16 +1032,17 @@ jobs:
               put('panic_count', 1, '')
           elif status == 'no_panic_observed':
               put('panic_count', 0, '')
-          elif (status == 'incomplete_decode'
+          elif (status in ('incomplete_decode', 'blank_screen')
                 and log is not None
                 and re.search(rb'SWEET VIO TEST: level 1: [1-9]\d* checks, '
                               rb'0 failures', log)
                 and b'exec SpringBoard' in log):
-              # The fb text decode can be incomplete on a white UI screen
-              # without the guest being unhealthy. Only a complete passing
-              # level-1 self-test plus SpringBoard is positive evidence, and
-              # only for incomplete_decode - a hung or crashed launcher stays
-              # unmeasured (#128). A panic would be in the same ring.
+              # The fb text decode can be incomplete or blank on a white
+              # or asleep UI screen without the guest being unhealthy. Only a
+              # complete passing level-1 self-test plus SpringBoard is
+              # positive evidence, and only for those decode statuses - a
+              # hung or crashed launcher stays unmeasured (#128). A panic
+              # would be in the same ring.
               put('panic_count', 0, '')
           else:
               print('panic_count not measured: status=%r, no explicit '
