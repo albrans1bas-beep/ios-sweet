@@ -867,6 +867,8 @@ def main():
           and mig.get('LastSystemVersion') == '20H392'
           and sbp.get('BKNoWatchdogs') is True
           and sbp.get('MCForceShowCloudConfigurationUI') is False
+          and sbp.get('SBDeviceLockBlocked') is True
+          and sbp.get('SBAutoLockTime') == 0
           and buddy.get('SetupDone') is True
           and buddy.get('SetupVersion') == 11
           and buddy_nb.get('ShouldRunDiagnosticsMiniBuddy') is False

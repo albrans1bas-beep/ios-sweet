@@ -221,6 +221,11 @@ def check_driver_patch():
           and 'dport == 53 || dport == 80 || dport == 443' in text,
           'issue #108: a real fetch leaves a flow line, not just a brighter frame')
 
+    check('the driver logs web replies too, so a fetch has a response',
+          'SWEET VNET: RX flow' in text
+          and 'vn.rx_flows < 64' in text,
+          'the request line alone is not a page')
+
     head = re.search(r'@@ -0,0 \+1,(\d+) @@\n', text)
     if head is None:
         check('the driver patch hunk header is a file creation', False)

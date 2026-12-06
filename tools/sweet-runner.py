@@ -65,28 +65,49 @@ class Runner:
         self.call('cont')
         print('resumed')
 
+    def hmp(self, command):
+        return self.call('human-monitor-command',
+                         **{'command-line': command})
+
+    def snapshot_name(self, name):
+        # The name is pasted into an HMP command line; a name with a space
+        # or a newline would run a second monitor command.
+        if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
+            print(f'snapshot name must be [A-Za-z0-9._-]+, got {name!r}',
+                  file=sys.stderr)
+            sys.exit(2)
+        return name
+
     def snapshot_save(self, name):
+        # HMP savevm, not QMP snapshot-save: the QMP form is a job that
+        # needs job-id and tag as well as vmstate, and run 47559717457
+        # failed with "Parameter 'job-id' is missing" (no snapshot, so no
+        # M0 gate). savevm is the same save_snapshot() call with the
+        # arguments filled in.
+        self.snapshot_name(name)
         self.call('stop')
         try:
-            self.call('snapshot-save', vmstate=name)
+            self.hmp(f'savevm {name}')
         finally:
             self.call('cont')
         print(f'snapshot saved: {name}')
 
     def snapshot_load(self, name):
+        self.snapshot_name(name)
         self.call('stop')
         try:
-            self.call('snapshot-load', vmstate=name)
+            self.hmp(f'loadvm {name}')
         finally:
             self.call('cont')
         print(f'snapshot loaded: {name}')
 
     def snapshot_list(self):
-        r = self.call('human-monitor-command', **{'command-line': 'info snapshots'})
+        r = self.hmp('info snapshots')
         print(r.rstrip() or '(no snapshots)')
 
     def snapshot_delete(self, name):
-        self.call('snapshot-delete', vmstate=name)
+        self.snapshot_name(name)
+        self.hmp(f'delvm {name}')
         print(f'snapshot deleted: {name}')
 
     def shutdown(self):

@@ -158,27 +158,34 @@ def main():
               and word in r.stdout,
               f'rc={r.returncode} sent={fake.commands}')
 
-    # 6-7: snapshot save/load pause first, resume after, in order
-    for action, expected in (('snapshot-save', 'snapshot-save'),
-                             ('snapshot-load', 'snapshot-load')):
+    # 6-7: snapshot save/load pause first, resume after, in order. The
+    # command inside is HMP savevm/loadvm: QMP snapshot-save is a job that
+    # also needs job-id and tag, and the missing job-id failed the real run
+    # 47559717457.
+    for action, hmp in (('snapshot-save', 'savevm resume1'),
+                        ('snapshot-load', 'loadvm resume1')):
         fake = FakeQmp()
         fake.start()
         r = run_cli([action, 'resume1'], fake)
         fake.close()
-        want = [('stop', {}), (expected, {'vmstate': 'resume1'}), ('cont', {})]
-        check(f'{action} sends stop, {expected}, cont in order',
+        want = [('stop', {}),
+                ('human-monitor-command', {'command-line': hmp}),
+                ('cont', {})]
+        check(f'{action} sends stop, {hmp!r}, cont in order',
               r.returncode == 0 and fake.commands == want,
               f'rc={r.returncode} sent={fake.commands}')
 
     # 8: a failed load still resumes the guest (the finally in the tool)
-    fake = FakeQmp(error_for='snapshot-load')
+    fake = FakeQmp(error_for='human-monitor-command')
     fake.start()
     r = run_cli(['snapshot-load', 'resume1'], fake)
     fake.close()
-    want = [('stop', {}), ('snapshot-load', {'vmstate': 'resume1'}), ('cont', {})]
+    want = [('stop', {}),
+            ('human-monitor-command', {'command-line': 'loadvm resume1'}),
+            ('cont', {})]
     check('a failed snapshot-load still resumes the guest',
           r.returncode != 0 and fake.commands == want
-          and 'snapshot-load' in r.stderr,
+          and 'human-monitor-command' in r.stderr,
           f'rc={r.returncode} sent={fake.commands} err={r.stderr.strip()[:80]!r}')
 
     # 9: snapshot-list prints the monitor text unchanged
@@ -196,11 +203,23 @@ def main():
     fake.start()
     r = run_cli(['snapshot-delete', 'resume1'], fake)
     fake.close()
-    check('snapshot-delete sends snapshot-delete with the name',
+    check('snapshot-delete sends delvm with the name',
           r.returncode == 0
-          and fake.commands == [('snapshot-delete', {'vmstate': 'resume1'})]
+          and fake.commands == [('human-monitor-command',
+                                 {'command-line': 'delvm resume1'})]
           and 'snapshot deleted: resume1' in r.stdout,
           f'rc={r.returncode} sent={fake.commands}')
+
+    # 10b: a name that would run a second HMP command is refused before
+    # any QMP traffic.
+    fake = FakeQmp()
+    fake.start()
+    r = run_cli(['snapshot-save', 'a b'], fake)
+    fake.close()
+    check('a snapshot name with a space is refused before QMP',
+          r.returncode == 2 and fake.commands == []
+          and 'snapshot name must be' in r.stderr,
+          f'rc={r.returncode} sent={fake.commands} err={r.stderr.strip()[:80]!r}')
 
     # 11: shutdown
     fake = FakeQmp()
