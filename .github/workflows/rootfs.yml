@@ -523,7 +523,7 @@ jobs:
           # Issue #5: net=virtio adds sweetnet=1, the gate for the
           # in-progress guest virtio-net driver. The default (none) and
           # the usb experiment keep the cmdline byte-identical.
-          CMDLINE="rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
+          CMDLINE="rd=vroot0 debug=0xc serial=3 cpus=2 keepsyms=1 unentitled_ios_sim_launch ignition_level=1 launchd_unsecure_cache=1 launchd_ios_sessions=1 sweetvio_test=1 sweetfb_noconsole=1 sweetfb_alwayson=1 sweetproc_dump=600 sweet_exit_trace=1 sweet_sample=450 sweet_sample_names=SpringBoard,MobileGestaltHel,lsd,cfprefsd,containermanager,launchd,backboardd sweet_nosync=1 -enable_kprintf_spam -noprogress wdt=-1 sweetpanel=1125x2436"
           NET_ARGS=()
           case "${{ inputs.net }}" in
             usb) NET_ARGS+=(--net) ;;

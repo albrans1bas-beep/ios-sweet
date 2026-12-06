@@ -72,6 +72,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WEBKIT_RE = 'exec com.apple.WebKit.Networking'
 VNET_RE = 'SWEET VNET:'
 FLOW_RE = 'SWEET VNET: TX flow'
+RX_FLOW_RE = 'SWEET VNET: RX flow'
 # The `net=virtio` image pins example.com to these Cloudflare A records
 # (sweet-root-tweaks.py --pin-host in rootfs.yml). The acceptance wants a
 # flow to one of them, so Safari's unrelated background traffic cannot
@@ -270,16 +271,18 @@ def rung_webkit(outdir):
 
 
 def rung_flow(outdir, want_ips=PAGE_IPS):
-    """A web flow to the pinned page address: the fetch is real.
+    """A web request to the pinned page and its reply: the fetch is real.
 
-    The driver logs `SWEET VNET: TX flow tcp|udp ... -> ...:80|443` for the
-    first few web transactions (#108). A Settings screen change cannot make
-    this line, a DNS query (UDP 53) does not count, and Safari's own
-    background Apple traffic does not match the example.com addresses the
-    image pins. Missing logs are unknown; logs without such a flow are
-    refused.
+    The driver logs `SWEET VNET: TX flow ... -> ...:80|443` and
+    `SWEET VNET: RX flow ...:80|443 -> ...` (#108). A Settings screen
+    change cannot make these lines, a DNS query alone does not count, and
+    Safari's background Apple traffic does not match the example.com
+    addresses the image pins. Requiring the request *and* the reply ties
+    the evidence to the page. Missing logs are unknown; logs without the
+    pair are refused.
     """
     seen = []
+    tx = rx = None
     for name in LOG_NAMES:
         path = os.path.join(outdir, name)
         if not os.path.isfile(path):
@@ -288,20 +291,31 @@ def rung_flow(outdir, want_ips=PAGE_IPS):
         try:
             with open(path, encoding='utf-8', errors='replace') as f:
                 for line in f:
-                    if FLOW_RE not in line:
+                    if FLOW_RE in line:
+                        m = re.search(
+                            r'->\s*(\d+\.\d+\.\d+\.\d+):(\d+)', line)
+                    elif RX_FLOW_RE in line:
+                        m = re.search(
+                            r'RX flow \w+ (\d+\.\d+\.\d+\.\d+):(\d+)', line)
+                    else:
                         continue
-                    m = re.search(r'->\s*(\d+\.\d+\.\d+\.\d+):(\d+)', line)
-                    if m is None:
+                    if m is None or m.group(2) not in ('80', '443'):
                         continue
                     if want_ips and m.group(1) not in want_ips:
                         continue
-                    if m.group(2) not in ('80', '443'):
-                        continue
-                    return True, '%s: %s' % (name, line.strip()[:160])
+                    if FLOW_RE in line and tx is None:
+                        tx = line.strip()[:160]
+                    elif RX_FLOW_RE in line and rx is None:
+                        rx = line.strip()[:160]
         except OSError:
             continue
     if not seen:
         return None, 'no captured logs (%s) - cannot tell' % ', '.join(LOG_NAMES)
+    if tx and rx:
+        return True, 'tx: %s | rx: %s' % (tx, rx)
+    if tx:
+        return False, ('requested %s but no reply was logged: %s'
+                       % (', '.join(want_ips), tx))
     return False, ('no %r line to %s:80/443 in %s - no page fetch was observed'
                    % (FLOW_RE, ', '.join(want_ips) if want_ips else 'a web port',
                       ', '.join(seen)))

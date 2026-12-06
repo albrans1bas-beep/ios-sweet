@@ -94,6 +94,8 @@ VNET_READY_LINE = ('SWEET VNET: vnet0 up; DHCP expects 10.0.2.15/24 via '
 
 VNET_FLOW_LINE = ('SWEET VNET: TX flow tcp 10.0.2.15:49152 -> '
                   '172.66.147.243:443\n')
+VNET_RX_LINE = ('SWEET VNET: RX flow tcp 172.66.147.243:443 -> '
+                '10.0.2.15:49152\n')
 
 
 def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
@@ -114,6 +116,8 @@ def make_outdir(tmp, *, network='usb-net', record=True, logs=None,
         logs = list(logs)
         if vnet and flow:
             logs.append(flow_line)
+            if flow_line == VNET_FLOW_LINE:
+                logs.append(VNET_RX_LINE)
         with open(os.path.join(out, 'sweetlog.txt'), 'w', encoding='utf-8',
                   newline='\n') as f:
             f.writelines(logs)
@@ -340,6 +344,7 @@ def main():
                 f.write('SWEET VNET: TX flow tcp 10.0.2.15:%d -> '
                         '203.0.113.9:443\n' % (40000 + i))
             f.write(VNET_FLOW_LINE)
+            f.write(VNET_RX_LINE)
         rc, so, se = run(out, '--mode', 'virtio', '--expect', 'accepted')
         check('#125: the pinned flow is still found after 16 background flows',
               rc == 0 and verdict_of(so) == 'accepted',

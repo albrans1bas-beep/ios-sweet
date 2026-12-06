@@ -93,7 +93,8 @@ def test_resolve_key(tmp):
           k.resolve_key("~") == ("grave_accent", True))
     check("plus maps to shift+equal",
           k.resolve_key("+") == ("equal", True))
-    check("space maps to space", k.resolve_key(" ") == ("space", False))
+    check("space maps to QEMU's spc qcode",
+          k.resolve_key(" ") == ("spc", False))
     check("ret is a friendly name", k.resolve_key("ret") == ("ret", False))
     check("enter is an alias for ret",
           k.resolve_key("enter") == ("ret", False))
@@ -178,8 +179,8 @@ def test_type_text(tmp):
     k = keys.Keys(touch)
     with redirect_stdout(io.StringIO()):
         k.type_text("a b")
-    check("space types as the space qcode",
-          qcodes_of(touch.calls[1]) == ["space"], str(touch.calls))
+    check("space types as QEMU's spc qcode",
+          qcodes_of(touch.calls[1]) == ["spc"], str(touch.calls))
     try:
         with redirect_stdout(io.StringIO()):
             k.type_text("caf\u20ac")
