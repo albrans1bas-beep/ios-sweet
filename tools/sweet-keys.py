@@ -16,7 +16,7 @@ session from sweet-input.py (same monitor endpoint, same
 send-key call) and adds the mapping and typing on top. Without --mon
 the endpoint is read from OUTDIR/mon.txt (default D:\\ios\\run\\out).
 """
-import argparse, importlib.util, os, re, sys
+import argparse, importlib.util, os, re, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -30,6 +30,9 @@ def load_sweet_input():
 
 # Friendly name -> QEMU qcode. Single letters and digits map to
 # themselves; everything else is listed here.
+# Delay after each typed character (QEMU's hold-time plus guest drain time).
+FIRMWARE_KEY_MS = 250
+
 KEYMAP = {
     'up': 'up', 'down': 'down', 'left': 'left', 'right': 'right',
     'enter': 'ret', 'ret': 'ret', 'return': 'ret',
@@ -134,6 +137,11 @@ class Keys:
                 sys.exit(f'cannot type character: {ch!r}')
             q, shift = TYPEMAP[ch]
             self.send(['shift', q] if shift else [q])
+            # TCG guests drain the virtio keyboard slowly; back-to-back
+            # send-key calls lost the tail of "Safari" in run 47607494337
+            # (only S a f a r reached the HID service). One event per
+            # FIRMWARE_KEY_MS keeps the queue short.
+            time.sleep(FIRMWARE_KEY_MS / 1000.0)
         print(f'typed {len(text)} characters')
 
 
