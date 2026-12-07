@@ -41,12 +41,12 @@ required `job-id`/`tag` and every run logged "Parameter 'job-id' is
 missing" (no `resume1`, no M0 gate). `658a55a` switches to HMP
 `savevm`/`loadvm`/`delvm`.
 
-**Latest run:** `47634272986` (head `481133c`, `secs=4800`). The guest ring
-shows the whole keyboard drive reaching the HID service - Command-Space,
-"Safari", Return twice, Command-L, "example.com", Return twice - but no
-`exec MobileSafari` and no `TX flow` to the pinned address: Spotlight
-opened a text field yet never launched the app, and the panel stayed
-black. So the keyboard path is proven, the app-launch path is not.
+**Latest run:** `47634272986` (head `481133c`, `secs=4800`). The guest HID
+service logged Command-Space, "Safari", Return twice, Command-L, "example.com",
+and Return twice. The archived `spotlight.png` and `safari.png` are identical:
+both show a centered spinner on black. Whether Spotlight opened or a text field
+had focus between captures is unknown. The guest ring contains no
+`exec MobileSafari` or `TX flow` to the pinned address.
 
 The display still goes black after ~1000 s in most runs even with
 `sweetfb_alwayson` (display power requests ignored) and the lock-block
