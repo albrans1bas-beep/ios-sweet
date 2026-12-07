@@ -867,8 +867,15 @@ def main():
           and mig.get('LastSystemVersion') == '20H392'
           and sbp.get('BKNoWatchdogs') is True
           and sbp.get('MCForceShowCloudConfigurationUI') is False
-          and sbp.get('SBDeviceLockBlocked') is True
+          and sbp.get('SBDeviceLockBlocked') is False
+          and sbp.get('SBDeviceLockFailedAttempts') == 0
           and sbp.get('SBAutoLockTime') == 0
+          and sbp.get('SBDontLockEver') is True
+          and sbp.get('SBDisableIdleSleep') is True
+          and sbp.get('SBDisableAutoDim') is True
+          and sbp.get('SBDontDimOrLockOnAC') is True
+          and sbp.get('SBDisableAttentionAwareness') is True
+          and sbp.get('SBSupportTapToWake') is True
           and buddy.get('SetupDone') is True
           and buddy.get('SetupVersion') == 11
           and buddy_nb.get('ShouldRunDiagnosticsMiniBuddy') is False

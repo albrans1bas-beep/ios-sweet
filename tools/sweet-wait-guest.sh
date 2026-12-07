@@ -186,10 +186,21 @@ done
 
 [ -n "$MON" ] || usage
 
-probe_lit() {
-  # Prints the lit percentage, or nothing when the probe cannot read the panel.
+probe_state() {
+  # Prints "<lit> <lock>" or nothing when the probe cannot read the panel.
+  # The lock flag is optional in the line so older stubs/tests that only
+  # print "lit N%" still parse (lock defaults to 0). lock=1 means the
+  # frame carries the lock screen's centred Emergency pill, so a 20-45%
+  # reading is not the home screen and must not be accepted (#5).
   "$PYTHON" tools/sweet-latency.py --mon "$MON" --probe 2>/dev/null \
-    | sed -n 's/.*lit \([0-9.]*\)%.*/\1/p' | head -1
+    | awk '/^probe: panel/ {
+        lit = ""; lock = 0;
+        for (i = 1; i <= NF; i++) {
+          if ($i == "lit") { lit = $(i + 1); gsub(/%/, "", lit) }
+          if ($i == "lock") { lock = $(i + 1) }
+        }
+        if (lit != "") { print lit, lock; exit }
+      }'
 }
 
 is_dark() {
@@ -249,8 +260,12 @@ fi
 
 while [ "$(elapsed)" -lt "$DEADLINE" ]; do
   PROBE_TRIED=1
-  LIT=$(probe_lit)
-  if [ -n "$LIT" ]; then
+  STATE=$(probe_state)
+  case "$STATE" in
+    *' '*) LIT=${STATE%% *}; LOCK=${STATE##* } ;;
+    *) LIT=$STATE; LOCK=0 ;;
+  esac
+  if [ -n "$STATE" ]; then
     EVER_READ=1
   fi
   check_deadline
@@ -262,14 +277,18 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
     sleep_capped "$POLL"
     continue
   fi
-  echo "wait-guest: $(elapsed)s lit ${LIT}%"
+  echo "wait-guest: $(elapsed)s lit ${LIT}% lock ${LOCK}"
   if in_band "$LIT"; then
-    if save_snapshot "$LIT"; then
-      echo "WAIT_GUEST=ready lit=${LIT}% at=$(elapsed)s"
-      exit 0
+    if [ "$LOCK" = "1" ]; then
+      echo "wait-guest: $(elapsed)s lit ${LIT}% is the lock screen, not the home screen"
+    else
+      if save_snapshot "$LIT"; then
+        echo "WAIT_GUEST=ready lit=${LIT}% at=$(elapsed)s"
+        exit 0
+      fi
+      echo "WAIT_GUEST=snapshot_failed"
+      exit 5
     fi
-    echo "WAIT_GUEST=snapshot_failed"
-    exit 5
   fi
 
   # Not there yet. Wake the display and try the unlock gesture, which the guest
@@ -290,20 +309,28 @@ while [ "$(elapsed)" -lt "$DEADLINE" ]; do
     break
   fi
   PROBE_TRIED=1
-  LIT2=$(probe_lit)
-  if [ -n "$LIT2" ]; then
+  STATE2=$(probe_state)
+  case "$STATE2" in
+    *' '*) LIT2=${STATE2%% *}; LOCK2=${STATE2##* } ;;
+    *) LIT2=$STATE2; LOCK2=0 ;;
+  esac
+  if [ -n "$STATE2" ]; then
     EVER_READ=1
   fi
   check_deadline
   if [ -n "$LIT2" ]; then
-    echo "wait-guest: $(elapsed)s after the gesture lit ${LIT2}%"
+    echo "wait-guest: $(elapsed)s after the gesture lit ${LIT2}% lock ${LOCK2}"
     if in_band "$LIT2"; then
-      if save_snapshot "$LIT2"; then
-        echo "WAIT_GUEST=ready lit=${LIT2}% at=$(elapsed)s"
-        exit 0
+      if [ "$LOCK2" = "1" ]; then
+        echo "wait-guest: $(elapsed)s lit ${LIT2}% is the lock screen, not the home screen"
+      else
+        if save_snapshot "$LIT2"; then
+          echo "WAIT_GUEST=ready lit=${LIT2}% at=$(elapsed)s"
+          exit 0
+        fi
+        echo "WAIT_GUEST=snapshot_failed"
+        exit 5
       fi
-      echo "WAIT_GUEST=snapshot_failed"
-      exit 5
     fi
   else
     # Same outage as the first probe (#51): the gesture may have landed

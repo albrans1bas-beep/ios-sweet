@@ -361,7 +361,7 @@ jobs:
         run: python3 tools/test_sweet_watchdog.py
       - name: Metric gate tests (8 checks, issue #8 safety rule, no guest)
         run: python3 tools/test_sweet_metric_gate.py
-      - name: Boot-to-home derivation tests (38 checks, fake fb PNGs, no guest)
+      - name: Boot-to-home derivation tests (39 checks, fake fb PNGs, no guest)
         run: python3 tools/test_sweet_boot_to_home.py
       - name: Snapshot tests (6 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_snap.py
@@ -375,7 +375,7 @@ jobs:
         run: python3 tools/test_sweet_soak_report.py
       - name: Sandbox review tests (20 checks, fake logs, no guest)
         run: python3 tools/test_sweet_sandbox_review.py
-      - name: Latency tests (28 checks, fake QMP over TCP, no guest)
+      - name: Latency tests (32 checks, fake QMP over TCP, no guest)
         run: python3 tools/test_sweet_latency.py
       - name: Persistent log tests (20 checks, synthetic AREA.bin, no guest)
         run: python3 tools/test_sweet_log.py

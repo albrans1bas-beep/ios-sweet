@@ -648,11 +648,18 @@ jobs:
                    echo "the probe could not read the panel at all" ;;
                 *) echo "wait-guest exited $WAIT_RC" ;;
               esac
-              # The app-launch evidence (M0) is still wanted whether or not the
-              # snapshot landed: tap Settings and show the screen after it.
-              python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
-              sleep 30
-              python3 tools/sweet-latency.py --mon "$MON" --probe || true
+              # The app-launch evidence (M0) needs a real home screen: a tap
+              # on a lock screen can enter passcode digits and turn a late
+              # boot into "iPhone Unavailable" (runs 47621812614 /
+              # 47634272986 both drove a locked device), so drive only when
+              # the home snapshot landed.
+              if [ "$SNAPSHOT_TAKEN" = "1" ]; then
+                python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out tap 172 875 || true
+                sleep 30
+                python3 tools/sweet-latency.py --mon "$MON" --probe || true
+              else
+                echo "guest never reached home -- skipping the app drive"
+              fi
               # W2 virtio-net: the network acceptance needs Safari to run.
               # The M0 tap above leaves the guest in Settings, so go Home
               # and tap the dock icon. This image's dock carries a single
@@ -666,7 +673,7 @@ jobs:
               # (iOS 16 puts it at the bottom), type a real host and
               # press return. sweet-shot after the load keeps the screen
               # as evidence even when the run fails later.
-              if [ "${{ inputs.net }}" = "virtio" ]; then
+              if [ "${{ inputs.net }}" = "virtio" ] && [ "$SNAPSHOT_TAKEN" = "1" ]; then
                 python3 tools/sweet-input.py --mon "$MON" --outdir qemu-out home || true
                 sleep 15
                 python3 tools/sweet-shot.py --mon "$MON" --out qemu-out/home.png || true
