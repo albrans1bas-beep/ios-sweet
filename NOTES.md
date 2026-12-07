@@ -25,6 +25,11 @@ Settings tap and the Safari drive only when the home snapshot landed, so a
 late boot can no longer be driven into a lockout. Run `47917713103` is the
 first boot with the corrected prefs.
 
+Host regression checks for #137 and #138 use a synthetic lock screen.
+The post-run gate skips the locked 120 s frame and records 240 s when the
+next capture shows home. The waiter rejects CRLF-terminated lock readings
+before and after the wake gesture and snapshots on the next home reading.
+
 **WSM (mxhm11cr/WSM) is not a shortcut for this target.** Its "iOS
 Simulator" is Apple's CoreSimulator running inside a macOS guest (Xcode,
 `xcrun simctl`), not an iOS device image: it cannot boot this arm64 rootfs

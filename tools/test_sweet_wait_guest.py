@@ -166,12 +166,14 @@ sys.exit(1)
 SLOW_PREFIX = 'import time; time.sleep(2.2)\n'
 
 
-def sandbox(values, snap_log, slow=False, slow_tap=False):
+def sandbox(values, snap_log, slow=False, slow_tap=False, crlf=False):
     """A temp cwd holding stub tools/ and the scripts under test."""
     tmp = tempfile.mkdtemp(prefix='wait-guest-')
     tools = os.path.join(tmp, 'tools')
     os.makedirs(tools)
     latency = (SLOW_PREFIX + LATENCY_STUB) if slow else LATENCY_STUB
+    if crlf:
+        latency = "import sys\nsys.stdout.reconfigure(newline='\\r\\n')\n" + latency
     gesture = TAP_SLOW_INPUT_STUB if slow_tap else (
         (SLOW_PREFIX + INPUT_STUB) if slow else INPUT_STUB)
     with open(os.path.join(tools, 'sweet-latency.py'), 'w', encoding='utf-8') as f:
@@ -324,6 +326,14 @@ def main():
           f'rc={r.returncode}')
     check('the lock screen is not snapshotted', snaps(snap_log) == 1,
           f'runs={snaps(snap_log)}')
+
+    # Distinct lit readings identify which probe authorized the snapshot.
+    tmp = sandbox(['30L', '31L', '32'], '', crlf=True)
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0')
+    check('CRLF locks at both probes are rejected before the home snapshot',
+          r.returncode == 0 and 'WAIT_GUEST=ready lit=32%' in r.stdout
+          and r.stdout.count('is the lock screen, not the home screen') == 2
+          and snaps(snap_log) == 1, r.stdout)
 
     # 4-5: never in band -> deadline, with a lit figure at every poll.
     # A nonzero --poll is required here so the loop sleeps between polls
