@@ -293,7 +293,52 @@ def date_calls(tmp):
         return int(f.read().strip() or 0)
 
 
+def check_rootfs_metric_gestures():
+    # Replay the shipped smoke step from the full-length UI drive through
+    # bridge ping. All guest-facing commands are stubbed.
+    workflow = (HERE.parent / '.github/workflows/rootfs.yml').read_text(encoding='utf-8')
+    start = workflow.index('          if [ "${{ inputs.secs }}" -ge 2400 ]; then')
+    end = workflow.index('          SMOKE_RC=0', start)
+    drive = workflow[start:end].replace('${{ inputs.secs }}', '4800').replace(
+        '${{ inputs.net }}', 'virtio')
+    stubs = '''set -eu
+GITHUB_ENV=github-env
+wait_rc=$1
+mkdir qemu-out
+echo tcp:127.0.0.1:1 > qemu-out/mon.txt
+echo dummy > qemu-out/bridge.txt
+sleep() { :; }
+bash() {
+  [[ $1 == tools/sweet-wait-guest.sh ]] || exit 99
+  echo waiter >> calls
+  return "$wait_rc"
+}
+python3() {
+  case "$1" in
+    -c) cat qemu-out/mon.txt ;;
+    *) echo "$*" >> calls ;;
+  esac
+}
+'''
+    for rc in (3, 4, 5, 0):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'replay.sh').write_bytes((stubs + drive).encode('utf-8'))
+            subprocess.run([BASH, 'replay.sh', str(rc)], cwd=tmp,
+                           capture_output=True, encoding='utf-8',
+                           errors='replace', timeout=30, check=True)
+            calls = (root / 'calls').read_text().splitlines()
+            metrics = [line.split()[5] for line in calls if line.startswith('tools/sweet-metrics.py ')]
+            expected = ['tap-latency', 'scroll-fps'] if rc == 0 else []
+            check(f'rootfs metric gestures and bridge ping after waiter exit {rc}',
+                  calls.count('waiter') == 1 and metrics == expected
+                  and (root / 'qemu-out/bridge-ping.txt').read_text().strip() == 'answered'
+                  and 'tools/sweetctl.py --outdir qemu-out ping' in calls,
+                  f'metrics={metrics}')
+
+
 def main():
+    check_rootfs_metric_gestures()
     # 1-2: ready on the first in-band poll, snapshotted exactly once
     tmp = sandbox([5, 30], '')
     r, snap_log = run(tmp, '--deadline', '60', '--start', '0')

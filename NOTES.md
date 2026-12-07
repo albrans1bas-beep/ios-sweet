@@ -1,5 +1,9 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+**Rootfs smoke (#139):** Tap latency and scroll FPS now require a successful
+home wait and snapshot. Host-only Bash replays cover waiter exits 3, 4, 5
+and 0, including bridge ping in all four cases.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot

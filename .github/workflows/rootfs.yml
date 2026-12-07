@@ -726,7 +726,8 @@ jobs:
             # before `wait $QPID` ends the run. `|| true` so a failed
             # measurement never fails a boot that otherwise worked — the
             # gate skips missing metrics by design.
-            if [ -n "$MON" ]; then
+            # Both measurements send gestures, just like the app drive.
+            if [ "$SNAPSHOT_TAKEN" = "1" ]; then
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
               python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
             fi
