@@ -1,5 +1,37 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
+
+**Root cause of the missing home screen / Safari drive (#5):** every CI boot
+since the always-on work was sitting on the iOS lockout screen, not the home
+screen. `home.png` and the 1800-3000 s frames from run `47621812614` show the
+dark wallpaper, a ticking clock and "iPhone Unavailable" with an Emergency
+button; run `47634272986` was still on the boot spinner at 1560 s and then
+went black. The tweak was the cause: `SBDeviceLockBlocked` is SpringBoard's
+lockout *state*, so writing it `True` into a fresh rootfs marked the device
+disabled. No key or tap can reach an app from there, which is why the whole
+keyboard drive (Command-Space, "Safari", Return, Command-L, "example.com")
+reached the HID service and still produced no `exec MobileSafari` and no
+`TX flow`.
+
+**Fix (`8e7293b`):** write the documented SpringBoardFoundation keys instead -
+`SBDontLockEver`, `SBDisableIdleSleep`, `SBDisableAutoDim`,
+`SBDontDimOrLockOnAC`, `SBDisableAttentionAwareness`, `SBSupportTapToWake` -
+clear `SBDeviceLockFailedAttempts`/the block timestamp, and set
+`SBDeviceLockBlocked` False. `sweet-wait-guest.sh` now rejects an in-band
+frame that carries the lock screen's centred Emergency pill
+(`sweet-latency.py --probe` prints `lock 0|1`), and `rootfs.yml` runs the
+Settings tap and the Safari drive only when the home snapshot landed, so a
+late boot can no longer be driven into a lockout. Run `47917713103` is the
+first boot with the corrected prefs.
+
+**WSM (mxhm11cr/WSM) is not a shortcut for this target.** Its "iOS
+Simulator" is Apple's CoreSimulator running inside a macOS guest (Xcode,
+`xcrun simctl`), not an iOS device image: it cannot boot this arm64 rootfs
+and its networking is the macOS guest's own stack. The transferable part is
+only the OS-level idle suppression (`pmset -a displaysleep 0 sleep 0`,
+screensaver idle 0), which maps to the SpringBoard keys above.
+
 ### >>> UPDATE 2026-12-06 - virtio-net: address/route/traffic proven, Safari page still open <<<
 
 **What is proven in a booted CI guest** (run `47523692929`, kernel
