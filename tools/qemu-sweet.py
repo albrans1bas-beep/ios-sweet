@@ -1043,32 +1043,36 @@ def main():
             except OSError as e:
                 print(f'snapshot failed: {e}', file=sys.stderr)
             next_snap += a.snap_every
-    result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
     if p.poll() is None:
-
         saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
         saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
                   for name, va, size in dumps]
-        _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
-        open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
-        p.kill()
-        p.wait()
-        raw = open(f'{out}/fb.raw', 'rb').read()
-        stride = fb_stride(out)
-        write_png(f'{out}/fb.png', raw, stride)
-        result = {'status': 'not_decoded', 'fb_stride': stride}
-        if font is not None:
-            screen, unknown = decode_screen(raw, font, stride)
-            open(f'{out}/fb.txt', 'w').write(screen)
-            result = screen_result(screen, unknown)
-        os.unlink(f'{out}/fb.raw')
+        try:
+            _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
+            with open(f'{out}/regs.txt', 'w') as f:
+                f.write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
+            with open(f'{out}/fb.raw', 'rb') as f:
+                raw = f.read()
+            stride = fb_stride(out)
+            write_png(f'{out}/fb.png', raw, stride)
+            result = {'status': 'not_decoded', 'fb_stride': stride}
+            if font is not None:
+                screen, unknown = decode_screen(raw, font, stride)
+                open(f'{out}/fb.txt', 'w').write(screen)
+                result = screen_result(screen, unknown)
+            os.unlink(f'{out}/fb.raw')
+        except (OSError, ValueError) as exc:
+            print(f'final capture failed: {exc}', file=sys.stderr)
+            result = {'status': 'capture_failed', 'capture_error': str(exc)}
+        finally:
+            # A failed monitor handshake must still release the overlay.
+            p.kill()
+            p.wait()
     else:
+        result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
         print(f'qemu exited early: {p.returncode}', file=sys.stderr)
-    for f in ('ram.bin',):
-        os.unlink(f'{out}/{f}')
+    os.unlink(f'{out}/ram.bin')
     if hung:
-        # The stop/dump/decode above still ran, so fb.png + regs.txt exist
-        # for diagnosis; only the verdict changes.
         result['status'] = 'watchdog_hung'
         result['watchdog_idle_s'] = round(idle_s, 1)
     if settings is not None:
@@ -1087,12 +1091,13 @@ def main():
     result['log_rotations'] = log_rotations
     open(f'{out}/result.json', 'w').write(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result), file=sys.stderr)
-    print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
+    if 'capture_error' not in result and result['status'] != 'qemu_exited':
+        print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
     if hung:
         return 4
     if a.fail_on_panic and result['status'] == 'panic':
         return 2
-    if result['status'] == 'qemu_exited':
+    if result['status'] in ('qemu_exited', 'capture_failed'):
         return 1
 
 

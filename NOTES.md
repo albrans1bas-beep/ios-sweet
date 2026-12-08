@@ -25,6 +25,11 @@ Settings tap and the Safari drive only when the home snapshot landed, so a
 late boot can no longer be driven into a lockout. Run `47917713103` is the
 first boot with the corrected prefs.
 
+**Final capture cleanup (#141):** the host launcher replay injects the
+final QMP greeting timeout seen in run 47917713103. It verifies that the
+launcher reaps QEMU, removes ram.bin, preserves periodic evidence and
+returns a failed capture record. The monitor timeout cause is still unknown.
+
 **WSM (mxhm11cr/WSM) is not a shortcut for this target.** Its "iOS
 Simulator" is Apple's CoreSimulator running inside a macOS guest (Xcode,
 `xcrun simctl`), not an iOS device image: it cannot boot this arm64 rootfs
