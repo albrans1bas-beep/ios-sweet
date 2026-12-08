@@ -86,6 +86,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'qemu-sweet.py')
@@ -432,8 +434,59 @@ class StubSession:
         return Sock(), call
 
 
+def check_final_capture(mode):
+    mod = load_tool()
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        payload = out / 'payload.bin'
+        payload.write_bytes(fake_payload())
+        periodic = out / 'fb-120s.png'
+        periodic.write_bytes(b'periodic evidence')
+
+        def capture(mon, *commands, pmemsaves):
+            if mode == 'timeout':
+                raise TimeoutError('monitor greeting timed out')
+            for _, size, filename in pmemsaves:
+                Path(filename).write_bytes(bytes(size))
+            return ['', 'register dump']
+
+        child = Mock()
+        child.returncode = 7 if mode == 'exited' else None
+        child.poll.return_value = child.returncode
+        args = [TOOL, str(payload), tmp, '--secs', '0', '--panel', '8x8']
+        with patch.object(sys, 'argv', args), \
+                patch.object(mod, 'find_qemu', return_value='fake-qemu'), \
+                patch.object(mod.subprocess, 'run', return_value=Mock(stdout='fake QEMU')), \
+                patch.object(mod.subprocess, 'Popen', return_value=child), \
+                patch.object(mod, 'qmp', side_effect=capture) as monitor:
+            rc = mod.main()
+
+        record = json.loads((out / 'result.json').read_text())
+        check(f'{mode}: temporary RAM removed and periodic frame preserved',
+              not (out / 'ram.bin').exists() and periodic.read_bytes() == b'periodic evidence')
+        if mode == 'exited':
+            check('early exit retains return code and skips final capture',
+                  rc == 1 and record['status'] == 'qemu_exited' and record['qemu_returncode'] == 7
+                  and not monitor.called and not child.kill.called)
+        else:
+            check(f'{mode}: child killed and reaped after final capture attempt',
+                  [c[0] for c in child.method_calls][-2:] == ['kill', 'wait'] and monitor.called)
+            if mode == 'timeout':
+                check('QMP timeout returns a failed run record without final frame',
+                      rc == 1 and record['status'] == 'capture_failed'
+                      and 'greeting timed out' in record['capture_error']
+                      and not (out / 'fb.png').exists())
+            else:
+                check('ordinary capture saves the frame and registers',
+                      rc is None and record['status'] == 'not_decoded'
+                      and (out / 'fb.png').is_file() and (out / 'regs.txt').read_text() == 'register dump')
+
+
 def main():
     mod = load_tool()
+
+    for mode in ('success', 'timeout', 'exited'):
+        check_final_capture(mode)
 
     # 1: the fixture itself is a payload build_image() accepts
     # (entry_pa is a physical address: entry_va + phys_base - virt_base)
