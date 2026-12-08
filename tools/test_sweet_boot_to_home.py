@@ -93,7 +93,7 @@ def apply_filter(f, raw, prev, channels):
 
 
 def write_frame(path, width, height, white_rows=(), white_spans=(),
-                colour=2, filters=None):
+                colour=2, filters=None, span_level=255):
     """A launcher-format fb PNG: 8-bit RGB(A), one filter byte per row.
 
     white_rows are fully white; white_spans are (y, x0, x1) white runs
@@ -115,7 +115,7 @@ def write_frame(path, width, height, white_rows=(), white_spans=(),
         elif y in spans:
             row = bytearray(black)
             for x0, x1 in spans[y]:
-                row[x0 * channels:x1 * channels] = b'\xff' * ((x1 - x0) * channels)
+                row[x0 * channels:x1 * channels] = bytes([span_level]) * ((x1 - x0) * channels)
             raw = bytes(row)
         else:
             raw = black
@@ -260,6 +260,19 @@ def main():
             check(f'home after a locked PNG (colour {colour}) sets the later time',
                   rc == 0 and metrics.get('boot_to_home', {}).get('value') == 240,
                   f'rc={rc} metrics={metrics}')
+
+    # A dim translucent button over dark wallpaper (#140). A home control
+    # with the same grey stripe extending below the button has no lower edge.
+    with tempfile.TemporaryDirectory() as tmp:
+        outdir = small_frames(tmp, {})
+        for seconds, last_row in ((120, 376), (240, 399)):
+            spans = [(y, 60, 100) for y in range(354, last_row + 1)]
+            write_frame(os.path.join(outdir, f'fb-{seconds}s.png'), 160, 400,
+                        white_rows=range(150, 250), white_spans=spans, span_level=46)
+        rc, out, metrics = run_block(tmp)
+        check('dim lock is skipped and the later home control is measured',
+              rc == 0 and metrics.get('boot_to_home', {}).get('value') == 240,
+              f'rc={rc} out={out}')
 
     # A 93% white flash is above the band and does not count.
     tmp = tempfile.mkdtemp()

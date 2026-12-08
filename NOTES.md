@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### #140 — dim lock-screen replay
+
+On the #137/#138 classifier base (`b431b4f`), run 47621812614's
+4320 s frame counted as home. The updated metric rejects the 2400,
+4320 and 4680 s lock frames and leaves boot time unmeasured. This was
+an archive replay; live snapshot behavior still needs a guest run.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot
