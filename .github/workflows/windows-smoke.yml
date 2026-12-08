@@ -7,15 +7,14 @@
 # it needs the payload from the ios-sweet CI and is not this job.
 #
 # Cost: one run is a few minutes of Windows runner time (private repo,
-# Free plan). Timeout 20 min keeps a hung installer from eating the
+# Free plan). Timeout 30 min keeps a hung installer from eating the
 # month's allowance.
 #
 # QEMU source (verified 2026-12-02, not guessed): Stefan Weil's 64-bit
 # Windows installer, linked from https://www.qemu.org/download/ .
-# Pinned: qemu-w64-setup-20260811.exe — QEMU 11.1.0 (the site's history
-# confirms the 2026-08-11 installer is 11.1.0), SHA-512 below, checked
-# after download. Do NOT "upgrade" to the latest 20261201 installer:
-# that one is a master snapshot, and its qemu-system-aarch64.exe hangs
+# Pinned: qemu-w64-setup-20260811.exe — QEMU 11.1.0 from the publisher's
+# year archive. Verify the pinned SHA-512 after download.
+# The 20261201 master snapshot's qemu-system-aarch64.exe hangs
 # on --version with no output (run 46822791713: 19.5 min, then the job
 # timeout cancelled the run; Python printed fine, QEMU printed nothing).
 # The job prints `qemu-system-aarch64 --version` so the log shows the
@@ -40,7 +39,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      QEMU_INSTALLER: qemu-w64-setup-20260811.exe
+      QEMU_INSTALLER_URL: https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe
       QEMU_SHA512: 5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543
       QEMU_DIR: 'C:\Program Files\qemu'
     steps:
@@ -53,10 +52,10 @@ jobs:
       - name: Install QEMU for Windows
         shell: pwsh
         run: |
-          $installer = "$env:RUNNER_TEMP\$env:QEMU_INSTALLER"
-          Invoke-WebRequest -Uri "https://qemu.weilnetz.de/w64/$env:QEMU_INSTALLER" -OutFile $installer
+          $installer = "$env:RUNNER_TEMP\qemu-setup.exe"
+          Invoke-WebRequest -Uri $env:QEMU_INSTALLER_URL -OutFile $installer
           $hash = (Get-FileHash -Algorithm SHA512 $installer).Hash.ToLower()
-          if ($hash -ne $env:QEMU_SHA512) { throw "SHA-512 mismatch for $env:QEMU_INSTALLER" }
+          if ($hash -ne $env:QEMU_SHA512) { throw "SHA-512 mismatch for $env:QEMU_INSTALLER_URL" }
           # NSIS silent install; default dir is C:\Program Files\qemu.
           Start-Process -FilePath $installer -ArgumentList '/S' -Wait
           $qemu = Join-Path $env:QEMU_DIR 'qemu-system-aarch64.exe'

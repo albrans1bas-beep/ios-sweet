@@ -56,7 +56,7 @@
 #endif
 #define QemuInstaller "qemu-w64-setup-20260811.exe"
 #define QemuSha512 "5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543"
-#define QemuDownloadUrl "https://qemu.weilnetz.de/w64/qemu-w64-setup-20260811.exe"
+#define QemuDownloadUrl "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe"
 
 #if ForkCommit == ""
   #error "ForkCommit is empty: name the exact ios-sweet-qemu tag/commit the QEMU binary was built from (docs/LICENSING.md). A fork binary whose source commit cannot be named is not shippable."

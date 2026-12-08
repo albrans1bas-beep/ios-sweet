@@ -42,7 +42,8 @@ Checks:
      names "20 GB";
  17. the QEMU check consults QEMU_SYSTEM_AARCH64;
  18. the QEMU check consults PATH (where qemu-system-aarch64.exe);
- 19. the pinned installer name is qemu-w64-setup-20260811.exe;
+ 19. the installer and windows-smoke.yml use the same archived
+     qemu-w64-setup-20260811.exe download;
  20. the QEMU SHA-512 is 128 hex and equals windows-smoke.yml's
      QEMU_SHA512;
  21. the only download host in the file is qemu.weilnetz.de;
@@ -756,9 +757,14 @@ def main():
           "GetEnv('QEMU_SYSTEM_AARCH64')" in code)
     check('QEMU check consults PATH',
           'where qemu-system-aarch64.exe' in code)
-    check('pinned QEMU installer is qemu-w64-setup-20260811.exe',
-          '#define QemuInstaller "qemu-w64-setup-20260811.exe"' in iss)
     smoke = open(SMOKE, encoding='utf-8').read() if os.path.isfile(SMOKE) else ''
+    installer = 'qemu-w64-setup-20260811.exe'
+    archive_url = f'https://qemu.weilnetz.de/w64/2026/{installer}'
+    check('pinned QEMU installer uses the same archive URL as Windows smoke',
+          f'#define QemuInstaller "{installer}"' in iss
+          and f'#define QemuDownloadUrl "{archive_url}"' in iss
+          and f'QEMU_INSTALLER_URL: {archive_url}' in smoke
+          and 'Invoke-WebRequest -Uri $env:QEMU_INSTALLER_URL ' in smoke)
     sm = re.search(r'QEMU_SHA512: ([0-9a-f]{128})', smoke)
     im = re.search(r'#define QemuSha512 "([0-9a-f]{128})"', iss)
     check('QEMU SHA-512 is 128 hex and matches windows-smoke.yml',

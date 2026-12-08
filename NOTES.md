@@ -1,5 +1,12 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-08 - Windows smoke QEMU download (#142)
+
+The publisher's `w64/2026/` archive serves the original August 11 QEMU
+11.1.0 installer. A full GET returned 206,615,928 bytes and matched the
+existing SHA-512. The Windows smoke and Sweet Runner changes use the
+archive URL and preserve the 60-second ARM64 version check.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot
