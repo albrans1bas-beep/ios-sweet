@@ -4,7 +4,8 @@
 
 The candidate validates `kernel_run` before checkout and passes the accepted value
 to both kernel downloads. Offline checks passed on the branch (boot-to-home 52/52,
-M0 gate 50/50). Verification on main is pending.
+M0 gate 50/50). After adding explicit UTF-8 decoding to the replay, suite hygiene
+passed 25/25 locally and boot-to-home passed 52/52 again. Verification on main is pending.
 
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 

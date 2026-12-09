@@ -217,7 +217,8 @@ def check_kernel_pin(text):
                          block + '\n', re.MULTILINE).group(1)
         return subprocess.run([bash, '-e', '-c', prelude + textwrap.dedent(body)],
                               cwd=cwd, env={**os.environ, **env},
-                              capture_output=True, text=True)
+                              capture_output=True, text=True,
+                              encoding='utf-8', errors='replace')
 
     bash = find_bash()
     if not bash:
