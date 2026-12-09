@@ -25,6 +25,24 @@ Settings tap and the Safari drive only when the home snapshot landed, so a
 late boot can no longer be driven into a lockout. Run `47917713103` is the
 first boot with the corrected prefs.
 
+**Correction 2026-12-09 - that first boot never exercised the fix.** Run
+`47917713103` read 1.1% (Apple logo) -> 0.2% (black) at every poll for its
+whole 4200 s deadline; `47804012324` (head `583fd31`, old prefs) and the
+`net=none` soak `48061941491` behave the same. SpringBoard never drew, so the
+"iPhone Unavailable" fix is still unproven. The last run that drew a lock
+screen is `47621812614`; kernel-latest at that moment was the `ee15db0`
+build (`47606186103`), which carries virtio-net + SweetHIDKeyboard +
+always-on. Everything from the `481133c` build onward stays black even
+though its only kernel-source diff is the HID log cap (16 -> 64).
+
+**Pin + budget (`270ed4f`):** `rootfs.yml` now takes `kernel_run`, an
+`xnu.yml` run id whose `xnu-kernel` artifact replaces the rolling kernel, and
+the rootfs job timeout is 210 min. Run `48276328743` boots the `ee15db0`
+kernel (`kernel_run=47606186103`) with `secs=7200`, `snap_every=0` (no
+periodic stop/pmemsave pauses) and `net=virtio`. The 70-minute deadline was
+shorter than `47621812614`'s own boot, which reached the lock screen during
+the drive after the wait had already timed out.
+
 **WSM (mxhm11cr/WSM) is not a shortcut for this target.** Its "iOS
 Simulator" is Apple's CoreSimulator running inside a macOS guest (Xcode,
 `xcrun simctl`), not an iOS device image: it cannot boot this arm64 rootfs
