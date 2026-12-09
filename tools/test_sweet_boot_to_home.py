@@ -463,6 +463,11 @@ def main():
     check('the app-exec gate is enforced only when a home snapshot exists (#5)',
           'secs }}" -ge 2400 ] && [ "$SNAPSHOT_TAKEN" = "1" ]' in text
           and 'app-exec check report-only (no home-band snapshot)' in text)
+    check('the UI drive waits for a real home screen, not a locked device (#5)',
+          'if [ "$SNAPSHOT_TAKEN" = "1" ]; then' in text
+          and 'guest never reached home -- skipping the app drive' in text
+          and ('if [ "${{ inputs.net }}" = "virtio" ]'
+               ' && [ "$SNAPSHOT_TAKEN" = "1" ]; then') in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

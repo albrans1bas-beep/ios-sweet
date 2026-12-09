@@ -68,6 +68,15 @@ def frame_with(top_bright=False, left_bright=False):
     return bytes(raw)
 
 
+def frame_with_pill(start, width, colour=(128, 128, 128)):
+    raw = bytearray(W * H * 4)
+    yy = int(H * 0.885)
+    for x in range(start, start + width):
+        o = yy * STRIDE + x * 4
+        raw[o:o + 3] = bytes(colour)
+    return bytes(raw)
+
+
 class StubQmp:
     """Records input-send-event calls; answers pmemsave by writing bytes."""
 
@@ -205,6 +214,18 @@ def main():
     check('a half-lit screen grids bright left, dark right, lit 50%',
           grid[0] == 255 and grid[7] == 0 and lit == 50.0,
           f'grid[0]={grid[0]} grid[7]={grid[7]} lit={lit}')
+
+    # 10a-10d: lock-screen detection. The lock screen's centred Emergency
+    # pill must not pass as the home screen (the "iPhone Unavailable" bug).
+    check('a centred grey pill is the lock screen',
+          M.lock_screen(frame_with_pill(60, 40), W, H, STRIDE) == 1)
+    check('a full-width grey bar is not the lock screen',
+          M.lock_screen(frame_with_pill(0, W), W, H, STRIDE) == 0)
+    check('a dark frame is not the lock screen',
+          M.lock_screen(DARK, W, H, STRIDE) == 0)
+    check('a saturated centred pill is not the grey Emergency pill',
+          M.lock_screen(frame_with_pill(60, 40, colour=(0, 0, 255)),
+                        W, H, STRIDE) == 0)
 
     # 11-15: differs() needs several blocks or a lit jump
     a = (bytes([10] * 128), 50.0)

@@ -109,7 +109,10 @@ v = values.pop(0) if values else ''
 open('values.txt', 'w').write('\\n'.join(values) + ('\\n' if values else ''))
 if not v or v == 'FAIL':
     sys.exit(1)
-print(f'probe: panel 1125x2436 lit {v}%')
+lock = 1 if v.endswith('L') else 0
+if lock:
+    v = v[:-1]
+print(f'probe: panel 1125x2436 lit {v}% lock {lock}')
 '''
 
 INPUT_STUB = ('import sys\n'
@@ -307,6 +310,19 @@ def main():
           r.returncode == 0 and 'after the gesture lit 30%' in r.stdout,
           f'rc={r.returncode}')
     check('the after-gesture path also snapshots once', snaps(snap_log) == 1,
+          f'runs={snaps(snap_log)}')
+
+    # 3b: an in-band frame that is the lock screen must not be accepted.
+    # The old band-only check snapshotted the "iPhone Unavailable" screen
+    # as the home screen, so every drive ran against a locked device (#5).
+    tmp = sandbox(['30L', '30'], '')
+    r, snap_log = run(tmp, '--deadline', '60', '--start', '0', '--settle', '0')
+    check('an in-band lock screen is rejected, then the home screen is accepted',
+          r.returncode == 0
+          and 'is the lock screen, not the home screen' in r.stdout
+          and 'WAIT_GUEST=ready lit=30%' in r.stdout,
+          f'rc={r.returncode}')
+    check('the lock screen is not snapshotted', snaps(snap_log) == 1,
           f'runs={snaps(snap_log)}')
 
     # 4-5: never in band -> deadline, with a lit figure at every poll.

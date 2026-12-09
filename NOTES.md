@@ -1,9 +1,43 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-**Wake schedule regression (#135).** The host test records the waiter's
-deadline, start and poll arguments for virtio, USB and no NIC at 4800 s.
-Linux passed 39/39 on the workflow from `855162e`. Changing only the
-virtio comparison to USB failed the virtio and USB checks (37/39).
+### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
+
+**Root cause of the missing home screen / Safari drive (#5):** every CI boot
+since the always-on work was sitting on the iOS lockout screen, not the home
+screen. `home.png` and the 1800-3000 s frames from run `47621812614` show the
+dark wallpaper, a ticking clock and "iPhone Unavailable" with an Emergency
+button; run `47634272986` was still on the boot spinner at 1560 s and then
+went black. The tweak was the cause: `SBDeviceLockBlocked` is SpringBoard's
+lockout *state*, so writing it `True` into a fresh rootfs marked the device
+disabled. No key or tap can reach an app from there, which is why the whole
+keyboard drive (Command-Space, "Safari", Return, Command-L, "example.com")
+reached the HID service and still produced no `exec MobileSafari` and no
+`TX flow`.
+
+**Fix (`8e7293b`):** write the documented SpringBoardFoundation keys instead -
+`SBDontLockEver`, `SBDisableIdleSleep`, `SBDisableAutoDim`,
+`SBDontDimOrLockOnAC`, `SBDisableAttentionAwareness`, `SBSupportTapToWake` -
+clear `SBDeviceLockFailedAttempts`/the block timestamp, and set
+`SBDeviceLockBlocked` False. `sweet-wait-guest.sh` now rejects an in-band
+frame that carries the lock screen's centred Emergency pill
+(`sweet-latency.py --probe` prints `lock 0|1`), and `rootfs.yml` runs the
+Settings tap and the Safari drive only when the home snapshot landed, so a
+late boot can no longer be driven into a lockout. Run `47917713103` is the
+first boot with the corrected prefs.
+
+**WSM (mxhm11cr/WSM) is not a shortcut for this target.** Its "iOS
+Simulator" is Apple's CoreSimulator running inside a macOS guest (Xcode,
+`xcrun simctl`), not an iOS device image: it cannot boot this arm64 rootfs
+and its networking is the macOS guest's own stack. The transferable part is
+only the OS-level idle suppression (`pmset -a displaysleep 0 sleep 0`,
+screensaver idle 0), which maps to the SpringBoard keys above.
+
+**Wake schedule regression (#135).** The host test runs the workflow's wake
+stanza in Bash and checks the deadline, start and poll arguments sent to the
+waiter for virtio, USB and no NIC. With main at `1bc682f`, the reconciled branch
+passed 40/40 on Linux. Swapping the virtio guard to USB failed both NIC checks
+(38/40) while the no-NIC control passed. Windows host-tools passed on the prior
+fixture commit `c64f2e4` in run `47624171133`.
 
 ### >>> UPDATE 2026-12-06 - virtio-net: address/route/traffic proven, Safari page still open <<<
 
@@ -46,13 +80,18 @@ required `job-id`/`tag` and every run logged "Parameter 'job-id' is
 missing" (no `resume1`, no M0 gate). `658a55a` switches to HMP
 `savevm`/`loadvm`/`delvm`.
 
-**Latest run:** `47607494337` (head `ee15db0`, `secs=4800`) is the first
-with `spc` Spotlight, the always-on panel, the request+reply rung and
-the HMP snapshot. Read its `rootfs-logs` artifact: `sweetlog.txt` for
-`SWEET HID: keyboard`, `exec MobileSafari`, `SWEET VNET: TX/RX flow`,
-`SWEET NET: kernel_task vnet0 add address 10.0.2.15`, and
-`home.png`/`spotlight.png`/`safari.png` for the screen. `serial.txt` is
-often empty; the ring is the evidence.
+**Latest run:** `47634272986` (head `481133c`, `secs=4800`). The guest ring
+shows the whole keyboard drive reaching the HID service - Command-Space,
+"Safari", Return twice, Command-L, "example.com", Return twice - but no
+`exec MobileSafari` and no `TX flow` to the pinned address: Spotlight
+opened a text field yet never launched the app, and the panel stayed
+black. So the keyboard path is proven, the app-launch path is not.
+
+The display still goes black after ~1000 s in most runs even with
+`sweetfb_alwayson` (display power requests ignored) and the lock-block
+prefs; a live workstation boot reached the home screen (28.8%) but went
+black after ~2 min idle, and neither the power key nor a swipe woke it.
+That wake defect is the main remaining blocker for any visual CI proof.
 
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 

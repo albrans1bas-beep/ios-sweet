@@ -71,7 +71,7 @@
 +	static int logged;
 +
 +	if (event) {
-+		if (logged < 16) {
++		if (logged < 64) {
 +			logged++;
 +			IOLog("SWEET HID: keyboard 0x%x %s (%u clients)\n",
 +			    (unsigned)usage, down ? "down" : "up",

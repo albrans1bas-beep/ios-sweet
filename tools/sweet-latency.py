@@ -135,6 +135,41 @@ def signature(raw, panel_w, panel_h, stride):
     return bytes(grid), 100.0 * lit / max(1, total)
 
 
+def lock_screen(raw, panel_w, panel_h, stride):
+    """1 when the frame looks like the iOS lock screen.
+
+    The lock screen carries a narrow, centred, low-saturation "Emergency"
+    pill near the bottom; the home screen's dock is much wider (or absent
+    on a page without one). A guest stuck on the "iPhone Unavailable"
+    lockout screen matches this too, and that frame is exactly why a
+    20-45% lit band must never be accepted as the home screen by itself
+    (#5: the old SBDeviceLockBlocked=True pref put every CI boot there).
+    """
+    y = int(panel_h * 0.885)
+    row = raw[y * stride:y * stride + panel_w * 4]
+    best_width = best_start = 0
+    run_start = None
+    for x in range(panel_w):
+        o = x * 4
+        if o + 2 >= len(row):
+            break
+        b, g, r = row[o], row[o + 1], row[o + 2]
+        bright = (r + g + b) // 3
+        sat = max(r, g, b) - min(r, g, b)
+        hit = bright > 55 and sat < 25
+        if hit and run_start is None:
+            run_start = x
+        elif not hit and run_start is not None:
+            if x - run_start > best_width:
+                best_width, best_start = x - run_start, run_start
+            run_start = None
+    if run_start is not None and panel_w - run_start > best_width:
+        best_width, best_start = panel_w - run_start, run_start
+    centre = best_start + best_width / 2.0
+    return 1 if (0.12 * panel_w <= best_width <= 0.5 * panel_w
+                 and abs(centre - panel_w / 2.0) <= 0.12 * panel_w) else 0
+
+
 def differs(a, b, lit_delta=1.0, blocks=4, block_delta=18):
     """A new screen means several coarse blocks moved, not one clock tick."""
     (ga, la), (gb, lb) = a, b
@@ -205,7 +240,7 @@ def main():
     if a.probe:
         raw = grab(ep, frame)
         grid, lit = signature(raw, w, h, stride)
-        print(f'probe: panel {w}x{h} lit {lit:.1f}%')
+        print(f'probe: panel {w}x{h} lit {lit:.1f}% lock {lock_screen(raw, w, h, stride)}')
         top = 0
         for ry in range(0, h, 96):
             row = ''
