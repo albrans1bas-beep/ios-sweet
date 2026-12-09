@@ -74,9 +74,21 @@ jobs:
     # The M0 gate job below resumes the snapshot this job saves; it reads
     # these outputs, never the env vars (env does not cross jobs).
     outputs:
+      kernel_run: ${{ steps.kernel_pin.outputs.kernel_run }}
       snapshot_taken: ${{ steps.snapkey.outputs.snapshot_taken }}
       snapshot_name: ${{ steps.snapkey.outputs.snapshot_name }}
     steps:
+      - name: Validate kernel run ID
+        id: kernel_pin
+        env:
+          KERNEL_RUN: ${{ inputs.kernel_run }}
+        run: |
+          if [[ "$KERNEL_RUN" == *[!0123456789]* ]]; then
+            echo '::error::kernel_run must be empty or contain only ASCII digits (0-9)'
+            exit 1
+          fi
+          printf 'kernel_run=%s\n' "$KERNEL_RUN" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
 
       # Issue #105: the Safari drive and the network acceptance live in the
@@ -511,14 +523,14 @@ jobs:
       - name: Fetch the SWEET kernel (pinned run or rolling release)
         run: |
           mkdir -p kernel
-          if [ -n "${{ inputs.kernel_run }}" ]; then
+          if [ -n "$KERNEL_RUN" ]; then
             # Pin the exact kernel binary a known-good run booted instead of
             # taking whatever kernel-latest rolled to (#5). A kernel-latest
             # move mid-investigation makes every boot a different experiment.
             rm -rf kernel-pin && mkdir -p kernel-pin
-            gh run download "${{ inputs.kernel_run }}" -n xnu-kernel -D kernel-pin
+            gh run download "$KERNEL_RUN" -n xnu-kernel -D kernel-pin
             cp kernel-pin/kernel.development.sweet kernel/kernel.development.sweet
-            echo "pinned kernel from xnu.yml run ${{ inputs.kernel_run }}"
+            echo "pinned kernel from xnu.yml run $KERNEL_RUN"
           else
             gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
           fi
@@ -526,6 +538,7 @@ jobs:
           sha256sum kernel/kernel.development.sweet
           ls -la kernel
         env:
+          KERNEL_RUN: ${{ steps.kernel_pin.outputs.kernel_run }}
           GH_TOKEN: ${{ github.token }}
 
       - name: Build the boot payload
@@ -1698,14 +1711,14 @@ jobs:
       - name: Fetch the SWEET kernel (pinned run or rolling release)
         run: |
           mkdir -p kernel
-          if [ -n "${{ inputs.kernel_run }}" ]; then
+          if [ -n "$KERNEL_RUN" ]; then
             # Pin the exact kernel binary a known-good run booted instead of
             # taking whatever kernel-latest rolled to (#5). A kernel-latest
             # move mid-investigation makes every boot a different experiment.
             rm -rf kernel-pin && mkdir -p kernel-pin
-            gh run download "${{ inputs.kernel_run }}" -n xnu-kernel -D kernel-pin
+            gh run download "$KERNEL_RUN" -n xnu-kernel -D kernel-pin
             cp kernel-pin/kernel.development.sweet kernel/kernel.development.sweet
-            echo "pinned kernel from xnu.yml run ${{ inputs.kernel_run }}"
+            echo "pinned kernel from xnu.yml run $KERNEL_RUN"
           else
             gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
           fi
@@ -1713,6 +1726,7 @@ jobs:
           sha256sum kernel/kernel.development.sweet
           ls -la kernel
         env:
+          KERNEL_RUN: ${{ needs.rootfs.outputs.kernel_run }}
           GH_TOKEN: ${{ github.token }}
 
       # The snapshot artifact is named by the image job's outputs

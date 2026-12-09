@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-09 - kernel run ID preflight (#143)
+
+The candidate validates `kernel_run` before checkout and passes the accepted value
+to both kernel downloads. Offline checks passed on the branch (boot-to-home 52/52,
+M0 gate 50/50). Verification on main is pending.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot

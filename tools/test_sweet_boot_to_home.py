@@ -31,6 +31,7 @@ Exit status is 0 when every check passes.
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import struct
 import subprocess
@@ -38,6 +39,8 @@ import sys
 import tempfile
 import textwrap
 import zlib
+
+from test_sweet_m0_gate import find_bash, section, steps_named
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOW = os.path.join(HERE, '..', '.github', 'workflows', 'rootfs.yml')
@@ -197,6 +200,70 @@ def small_frames(tmpdir, spec):
         write_frame(os.path.join(outdir, f'fb-{secs:03d}s.png'),
                     160, 120, white_rows=rows)
     return outdir
+
+
+def check_kernel_pin(text):
+    rootfs = section(text, 'rootfs', 'm0-gate')
+    gate = section(text, 'm0-gate')
+    validate, = steps_named(rootfs, 'Validate kernel run ID')
+    check('kernel_run is validated before rootfs preparation',
+          rootfs.split('    steps:\n', 1)[1].startswith(validate)
+          and 'id: kernel_pin' in validate
+          and 'KERNEL_RUN: ${{ inputs.kernel_run }}' in validate
+          and text.count('inputs.kernel_run') == 1)
+
+    def run_step(block, cwd, env, prelude=''):
+        body = re.search(r'^        run: \|\n((?:          .*\n)+)',
+                         block + '\n', re.MULTILINE).group(1)
+        return subprocess.run([bash, '-e', '-c', prelude + textwrap.dedent(body)],
+                              cwd=cwd, env={**os.environ, **env},
+                              capture_output=True, text=True)
+
+    bash = find_bash()
+    if not bash:
+        check('Bash is available for the kernel pin replay', False)
+        return
+
+    # Stand in for gh in the extracted fetch scripts. Record argument boundaries
+    # and create a small file where each download would put the kernel.
+    stub = """gh() {
+      printf '%s\\n' "$@" > args
+      case "$1" in
+        run) echo artifact > kernel-pin/kernel.development.sweet ;;
+        release) echo rolling > kernel/kernel.development.sweet ;;
+        *) return 1 ;;
+      esac
+    }
+    """
+    for value in ('123 ', ' 123', 'abc', '1\n2', ' '):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_step(validate, tmp, {'KERNEL_RUN': value, 'GITHUB_OUTPUT': 'output'})
+            check(f'invalid kernel_run {value!r} fails before publishing an output',
+                  result.returncode != 0 and '::error::kernel_run' in result.stdout
+                  and not (Path(tmp) / 'output').exists())
+
+    check('rootfs publishes the validated pin for the M0 gate',
+          'kernel_run: ${{ steps.kernel_pin.outputs.kernel_run }}' in rootfs)
+    for value in ('', '0047606186103'):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_step(validate, tmp, {'KERNEL_RUN': value, 'GITHUB_OUTPUT': 'output'})
+            line = (Path(tmp) / 'output').read_text() if result.returncode == 0 else ''
+            check(f'validation preserves kernel_run {value!r}', line == f'kernel_run={value}\n')
+            if line != f'kernel_run={value}\n':
+                continue
+            pin = line.split('=', 1)[1].rstrip('\n')
+            for job, source in ((rootfs, 'steps.kernel_pin'), (gate, 'needs.rootfs')):
+                fetch, = steps_named(job, 'Fetch the SWEET kernel')
+                with tempfile.TemporaryDirectory() as dest:
+                    result = run_step(fetch, dest, {'KERNEL_RUN': pin}, stub)
+                    args = Path(dest, 'args')
+                    expected = (['run', 'download', value, '-n', 'xnu-kernel', '-D', 'kernel-pin']
+                                if value else ['release', 'download', 'kernel-latest', '-D', 'kernel',
+                                               '--pattern', 'kernel.development.sweet', '--clobber'])
+                    check(f'{source} selects the requested kernel for {value!r}',
+                          'KERNEL_RUN: ${{ ' + source + '.outputs.kernel_run }}' in fetch
+                          and result.returncode == 0 and args.is_file()
+                          and args.read_text().splitlines() == expected, result.stderr.strip())
 
 
 def main():
@@ -443,10 +510,7 @@ def main():
           and 'guest never reached home -- skipping the app drive' in text
           and ('if [ "${{ inputs.net }}" = "virtio" ]'
                ' && [ "$SNAPSHOT_TAKEN" = "1" ]; then') in text)
-    check('a known-good kernel can be pinned by xnu run id (#5)',
-          'kernel_run' in text
-          and 'gh run download "${{ inputs.kernel_run }}" -n xnu-kernel' in text
-          and 'no kernel.development.sweet - check the kernel_run artifact' in text)
+    check_kernel_pin(text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
