@@ -144,8 +144,9 @@ def save(outdir, name, value, unit=''):
 
 def cmd_watch(a, q, fr):
     t0 = time.time()
+    deadline = t0 + a.timeout
     last = None
-    while time.time() - t0 < a.timeout:
+    while time.time() < deadline:
         fp, lit = fr.grab()
         if fp is not None and lit >= a.threshold:
             dt = time.time() - t0
@@ -155,22 +156,33 @@ def cmd_watch(a, q, fr):
         if fp != last:
             print('  %.1fs %.1f%% lit' % (time.time() - t0, lit), flush=True)
         last = fp
-        time.sleep(a.poll)
+        now = time.time()
+        if now >= deadline:
+            break
+        time.sleep(min(a.poll, deadline - now))
     sys.exit('no content within %ds (threshold %.1f%%)' % (a.timeout, a.threshold))
 
 
 def cmd_tap(a, q, fr):
-    before, _ = fr.grab()
+    # The deadline starts before the first grab: a slow baseline capture
+    # must not spend the whole budget and then still send a tap whose
+    # measurement can never finish (#144).
     t0 = time.time()
-    touch(q, a.x, a.y, True, a.panel_w)
-    touch(q, a.x, a.y, False, a.panel_w)
+    deadline = t0 + a.timeout
+    before, _ = fr.grab()
     best = None
-    while time.time() - t0 < a.timeout:
-        fp, lit = fr.grab()
-        if fp is not None and fp != before:
-            best = (time.time() - t0) * 1000.0
-            break
-        time.sleep(a.poll)
+    if time.time() < deadline:
+        touch(q, a.x, a.y, True, a.panel_w)
+        touch(q, a.x, a.y, False, a.panel_w)
+        while time.time() < deadline:
+            fp, lit = fr.grab()
+            if fp is not None and fp != before:
+                best = (time.time() - t0) * 1000.0
+                break
+            now = time.time()
+            if now >= deadline:
+                break
+            time.sleep(min(a.poll, deadline - now))
     if best is None:
         sys.exit('no visible change after the tap within %ds' % a.timeout)
     print('tap at %d,%d -> visible change after %.0f ms' % (a.x, a.y, best))
@@ -180,19 +192,38 @@ def cmd_tap(a, q, fr):
 def cmd_scroll(a, q, fr):
     steps = 20
     t0 = time.time()
+    deadline = t0 + a.timeout
     touch(q, a.x0, a.y0, True, a.panel_w)
     times = []
-    last, _ = fr.grab()
-    for i in range(1, steps + 1):
-        x = a.x0 + (a.x1 - a.x0) * i // steps
-        y = a.y0 + (a.y1 - a.y0) * i // steps
-        touch(q, x, y, True, a.panel_w)
-        fp, _ = fr.grab()
-        if fp != last:
-            times.append(time.time() - t0)
-            last = fp
-        time.sleep(a.poll)
-    touch(q, a.x1, a.y1, False, a.panel_w)
+    stopped = False
+    try:
+        last, _ = fr.grab()
+        for i in range(1, steps + 1):
+            if time.time() >= deadline:
+                stopped = True
+                break
+            x = a.x0 + (a.x1 - a.x0) * i // steps
+            y = a.y0 + (a.y1 - a.y0) * i // steps
+            touch(q, x, y, True, a.panel_w)
+            fp, _ = fr.grab()
+            if fp != last:
+                times.append(time.time() - t0)
+                last = fp
+            now = time.time()
+            if now >= deadline:
+                stopped = True
+                break
+            time.sleep(min(a.poll, deadline - now))
+    finally:
+        # Always lift the finger, even when the budget ran out: a held
+        # touch would poison the next measurement and the guest UI.
+        try:
+            touch(q, a.x1, a.y1, False, a.panel_w)
+        except Exception:
+            pass
+    if stopped:
+        sys.exit('scroll-fps exceeded its %gs budget before the swipe finished'
+                 % a.timeout)
     if len(times) < 2:
         sys.exit('the screen did not change during the swipe')
     span = times[-1] - times[0]

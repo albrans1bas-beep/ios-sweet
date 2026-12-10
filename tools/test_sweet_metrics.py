@@ -15,9 +15,12 @@ the behaviour that matters:
     tap-latency measures the change, scroll-fps counts visual frames,
     report prints the table — and each one fails loudly when nothing
     changes instead of recording a number it never measured;
+  * every timing subcommand gives up at its --timeout even when each
+    capture is slow, instead of holding the single-client QMP monitor
+    past the launcher's final dump (#144);
   * the CLI end to end: `watch` against a fake QMP server over TCP.
 
-24 checks. No QEMU is needed: the QMP side is stubbed in-process or served by a fake
+28 checks. No QEMU is needed: the QMP side is stubbed in-process or served by a fake
 server on TCP loopback, so the suite runs on Windows too (issue #2) — the
 only AF_UNIX in the tool is the unix: endpoint the launcher no longer
 passes on Windows.
@@ -102,6 +105,39 @@ class StillFrames:
 
     def grab(self):
         return (7, 0.0)
+
+
+class FakeClock:
+    """A monotonic clock that only moves when the tool sleeps or grabs."""
+
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def time(self):
+        return self.now
+
+    def sleep(self, dt):
+        self.now += dt
+
+    def strftime(self, fmt):
+        # save() stamps metrics.json; it must not read the fake clock.
+        import time as real
+        return real.strftime(fmt)
+
+
+class SlowFrames:
+    """Frames whose grab() spends wall time, as a slow guest would."""
+
+    def __init__(self, clock, step=10.0, change=False):
+        self.clock = clock
+        self.step = step
+        self.change = change
+        self.n = 0
+
+    def grab(self):
+        self.clock.now += self.step
+        self.n += 1
+        return (self.n if self.change else 7, 50.0)
 
 
 def ns(**kw):
@@ -236,12 +272,63 @@ def main():
     except SystemExit:
         check('scroll-fps fails when the swipe changes nothing', True)
 
-    # 23: --help exits 0 before any QMP connection is attempted
+    # 23-26: every timing subcommand honours --timeout with slow captures.
+    # The launcher's final dump needs the monitor back, so a capture that
+    # takes seconds each must not extend the run past its budget (#144).
+    real_time = M.time
+
+    clock = FakeClock()
+    M.time = clock
+    try:
+        q = StubQmp()
+        slow = SlowFrames(clock, step=200.0)
+        t0 = clock.time()
+        try:
+            M.cmd_tap(ns(outdir=tempfile.mkdtemp(), x=562, y=400, panel_w=1125,
+                         timeout=120, poll=0.001), q, slow)
+            ok = False
+        except SystemExit:
+            ok = True
+        check('tap-latency sends no tap when the baseline capture spends the budget',
+              ok and q.events == [] and slow.n == 1,
+              f'events={len(q.events)} grabs={slow.n}')
+
+        q = StubQmp()
+        t0 = clock.time()
+        try:
+            M.cmd_tap(ns(outdir=tempfile.mkdtemp(), x=562, y=400, panel_w=1125,
+                         timeout=120, poll=0.001), q,
+                      SlowFrames(clock, step=10.0))
+            ok = False
+        except SystemExit:
+            ok = True
+        check('tap-latency gives up at its budget instead of polling a hung screen',
+              ok and clock.time() - t0 <= 131,
+              f'elapsed={clock.time() - t0:.0f}s')
+
+        q = StubQmp()
+        t0 = clock.time()
+        try:
+            M.cmd_scroll(ns(outdir=tempfile.mkdtemp(), x0=562, y0=1800, x1=562,
+                            y1=600, panel_w=1125, timeout=120, poll=0.001), q,
+                         SlowFrames(clock, step=10.0, change=True))
+            stopped = False
+        except SystemExit as e:
+            stopped = 'budget' in str(e)
+        check('scroll-fps stops at its budget instead of holding the monitor',
+              stopped and clock.time() - t0 <= 131,
+              f'elapsed={clock.time() - t0:.0f}s')
+        check('scroll-fps lifts the finger when the budget runs out',
+              bool(q.events) and q.events[-1][2]['data']['down'] is False)
+    finally:
+        M.time = real_time
+
+    # 27: --help exits 0 before any QMP connection is attempted
     r = subprocess.run([sys.executable, TOOL, '--help'],
                        encoding='utf-8', errors='replace', capture_output=True, text=True, timeout=60)
     check('--help exits 0 without a guest', r.returncode == 0)
 
-    # 24: CLI end to end — `watch` against a fake QMP server over TCP
+    # 28: CLI end to end — `watch` against a fake QMP server over TCP
     fake = FakeQmpServer()
     fake.start()
     outdir = tempfile.mkdtemp()
