@@ -106,6 +106,11 @@ def signature(raw, panel_w, panel_h, stride):
 
     The status-bar clock ticks every minute and would make a per-pixel hash
     useless, so the comparison works on block means and skips the top band.
+
+    A pixel is lit only when its channels sum to at least 24 (mean >= 8).
+    The dark iOS wallpaper gives every pixel a small nonzero value, so the
+    old "any channel set" test reported a lock screen at 100 % (run
+    47621812614) and could never distinguish it from the home screen.
     """
     BX, BY = 8, 16
     top = 120                                   # status bar, contains the clock
@@ -128,7 +133,7 @@ def signature(raw, panel_w, panel_h, stride):
                     r, g, b = row[o], row[o + 1], row[o + 2]
                     acc += (r + g + b) // 3
                     n += 1
-                    if r or g or b:
+                    if r + g + b >= 24:
                         lit += 1
                     total += 1
             grid.append(acc // max(1, n))

@@ -107,6 +107,14 @@ SETTLE=25
 LO=20
 HI=45
 SNAP_CMD=""
+# Seconds before a near-black reading is treated as a sleeping panel, and
+# the minimum gap between power presses. A press can turn a black-but-on
+# panel off, so pressing on every dark poll bounces it; the local boot
+# curve shows one press recovering the panel 120 s later (fb-2640s black
+# -> fb-2760s home), so give each press a few polls to take effect.
+WAKE_AFTER="${WAKE_AFTER:-900}"
+WAKE_EVERY="${WAKE_EVERY:-300}"
+LAST_WAKE_AT=-100000
 
 usage() {
   cat >&2 <<'EOF'
@@ -215,9 +223,17 @@ wake_power() {
   # is never turned off by the wake attempt. If it was on-but-black, the
   # press turns it off; the next poll presses it back on, so at most one
   # cycle is lost.
-  if [ "$(elapsed)" -lt "${WAKE_AFTER:-900}" ] || ! is_dark "$1"; then
+  #
+  # WAKE_EVERY spaces the presses out: a poll is 60 s on the virtio path,
+  # and a press that needs a moment to paint must not be followed by
+  # another press that flips the panel off again.
+  if [ "$(elapsed)" -lt "$WAKE_AFTER" ] || ! is_dark "$1"; then
     return 0
   fi
+  if [ $(( $(elapsed) - LAST_WAKE_AT )) -lt "$WAKE_EVERY" ]; then
+    return 0
+  fi
+  LAST_WAKE_AT=$(elapsed)
   "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" key power >/dev/null 2>&1 || true
   sleep_capped 2
 }

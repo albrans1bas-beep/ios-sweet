@@ -52,7 +52,14 @@ def read_endpoint(args):
 
 
 def lit_fraction(raw):
-    """Fraction of sampled pixels with any colour channel set.
+    """Fraction of sampled pixels that are visibly bright.
+
+    A pixel counts only when its channels sum to at least 24 (mean >= 8):
+    a dark iOS wallpaper still sets every byte to a small nonzero value,
+    so the old "any channel set" test called a nearly-black lock screen
+    100 % lit (run 47621812614) and made the 20-45 % home band
+    meaningless. The threshold separates that frame (~75 %) from the
+    home screen's icons/dock (~28 %).
 
     Samples every 16th pixel: enough to tell a live SpringBoard screen
     (tens of percent lit) from a black frame, without scanning 2.7 M
@@ -61,7 +68,7 @@ def lit_fraction(raw):
     lit = total = 0
     for i in range(0, len(raw) - 2, 64):
         total += 1
-        if raw[i] or raw[i + 1] or raw[i + 2]:
+        if raw[i] + raw[i + 1] + raw[i + 2] >= 24:
             lit += 1
     return lit / total if total else 0.0
 

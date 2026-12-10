@@ -745,9 +745,20 @@ jobs:
             # before `wait $QPID` ends the run. `|| true` so a failed
             # measurement never fails a boot that otherwise worked — the
             # gate skips missing metrics by design.
-            if [ -n "$MON" ]; then
-              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
-              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
+            #
+            # Only a run that reached a real home screen has anything worth
+            # measuring, and only then did the wait leave room before
+            # --secs. On a timeout run the old unconditional call sat in
+            # tap-latency's 1800 s wait, held the single-client QMP socket,
+            # and made qemu-sweet.py's own final dump time out - the run
+            # then lost its framebuffer, serial and ring evidence (run
+            # 48276328743). Gate on SNAPSHOT_TAKEN and bound the wait so
+            # the metrics budget ends before the launcher's --secs.
+            if [ -n "$MON" ] && [ "$SNAPSHOT_TAKEN" = "1" ]; then
+              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out --timeout 240 tap-latency 172 875 || true
+              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out --timeout 120 scroll-fps 562 1800 562 600 || true
+            elif [ -n "$MON" ]; then
+              echo "no home-band snapshot -- skipping live metrics so the final dump can run"
             fi
           fi
           # W8 rung 2, checklist item 5: probe the guest bridge while

@@ -20,7 +20,7 @@ behaviour that matters:
     exits 2, --stable 2 filters out a one-frame flicker, and --settle
     reports how long until the screen stops changing.
 
-28 checks. No QEMU is needed: the QMP side is stubbed in-process or served
+33 checks. No QEMU is needed: the QMP side is stubbed in-process or served
 by a fake server on TCP loopback, so the suite runs on Windows too
 (issue #2) — the only AF_UNIX in the tool is the unix: endpoint the
 launcher no longer passes on Windows.
@@ -214,6 +214,12 @@ def main():
     check('a half-lit screen grids bright left, dark right, lit 50%',
           grid[0] == 255 and grid[7] == 0 and lit == 50.0,
           f'grid[0]={grid[0]} grid[7]={grid[7]} lit={lit}')
+    # A dim wallpaper sets a small nonzero value in every byte. The old
+    # "any channel set" test called that 100 % lit (run 47621812614), so
+    # the home band could never be measured on the dark theme.
+    dim = bytes([6, 5, 5, 0xFF]) * (W * H)
+    _grid, lit = M.signature(dim, W, H, STRIDE)
+    check('a dim wallpaper is not 100% lit', lit == 0.0, f'lit={lit}')
 
     # 10a-10d: lock-screen detection. The lock screen's centred Emergency
     # pill must not pass as the home screen (the "iPhone Unavailable" bug).
