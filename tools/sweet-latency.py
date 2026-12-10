@@ -25,6 +25,8 @@ import socket
 import sys
 import time
 
+from sweet_brightness import is_lit
+
 AXIS_MAX = 32767
 FB_BASE = 0x9c000000
 FB_BAND = 0x1000000          # 16 MiB covers 1125x2436x4 with room to spare
@@ -133,7 +135,7 @@ def signature(raw, panel_w, panel_h, stride):
                     r, g, b = row[o], row[o + 1], row[o + 2]
                     acc += (r + g + b) // 3
                     n += 1
-                    if r + g + b >= 24:
+                    if is_lit(r, g, b):
                         lit += 1
                     total += 1
             grid.append(acc // max(1, n))

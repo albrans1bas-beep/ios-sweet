@@ -31,11 +31,12 @@ tools call each other:
   the whole tree is `tkinter`, in exactly two files
   (`tools/sweet-runner-ui.py`, `tools/sweet-osk.py`).
 - Shipping set — the tools the WinUI 3 window invokes on Windows,
-  directly or transitively (10 files, 106 KiB total):
+  directly or transitively:
   `qemu-sweet.py` (36 KiB), `sweetctl.py` (24 KiB),
   `sweet-rollback.py`, `sweet-settings.py`, `sweet-input.py`,
   `sweet-keys.py`, `sweet-shot.py`, `sweet-runner.py`,
-  `sweet-log-bundle.py`, `sweet-reset.py`.
+  `sweet-log-bundle.py`, `sweet-reset.py`. Ship `sweet_brightness.py`
+  alongside them for `sweet-shot.py`.
 - Not in the shipping set:
   - `sweet-runner-ui.py` + `sweet-osk.py` — the Tkinter prototype
     window and on-screen keyboard. Dev-only: the v1.0 window is
@@ -114,7 +115,7 @@ versions first, then run both arms and record the numbers in §7.
    PyInstaller 6.18.0 in a venv on the same machine, for the
    comparison build only.
 2. **Embeddable arm.** Extract the zip to `C:\spike\python-embed`;
-   copy the 10 shipping tools next to `python.exe`; confirm the
+   copy the shipping Python files next to `python.exe`; confirm the
    `python312._pth` file leaves the tools importable (it lists `.`
    by default — verify, do not assume). Then run, from that
    directory:

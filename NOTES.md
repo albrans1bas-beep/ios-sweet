@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### >>> UPDATE 2026-12-10 - align the offline boot metric with live brightness (#147) <<<
+
+The #147 branch uses one RGB sum cutoff (at least 24) in the live probe,
+screenshot tool, and rootfs Metric gate. Synthetic raw/PNG pairs exercise
+both dim-frame disagreements and the inclusive cutoff without booting a
+guest. The lock-screen candidates for #137 and #140 can reuse
+`sweet_brightness.is_lit` when moving the PNG decoder into `sweet_panel.py`.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot

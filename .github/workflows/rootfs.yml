@@ -963,6 +963,7 @@ jobs:
           # tap_ms / scroll_fps were recorded live in the smoke step.
           python3 - <<'PY'
           import json, os, re, struct, zlib
+          from tools.sweet_brightness import is_lit
           out = 'qemu-out/metrics.json'
           data = json.load(open(out)) if os.path.exists(out) else {}
           def put(name, value, unit):
@@ -983,9 +984,9 @@ jobs:
           # band, boot_to_home is left out entirely: the gate skips a
           # missing performance metric by design, so it can no longer
           # pass on a black frame.
-          def png_lit_fraction(path, threshold=16, step=8):
+          def png_lit_fraction(path, step=8):
               """Lit fraction of a launcher fb PNG: the share of
-              sampled pixels with any channel above threshold. Stdlib
+              sampled pixels that meet the shared RGB brightness rule. Stdlib
               only. The launcher writes 8-bit RGB(A) with filter 0
               per row (tools/qemu-sweet.py write_png); every PNG
               filter type is unfiltered here so a differently
@@ -1040,7 +1041,7 @@ jobs:
                   if y % step == 0:
                       for x in range(0, width, step):
                           o = x * channels
-                          if row[o] > threshold or row[o + 1] > threshold or row[o + 2] > threshold:
+                          if is_lit(row[o], row[o + 1], row[o + 2]):
                               lit += 1
                           total += 1
                   prev = row
