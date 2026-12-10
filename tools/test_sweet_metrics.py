@@ -17,7 +17,7 @@ the behaviour that matters:
     changes instead of recording a number it never measured;
   * the CLI end to end: `watch` against a fake QMP server over TCP.
 
-24 checks. No QEMU is needed: the QMP side is stubbed in-process or served by a fake
+No QEMU is needed: the QMP side is stubbed in-process or served by a fake
 server on TCP loopback, so the suite runs on Windows too (issue #2) — the
 only AF_UNIX in the tool is the unix: endpoint the launcher no longer
 passes on Windows.
@@ -33,6 +33,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, 'sweet-metrics.py')
@@ -107,6 +109,7 @@ class StillFrames:
 def ns(**kw):
     a = argparse.Namespace(outdir=kw.pop('outdir'), timeout=kw.pop('timeout', 5),
                            poll=kw.pop('poll', 0.001), threshold=kw.pop('threshold', 12.0))
+    a.deadline = time.monotonic() + a.timeout
     for k, v in kw.items():
         setattr(a, k, v)
     return a
@@ -203,7 +206,7 @@ def main():
         M.cmd_watch(ns(outdir=outdir, timeout=0.05, threshold=12.0, poll=0.001),
                     None, StillFrames())
         check('watch times out on a screen that never lights up', False)
-    except SystemExit:
+    except TimeoutError:
         check('watch times out on a screen that never lights up', True)
 
     # 19-20: tap-latency measures the change, and fails when nothing changes
@@ -217,7 +220,7 @@ def main():
         M.cmd_tap(ns(outdir=tempfile.mkdtemp(), x=562, y=400, panel_w=1125,
                     timeout=0.05, poll=0.001), StubQmp(), StillFrames())
         check('tap-latency fails when the tap changes nothing', False)
-    except SystemExit:
+    except TimeoutError:
         check('tap-latency fails when the tap changes nothing', True)
 
     # 21-22: scroll-fps counts visual frames, and fails on a still screen
@@ -230,7 +233,7 @@ def main():
           'scroll_fps' in data and data['scroll_fps']['value'] > 0)
     try:
         M.cmd_scroll(ns(outdir=tempfile.mkdtemp(), x0=562, y0=1800, x1=562, y1=600,
-                       panel_w=1125, timeout=0.05, poll=0.001),
+                       panel_w=1125, timeout=5, poll=0.001),
                      StubQmp(), StillFrames())
         check('scroll-fps fails when the swipe changes nothing', False)
     except SystemExit:
@@ -256,9 +259,119 @@ def main():
     finally:
         fake.close()
 
+    for action, coords in [('scroll-fps', ['1', '2', '3', '4']),
+                           ('tap-latency', ['1', '2'])]:
+        check_stalled_monitor(action, coords, 'capture')
+    check_stalled_monitor('watch', [], 'greeting')
+    check_slow_scroll()
+    check_slow_lookup()
+
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
     return 0 if ok == len(results) else 1
+
+
+def check_slow_lookup():
+    release = threading.Event()
+
+    def resolve(*args, **kwargs):
+        release.wait(5)
+        return []
+
+    try:
+        with patch.object(socket, 'getaddrinfo', resolve):
+            start = time.monotonic()
+            try:
+                M.connect(('tcp', 'test.invalid', 1), start + 0.1)
+                timed_out = False
+            except TimeoutError:
+                timed_out = True
+            check('a stalled hostname lookup respects the connection budget',
+                  timed_out and time.monotonic() - start < 2)
+    finally:
+        release.set()
+
+
+def check_stalled_monitor(action, coords, stall):
+    # Keep the connection open until the client closes it. A stalled capture
+    # must still allow a best-effort button-up without waiting for its reply.
+    with socket.socket() as server, tempfile.TemporaryDirectory() as outdir:
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        server.settimeout(5)
+        buttons = []
+        closed = threading.Event()
+
+        def serve():
+            conn, _ = server.accept()
+            with conn, conn.makefile('rb') as stream:
+                conn.settimeout(5)
+                if stall != 'greeting':
+                    conn.sendall(b'{"QMP":{}}\n')
+                for line in stream:
+                    msg = json.loads(line)
+                    if msg['execute'] == 'pmemsave':
+                        conn.sendall(b'{"partial":')
+                        continue
+                    if msg['execute'] == 'input-send-event':
+                        down = msg['arguments']['events'][-1]['data']['down']
+                        buttons.append(down)
+                        if not down:
+                            continue
+                    conn.sendall(b'{"return":{}}\n')
+                closed.set()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        port = server.getsockname()[1]
+        args = [TOOL, '--mon', f'tcp:127.0.0.1:{port}', '--outdir', outdir,
+                '--timeout', '0.25', action, *coords]
+        start = time.monotonic()
+        with patch.object(sys, 'argv', args):
+            try:
+                M.main()
+                error = ''
+            except SystemExit as exc:
+                error = str(exc)
+        elapsed = time.monotonic() - start
+        thread.join(timeout=2)
+        check(f'{action} times out on stalled {stall} and closes the socket',
+              'timed out' in error and elapsed < 2 and closed.is_set()
+              and not os.path.exists(os.path.join(outdir, 'metrics.json')),
+              f'{elapsed:.3f}s {error}')
+        if stall == 'capture':
+            expected = [True, False] if action == 'scroll-fps' else []
+            check(f'{action} leaves no touch held after stalled capture', buttons == expected)
+
+
+def check_slow_scroll():
+    clock = 0.0
+    frames = CountingFrames()
+
+    def advance(seconds):
+        nonlocal clock
+        clock += seconds
+
+    def grab():
+        advance(10)
+        return frames.grab()
+
+    with tempfile.TemporaryDirectory() as outdir, patch.object(M.time, 'monotonic', lambda: clock), \
+            patch.object(M.time, 'sleep', advance):
+        with patch.object(M, 'Frames') as make_frames, patch.object(M, 'Qmp') as make_qmp, \
+                patch.object(sys, 'argv', [TOOL, '--mon', 'tcp:localhost:42',
+                             '--outdir', outdir, '--timeout', '120', 'scroll-fps',
+                             '562', '1800', '562', '600']):
+            make_frames.return_value.grab.side_effect = grab
+            try:
+                M.main()
+                error = ''
+            except SystemExit as exc:
+                error = str(exc)
+            check('slow changing captures cannot publish a successful late scroll metric',
+                  'timed out' in error and frames.n == 12 and clock < 121
+                  and make_qmp.return_value.close.call_count == 1
+                  and not os.path.exists(os.path.join(outdir, 'metrics.json')))
 
 
 class FakeQmpServer(threading.Thread):

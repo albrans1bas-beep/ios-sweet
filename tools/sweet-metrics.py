@@ -16,14 +16,17 @@ Metrics produced:
   * scroll_fps        visual frame rate during a swipe
   * frame budget      mean/median change interval
 """
+from concurrent.futures import Future, TimeoutError as FutureTimeout
+from contextlib import contextmanager
 import argparse
 import json
+import math
 import os
 import re
 import socket
 import statistics
 import sys
-import tempfile
+import threading
 import time
 
 AXIS_MAX = 0x7fff
@@ -44,28 +47,93 @@ def parse_ep(s):
     sys.exit('cannot parse endpoint: %r' % s)
 
 
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError('metric deadline expired')
+    return seconds
+
+
+def connect(ep, deadline):
+    if ep[0] == 'tcp':
+        # Socket timeouts do not cover hostname resolution.
+        addresses = Future()
+
+        def resolve():
+            try:
+                addresses.set_result(socket.getaddrinfo(ep[1], ep[2], type=socket.SOCK_STREAM))
+            except Exception as exc:
+                addresses.set_exception(exc)
+
+        threading.Thread(target=resolve, daemon=True).start()
+        try:
+            candidates = addresses.result(timeout=min(threading.TIMEOUT_MAX, remaining(deadline)))
+        except FutureTimeout as exc:
+            raise TimeoutError('monitor address lookup timed out') from exc
+    else:
+        if not hasattr(socket, 'AF_UNIX'):
+            sys.exit('unix sockets unavailable; pass tcp:HOST:PORT')
+        candidates = [(socket.AF_UNIX, socket.SOCK_STREAM, 0, '', ep[1])]
+
+    last_error = OSError('no monitor address')
+    for family, kind, proto, _, address in candidates:
+        timeout = min(30, remaining(deadline))
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(address)
+            return sock
+        except OSError as exc:
+            sock.close()
+            last_error = exc
+    raise last_error
+
+
 class Qmp:
-    def __init__(self, ep):
-        if ep[0] == 'tcp':
-            self.sock = socket.create_connection((ep[1], ep[2]), timeout=30)
-        else:
-            if not hasattr(socket, 'AF_UNIX'):
-                sys.exit('unix sockets unavailable; pass tcp:HOST:PORT')
-            self.sock = socket.socket(socket.AF_UNIX)
-            self.sock.connect(ep[1])
-        self.sock.settimeout(120)
-        self.f = self.sock.makefile('rw')
-        self.f.readline()
-        self.cmd('qmp_capabilities')
+    def __init__(self, ep, deadline):
+        self.deadline = deadline
+        self.buffer = bytearray()
+        self.sock = connect(ep, deadline)
+        try:
+            self.readline()
+            self.cmd('qmp_capabilities')
+        except BaseException:
+            self.close()
+            raise
+
+    def readline(self):
+        while True:
+            timeout = min(120, remaining(self.deadline))
+            end = self.buffer.find(b'\n')
+            if end >= 0:
+                line = self.buffer[:end]
+                del self.buffer[:end + 1]
+                return line
+            self.sock.settimeout(timeout)
+            chunk = self.sock.recv(8192)
+            if not chunk:
+                sys.exit('QMP closed while waiting for a reply')
+            self.buffer.extend(chunk)
+
+    def send(self, execute, args):
+        message = json.dumps({'execute': execute, 'arguments': args}) + '\n'
+        self.sock.sendall(message.encode('utf-8'))
+
+    def release_touch(self):
+        # A previous reply may still be outstanding. Queue button-up if the
+        # socket is writable, then let the caller close without another wait.
+        try:
+            self.sock.setblocking(False)
+            self.send('input-send-event', {'device': 'sweetgpu', 'events': [
+                {'type': 'btn', 'data': {'down': False, 'button': 'left'}}]})
+        except OSError:
+            pass
 
     def cmd(self, execute, **args):
-        self.f.write(json.dumps({'execute': execute, 'arguments': args}) + '\n')
-        self.f.flush()
+        self.sock.settimeout(min(120, remaining(self.deadline)))
+        self.send(execute, args)
         while True:
-            line = self.f.readline()
-            if not line:
-                sys.exit('QMP closed while waiting for ' + execute)
-            r = json.loads(line)
+            r = json.loads(self.readline())
             if 'return' in r or 'error' in r:
                 return r
 
@@ -129,6 +197,17 @@ def touch(q, x, y, down, w=1125, h=2436):
     q.cmd('input-send-event', events=ev, device='sweetgpu')
 
 
+@contextmanager
+def gesture(q, start, end, width):
+    try:
+        touch(q, *start, True, width)
+        yield
+        touch(q, *end, False, width)
+    except BaseException:
+        q.release_touch()
+        raise
+
+
 def save(outdir, name, value, unit=''):
     path = os.path.join(outdir, 'metrics.json')
     data = {}
@@ -143,56 +222,58 @@ def save(outdir, name, value, unit=''):
 
 
 def cmd_watch(a, q, fr):
-    t0 = time.time()
+    t0 = time.monotonic()
     last = None
-    while time.time() - t0 < a.timeout:
+    while True:
+        remaining(a.deadline)
         fp, lit = fr.grab()
+        remaining(a.deadline)
         if fp is not None and lit >= a.threshold:
-            dt = time.time() - t0
+            dt = time.monotonic() - t0
             print('screen content at %.1f s (%.1f%% lit)' % (dt, lit))
             save(a.outdir, 'home_s', dt, 's')
             return
         if fp != last:
-            print('  %.1fs %.1f%% lit' % (time.time() - t0, lit), flush=True)
+            print('  %.1fs %.1f%% lit' % (time.monotonic() - t0, lit), flush=True)
         last = fp
-        time.sleep(a.poll)
-    sys.exit('no content within %ds (threshold %.1f%%)' % (a.timeout, a.threshold))
+        time.sleep(min(a.poll, remaining(a.deadline)))
 
 
 def cmd_tap(a, q, fr):
     before, _ = fr.grab()
-    t0 = time.time()
-    touch(q, a.x, a.y, True, a.panel_w)
-    touch(q, a.x, a.y, False, a.panel_w)
-    best = None
-    while time.time() - t0 < a.timeout:
+    remaining(a.deadline)
+    t0 = time.monotonic()
+    with gesture(q, (a.x, a.y), (a.x, a.y), a.panel_w):
+        pass
+    while True:
+        remaining(a.deadline)
         fp, lit = fr.grab()
+        remaining(a.deadline)
         if fp is not None and fp != before:
-            best = (time.time() - t0) * 1000.0
+            best = (time.monotonic() - t0) * 1000.0
             break
-        time.sleep(a.poll)
-    if best is None:
-        sys.exit('no visible change after the tap within %ds' % a.timeout)
+        time.sleep(min(a.poll, remaining(a.deadline)))
     print('tap at %d,%d -> visible change after %.0f ms' % (a.x, a.y, best))
     save(a.outdir, 'tap_ms', best, 'ms')
 
 
 def cmd_scroll(a, q, fr):
     steps = 20
-    t0 = time.time()
-    touch(q, a.x0, a.y0, True, a.panel_w)
-    times = []
-    last, _ = fr.grab()
-    for i in range(1, steps + 1):
-        x = a.x0 + (a.x1 - a.x0) * i // steps
-        y = a.y0 + (a.y1 - a.y0) * i // steps
-        touch(q, x, y, True, a.panel_w)
-        fp, _ = fr.grab()
-        if fp != last:
-            times.append(time.time() - t0)
-            last = fp
-        time.sleep(a.poll)
-    touch(q, a.x1, a.y1, False, a.panel_w)
+    t0 = time.monotonic()
+    with gesture(q, (a.x0, a.y0), (a.x1, a.y1), a.panel_w):
+        times = []
+        last, _ = fr.grab()
+        for i in range(1, steps + 1):
+            remaining(a.deadline)
+            x = a.x0 + (a.x1 - a.x0) * i // steps
+            y = a.y0 + (a.y1 - a.y0) * i // steps
+            touch(q, x, y, True, a.panel_w)
+            fp, _ = fr.grab()
+            if fp != last:
+                times.append(time.monotonic() - t0)
+                last = fp
+            time.sleep(min(a.poll, remaining(a.deadline)))
+    remaining(a.deadline)
     if len(times) < 2:
         sys.exit('the screen did not change during the swipe')
     span = times[-1] - times[0]
@@ -236,13 +317,20 @@ def main():
     sub.add_parser('report')
     a = ap.parse_args()
 
-    q = Qmp(parse_ep(a.mon or a.outdir))
-    fr = Frames(q, a.outdir, width=a.panel_w)
+    if not math.isfinite(a.timeout):
+        ap.error('--timeout must be finite')
+    a.deadline = time.monotonic() + a.timeout
     try:
-        {'watch': cmd_watch, 'tap-latency': cmd_tap,
-         'scroll-fps': cmd_scroll, 'report': cmd_report}[a.action](a, q, fr)
-    finally:
-        q.close()
+        q = Qmp(parse_ep(a.mon or a.outdir), a.deadline)
+        try:
+            fr = Frames(q, a.outdir, width=a.panel_w)
+            {'watch': cmd_watch, 'tap-latency': cmd_tap,
+             'scroll-fps': cmd_scroll, 'report': cmd_report}[a.action](a, q, fr)
+        finally:
+            q.close()
+    except TimeoutError:
+        sys.exit('%s timed out (budget %g s)' % (a.action, a.timeout))
+
 
 
 if __name__ == '__main__':

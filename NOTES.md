@@ -1,5 +1,10 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+**Live metric deadline (#144, tested against `080a2b1`).** The branch budgets
+monitor setup, capture, and gesture polling together. Loopback tests observed
+button-up and disconnect after a stalled scroll capture. The metrics suite
+passed 31/31 locally. Final-dump behavior still needs a live guest run.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot
