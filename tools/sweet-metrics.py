@@ -194,7 +194,9 @@ def touch(q, x, y, down, w=1125, h=2436):
     ev = [{'type': 'abs', 'data': {'axis': 'x', 'value': int(x * AXIS_MAX / max(1, w - 1))}},
           {'type': 'abs', 'data': {'axis': 'y', 'value': int(y * AXIS_MAX / max(1, h - 1))}},
           {'type': 'btn', 'data': {'down': down, 'button': 'left'}}]
-    q.cmd('input-send-event', events=ev, device='sweetgpu')
+    reply = q.cmd('input-send-event', events=ev, device='sweetgpu')
+    if 'error' in reply:
+        sys.exit(f"QMP input-send-event failed: {reply['error']}")
 
 
 @contextmanager

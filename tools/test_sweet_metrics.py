@@ -265,6 +265,7 @@ def main():
     check_stalled_monitor('watch', [], 'greeting')
     check_tap_timing()
     check_slow_scroll()
+    check_scroll_release()
     check_slow_lookup()
 
     ok = sum(1 for _, p in results if p)
@@ -384,6 +385,49 @@ def check_tap_timing():
                 ok = not timed_out and abs(value - expected_ms) < 0.001
             buttons = [events[-1]['data']['down'] for events in q.events]
             check('tap-latency: ' + label, ok and buttons == ([] if baseline >= 120 else [True, False]))
+
+
+def check_scroll_release():
+    for outcome in ('accepted', 'rejected', 'timeout'):
+        clock = 0.0
+        buttons = []
+
+        def advance(seconds):
+            nonlocal clock
+            clock += seconds
+
+        def input_reply(execute, events, device):
+            assert execute == 'input-send-event' and device == 'sweetgpu'
+            buttons.append(events[-1]['data']['down'])
+            if not buttons[-1]:
+                if outcome == 'timeout':
+                    raise TimeoutError
+                if outcome == 'rejected':
+                    return {'error': {'class': 'GenericError', 'desc': 'release rejected'}}
+            return {'return': {}}
+
+        with tempfile.TemporaryDirectory() as outdir, patch.object(M, 'Qmp') as connect, \
+                patch.object(M, 'Frames', return_value=CountingFrames()), \
+                patch.object(M.time, 'monotonic', lambda: clock), patch.object(M.time, 'sleep', advance), \
+                patch.object(sys, 'argv', [TOOL, '--mon', 'tcp:localhost:42', '--outdir', outdir,
+                                          '--poll', '0.08', 'scroll-fps', '1', '2', '3', '4']):
+            q = connect.return_value
+            q.cmd.side_effect = input_reply
+            error = None
+            try:
+                M.main()
+            except SystemExit as exc:
+                error = str(exc)
+            path = os.path.join(outdir, 'metrics.json')
+            if outcome == 'accepted':
+                with open(path) as metrics:
+                    fps = json.load(metrics)['scroll_fps']['value']
+                ok = error is None and abs(fps - 12.5) < 0.001 and not q.release_touch.called
+            else:
+                diagnostic = 'release rejected' if outcome == 'rejected' else 'timed out'
+                ok = diagnostic in (error or '') and not os.path.exists(path) and q.release_touch.call_count == 1
+            check('scroll-fps button-up ' + outcome,
+                  ok and buttons == [True] * 21 + [False] and q.close.call_count == 1)
 
 
 def check_slow_scroll():

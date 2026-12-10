@@ -7,6 +7,11 @@ a changed frame at 130 s exceeds the 120 s deadline. All 35 metrics checks
 passed, including button-up and disconnect on a stalled scroll capture.
 Live guest final-dump behavior remains unverified.
 
+**Scroll release (#146, extending `56b6433`).** The offline QMP fixture
+records 12.5 fps on accepted button-up. Rejection and timeout both attempt
+cleanup and exit without writing a metric. Linux host checks passed (38/38
+metrics, 25/25 suite hygiene). Guest touch state remains unverified.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot
