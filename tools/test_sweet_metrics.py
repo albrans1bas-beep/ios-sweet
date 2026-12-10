@@ -263,6 +263,7 @@ def main():
                            ('tap-latency', ['1', '2'])]:
         check_stalled_monitor(action, coords, 'capture')
     check_stalled_monitor('watch', [], 'greeting')
+    check_tap_timing()
     check_slow_scroll()
     check_slow_lookup()
 
@@ -342,6 +343,47 @@ def check_stalled_monitor(action, coords, stall):
         if stall == 'capture':
             expected = [True, False] if action == 'scroll-fps' else []
             check(f'{action} leaves no touch held after stalled capture', buttons == expected)
+
+
+def check_tap_timing():
+    # Simulate time spent inside grabs as well as time between polls.
+    for label, baseline, response, changed, expected_ms in (
+            ('baseline excluded from latency', 5, 0.010, True, 10),
+            ('late changed frame rejected', 5, 125, True, None),
+            ('expired baseline prevents input', 130, 0, True, None),
+            ('unchanged screen stops at deadline', 10, 10, False, None)):
+        now = 0.0
+        grabs = 0
+        q = StubQmp()
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def grab():
+            nonlocal grabs
+            advance(baseline if grabs == 0 else response)
+            grabs += 1
+            return (int(changed and grabs > 1), 50.0)
+
+        with tempfile.TemporaryDirectory() as outdir, patch.object(M.time, 'monotonic', lambda: now), \
+                patch.object(M.time, 'sleep', advance), patch.object(M, 'Frames') as frames:
+            frames.return_value.grab.side_effect = grab
+            timed_out = False
+            try:
+                M.cmd_tap(ns(outdir=outdir, x=1, y=2, panel_w=1125, timeout=120),
+                          q, frames.return_value)
+            except TimeoutError:
+                timed_out = True
+            path = os.path.join(outdir, 'metrics.json')
+            if expected_ms is None:
+                ok = timed_out and not os.path.exists(path) and now <= 130
+            else:
+                with open(path) as metrics:
+                    value = json.load(metrics)['tap_ms']['value']
+                ok = not timed_out and abs(value - expected_ms) < 0.001
+            buttons = [events[-1]['data']['down'] for events in q.events]
+            check('tap-latency: ' + label, ok and buttons == ([] if baseline >= 120 else [True, False]))
 
 
 def check_slow_scroll():

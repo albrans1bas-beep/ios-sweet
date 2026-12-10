@@ -1045,23 +1045,37 @@ def main():
             next_snap += a.snap_every
     result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
     if p.poll() is None:
-
-        saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
-        saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
-                  for name, va, size in dumps]
-        _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
-        open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
-        p.kill()
-        p.wait()
-        raw = open(f'{out}/fb.raw', 'rb').read()
-        stride = fb_stride(out)
-        write_png(f'{out}/fb.png', raw, stride)
-        result = {'status': 'not_decoded', 'fb_stride': stride}
-        if font is not None:
-            screen, unknown = decode_screen(raw, font, stride)
-            open(f'{out}/fb.txt', 'w').write(screen)
-            result = screen_result(screen, unknown)
-        os.unlink(f'{out}/fb.raw')
+        # The final stop/dump is the only source of fb.png, regs.txt and
+        # the kernel ring. It must never decide whether QEMU gets reaped:
+        # a monitor that stops answering (a metrics client still holding
+        # the single-client endpoint, issue #144) used to raise here and
+        # skip both p.kill() and result.json, leaving a locked overlay
+        # for the next job (#141).
+        try:
+            saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
+            saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
+                      for name, va, size in dumps]
+            _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
+            open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
+            raw = open(f'{out}/fb.raw', 'rb').read()
+            stride = fb_stride(out)
+            write_png(f'{out}/fb.png', raw, stride)
+            result = {'status': 'not_decoded', 'fb_stride': stride}
+            if font is not None:
+                screen, unknown = decode_screen(raw, font, stride)
+                open(f'{out}/fb.txt', 'w').write(screen)
+                result = screen_result(screen, unknown)
+        except Exception as e:
+            print(f'final capture failed: {e}', file=sys.stderr)
+            result = {'status': 'capture_failed', 'error': str(e)}
+        finally:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            try:
+                os.unlink(f'{out}/fb.raw')
+            except OSError:
+                pass
     else:
         print(f'qemu exited early: {p.returncode}', file=sys.stderr)
     for f in ('ram.bin',):

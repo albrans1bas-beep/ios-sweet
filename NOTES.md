@@ -1,9 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
-**Live metric deadline (#144, tested against `080a2b1`).** The branch budgets
-monitor setup, capture, and gesture polling together. Loopback tests observed
-button-up and disconnect after a stalled scroll capture. The metrics suite
-passed 31/31 locally. Final-dump behavior still needs a live guest run.
+**Live metric deadline and tap timing (#144, #145; base `9abeb5a`).**
+One monotonic deadline covers monitor setup, capture and gesture polling.
+In the host replay a 5 s baseline followed by a 10 ms response records 10 ms;
+a changed frame at 130 s exceeds the 120 s deadline. All 35 metrics checks
+passed, including button-up and disconnect on a stalled scroll capture.
+Live guest final-dump behavior remains unverified.
 
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 

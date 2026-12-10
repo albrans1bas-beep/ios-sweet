@@ -242,7 +242,8 @@ def cmd_watch(a, q, fr):
 def cmd_tap(a, q, fr):
     before, _ = fr.grab()
     remaining(a.deadline)
-    t0 = time.monotonic()
+    # The baseline consumes deadline budget, but latency starts at input.
+    input_time = time.monotonic()
     with gesture(q, (a.x, a.y), (a.x, a.y), a.panel_w):
         pass
     while True:
@@ -250,7 +251,7 @@ def cmd_tap(a, q, fr):
         fp, lit = fr.grab()
         remaining(a.deadline)
         if fp is not None and fp != before:
-            best = (time.monotonic() - t0) * 1000.0
+            best = (time.monotonic() - input_time) * 1000.0
             break
         time.sleep(min(a.poll, remaining(a.deadline)))
     print('tap at %d,%d -> visible change after %.0f ms' % (a.x, a.y, best))
