@@ -266,6 +266,7 @@ def main():
     check_tap_timing()
     check_slow_scroll()
     check_scroll_release()
+    check_scroll_captures()
     check_slow_lookup()
 
     ok = sum(1 for _, p in results if p)
@@ -385,6 +386,53 @@ def check_tap_timing():
                 ok = not timed_out and abs(value - expected_ms) < 0.001
             buttons = [events[-1]['data']['down'] for events in q.events]
             check('tap-latency: ' + label, ok and buttons == ([] if baseline >= 120 else [True, False]))
+
+
+def check_scroll_captures():
+    # One baseline and twenty move captures. None rejects that pmemsave.
+    for label, pixels, expected in (
+            ('stationary across a failed capture', [0, None] + [0] * 19, None),
+            ('first valid capture establishes the baseline', [None, 0] + [1] * 19, None),
+            ('changes across a gap retain elapsed time', [0, 1, None] + [2] * 18, 6.25),
+            ('each valid move changes', range(21), 12.5)):
+        q = StubQmp()
+        captures = iter(pixels)
+        clock = 0.0
+
+        def advance(seconds):
+            nonlocal clock
+            clock += seconds
+
+        with tempfile.TemporaryDirectory() as outdir, patch.object(M.time, 'monotonic', lambda: clock), \
+                patch.object(M.time, 'sleep', advance):
+            frames = M.Frames(q, outdir, width=8, rows=8)
+            grab = frames.grab
+
+            def capture():
+                pixel = next(captures)
+                q.fail_pmemsave = pixel is None
+                if pixel is not None:
+                    q.pattern = bytes([pixel])
+                return grab()
+
+            error = None
+            with patch.object(frames, 'grab', capture):
+                try:
+                    M.cmd_scroll(ns(outdir=outdir, x0=1, y0=2, x1=3, y1=4,
+                                    panel_w=8, poll=0.08, timeout=120), q, frames)
+                except SystemExit as exc:
+                    error = str(exc)
+            path = os.path.join(outdir, 'metrics.json')
+            if expected is None:
+                ok = error == 'the screen did not change during the swipe' and not os.path.exists(path)
+            else:
+                fps = None
+                if os.path.exists(path):
+                    with open(path) as metrics:
+                        fps = json.load(metrics)['scroll_fps']['value']
+                ok = error is None and fps is not None and abs(fps - expected) < 0.001
+            check('scroll-fps: ' + label, ok and not list(captures)
+                  and q.events[-1][-1]['data']['down'] is False)
 
 
 def check_scroll_release():

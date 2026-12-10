@@ -12,6 +12,11 @@ records 12.5 fps on accepted button-up. Rejection and timeout both attempt
 cleanup and exit without writing a metric. Linux host checks passed (38/38
 metrics, 25/25 suite hygiene). Guest touch state remains unverified.
 
+**Scroll capture gaps (#148, extending `212def0`).** The Linux host replay
+with a rejected pmemsave writes no FPS for a stationary screen. Two observed
+changes 160 ms apart record 6.25 fps. All 42 metrics and 25 suite hygiene
+checks passed. Capture failure frequency on a live guest is unmeasured.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot

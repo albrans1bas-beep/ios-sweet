@@ -272,8 +272,9 @@ def cmd_scroll(a, q, fr):
             y = a.y0 + (a.y1 - a.y0) * i // steps
             touch(q, x, y, True, a.panel_w)
             fp, _ = fr.grab()
-            if fp != last:
-                times.append(time.monotonic() - t0)
+            if fp is not None:
+                if last is not None and fp != last:
+                    times.append(time.monotonic() - t0)
                 last = fp
             time.sleep(min(a.poll, remaining(a.deadline)))
     remaining(a.deadline)
