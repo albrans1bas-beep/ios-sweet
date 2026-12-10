@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Final framebuffer capture (#141, #150; host checks, 2026-12-10)
+
+On the #141 candidate (`e17a702`), the #150 regression fixture reproduced
+stale output from a rejected final framebuffer save. With the follow-up
+patch, rejection in clean and reused directories returns 1, records the
+monitor error, and preserves the periodic PNG. A successful capture replaces
+the seeded red frame with the fresh black frame. These are offline results.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot

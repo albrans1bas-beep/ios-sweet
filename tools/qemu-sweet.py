@@ -53,6 +53,8 @@ rotation warns once and is not retried, and the run continues.
 """
 import argparse, importlib.util, json, os, platform, re, shlex, shutil, socket, struct, subprocess, sys, time, zlib
 
+from pathlib import Path
+
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
 # Widest row fb_stride() will ever accept (its range check caps at FB_W*8).
@@ -260,7 +262,7 @@ def send_key(sock_path, qcode, hold_ms=100):
     return True
 
 
-def qmp(sock_path, *cmds, pmemsaves=()):
+def qmp(sock_path, *cmds, pmemsaves=(), required_file=None):
     """Run QEMU human-monitor commands over QMP (synchronous, unlike the echoing HMP socket).
 
     POSIX: unix:... socket at sock_path. Windows has no AF_UNIX bridging in all
@@ -268,16 +270,21 @@ def qmp(sock_path, *cmds, pmemsaves=()):
     sock_path; we then connect to 127.0.0.1:<port>."""
     s, call = qmp_session(sock_path)
     out = []
-    for c in cmds:
-        r = call('human-monitor-command', **{'command-line': c})
-        if 'error' in r:
-            print(f'qmp {c!r}: {r["error"]}', file=sys.stderr)
-        out.append(r.get('return', ''))
-    for addr, size, filename in pmemsaves:	# native QMP: HMP's argument parser chokes on '-' in paths
-        r = call('pmemsave', val=addr, size=size, filename=filename)
-        if 'error' in r:
-            print(f'qmp pmemsave {filename}: {r["error"]}', file=sys.stderr)
-    s.close()
+    try:
+        for c in cmds:
+            r = call('human-monitor-command', **{'command-line': c})
+            if 'error' in r:
+                print(f'qmp {c!r}: {r["error"]}', file=sys.stderr)
+            out.append(r.get('return', ''))
+        for addr, size, filename in pmemsaves:	# native QMP: HMP's argument parser chokes on '-' in paths
+            r = call('pmemsave', val=addr, size=size, filename=filename)
+            if 'error' in r:
+                message = f'qmp pmemsave {filename}: {r["error"]}'
+                if filename == required_file:
+                    raise OSError(message)
+                print(message, file=sys.stderr)
+    finally:
+        s.close()
     return out
 
 
@@ -1051,12 +1058,17 @@ def main():
         # skip both p.kill() and result.json, leaving a locked overlay
         # for the next job (#141).
         try:
-            saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
-            saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
-                      for name, va, size in dumps]
-            _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
+            # A reused output directory may still contain the previous final frame.
+            for name in ('fb.png', 'fb.txt', 'fb.raw'):
+                (Path(out) / name).unlink(missing_ok=True)
+            framebuffer = f'{out}/fb.raw'
+            saves = [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
+                     for name, va, size in dumps]
+            saves.append((FB_BASE, FB_STRIDE * FB_H, framebuffer))
+            _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp,
+                                  pmemsaves=saves, required_file=framebuffer)
             open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
-            raw = open(f'{out}/fb.raw', 'rb').read()
+            raw = Path(framebuffer).read_bytes()
             stride = fb_stride(out)
             write_png(f'{out}/fb.png', raw, stride)
             result = {'status': 'not_decoded', 'fb_stride': stride}

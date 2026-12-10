@@ -501,12 +501,24 @@ def check_final_capture(mode):
         periodic = out / 'fb-120s.png'
         periodic.write_bytes(b'periodic evidence')
 
-        def capture(mon, *commands, pmemsaves):
+        if mode in ('rejected-reused', 'success'):
+            (out / 'fb.raw').write_bytes(bytes([0, 0, 255, 255]) * 64)
+            (out / 'fb.png').write_bytes(b'old image')
+            (out / 'fb.txt').write_text('old screen')
+
+        def session(mon):
             if mode == 'timeout':
                 raise TimeoutError('monitor greeting timed out')
-            for _, size, filename in pmemsaves:
-                Path(filename).write_bytes(bytes(size))
-            return ['', 'register dump']
+
+            def call(command, **args):
+                if command == 'pmemsave':
+                    if mode.startswith('rejected'):
+                        return {'error': {'class': 'GenericError', 'desc': 'synthetic capture rejection'}}
+                    Path(args['filename']).write_bytes(bytes(args['size']))
+                    return {'return': {}}
+                return {'return': 'register dump' if args['command-line'] == 'info registers' else ''}
+
+            return Mock(), call
 
         child = Mock()
         child.returncode = 7 if mode == 'exited' else None
@@ -516,7 +528,7 @@ def check_final_capture(mode):
                 patch.object(mod, 'find_qemu', return_value='fake-qemu'), \
                 patch.object(mod.subprocess, 'run', return_value=Mock(stdout='fake QEMU')), \
                 patch.object(mod.subprocess, 'Popen', return_value=child), \
-                patch.object(mod, 'qmp', side_effect=capture) as monitor:
+                patch.object(mod, 'qmp_session', side_effect=session) as monitor:
             rc = mod.main()
 
         record = json.loads((out / 'result.json').read_text())
@@ -534,16 +546,25 @@ def check_final_capture(mode):
                       rc == 1 and record['status'] == 'capture_failed'
                       and 'greeting timed out' in record['error']
                       and not (out / 'fb.png').exists())
+            elif mode.startswith('rejected'):
+                check(f'{mode}: rejected framebuffer fails with the monitor diagnostic',
+                      rc == 1 and record['status'] == 'capture_failed'
+                      and 'synthetic capture rejection' in record['error'])
+                check(f'{mode}: no final framebuffer artifacts survive',
+                      all(not (out / name).exists() for name in ('fb.raw', 'fb.png', 'fb.txt')))
             else:
-                check('ordinary capture saves the frame and registers',
+                expected = out / 'expected-black.png'
+                mod.write_png(expected, bytes(8 * 8 * 4))
+                check('ordinary capture saves the fresh frame and registers',
                       rc is None and record['status'] == 'not_decoded'
-                      and (out / 'fb.png').is_file() and (out / 'regs.txt').read_text() == 'register dump')
+                      and (out / 'fb.png').read_bytes() == expected.read_bytes()
+                      and not (out / 'fb.txt').exists() and (out / 'regs.txt').read_text() == 'register dump')
 
 
 def main():
     mod = load_tool()
 
-    for mode in ('success', 'timeout', 'exited'):
+    for mode in ('success', 'rejected-reused', 'rejected-clean', 'timeout', 'exited'):
         check_final_capture(mode)
 
     # 1: the fixture itself is a payload build_image() accepts
