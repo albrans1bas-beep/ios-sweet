@@ -1,24 +1,38 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index ebe2905..d8e9fde 100644
 --- a/iokit/Kernel/arm/SweetFramebuffer.cpp
 +++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
-@@ -535,6 +535,21 @@
+@@ -568,7 +568,33 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
  	case kSweetFBRequestPowerChange:
  		if (args->scalarInputCount >= 1) {
  			bool off = args->scalarInput[0] == 0;
 +			int always = 0;
++			bool alwayson = PE_parse_boot_argn("sweetfb_alwayson",
++			    &always, sizeof(always)) && always != 0;
 +			/*
-+			 * sweetfb_alwayson=1: ignore the display power request.
-+			 * Backboardd stops swapping while the panel is off, and
-+			 * after a power cycle the panel kept the faded black
-+			 * frame - the CI probes then read ~0.2 % for the rest
-+			 * of the run (runs 47550520851, 47559717457,
-+			 * 47571865665) even though the guest was alive.
++			 * sweetfb_alwayson=1: never fade the panel out.
++			 * Backboardd presents a black frame and stops
++			 * swapping just before it asks for power-off, so the
++			 * kernel fade only made the last frame
++			 * unrecoverable - those runs read ~0.2 % for hours
++			 * with a live guest (runs 47550520851, 47559717457,
++			 * 47571865665). A wake request, however, *is*
++			 * applied: backboardd then draws the lock screen
++			 * again, and fDirty re-presents the pending frame at
++			 * once instead of leaving the black one up (#5).
 +			 */
-+			if (PE_parse_boot_argn("sweetfb_alwayson", &always,
-+			    sizeof(always)) && always != 0) {
-+				IOLog("SWEET FB: display %s ignored (sweetfb_alwayson)\n",
-+				    off ? "off" : "on");
+ 			IOLockLock(fFB->fLock);
++			if (alwayson) {
++				if (!off) {
++					fFB->fPowerOff = false;
++					fFB->fFadeStep = 0;
++					fFB->fDirty = true;
++				}
++				IOLockUnlock(fFB->fLock);
++				IOLog("SWEET FB: display %s %s (sweetfb_alwayson)\n",
++				    off ? "off" : "on", off ? "ignored" : "applied");
 +				break;
 +			}
- 			IOLockLock(fFB->fLock);
  			if (off != fFB->fPowerOff) {
  				fFB->fPowerOff = off;
+ 				fFB->fFadeStep = 0;

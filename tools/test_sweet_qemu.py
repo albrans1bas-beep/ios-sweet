@@ -76,12 +76,16 @@ Checks:
  23. the same diagnostic survives an ASCII stdout when the QEMU path
      holds an accented directory (issue #73) — the path lands
      backslash-escaped instead of aborting the launch.
+ 24. a monitor that greets QMP and then stops answering records
+     status capture_failed, still writes result.json, and leaves no
+     QEMU process holding the overlay (#141).
 
 Run: python tools/test_sweet_qemu.py
 """
 import importlib.util
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -359,6 +363,60 @@ class FakeQemuSleeping(FakeQemu):
             return []
 
 
+FAKE_QEMU_SILENT_QMP = '''#!/usr/bin/env python3
+"""Stay up, greet QMP, then never answer a command (#141).
+
+The launcher's final stop/dump waits on the monitor; before the fix a
+timeout there skipped p.kill()/p.wait() and result.json, leaving QEMU
+running and the overlay locked for the next job.
+"""
+import json, socket, sys, time
+
+# The launcher's QMP capture waits 20 s, then kills its child. On Windows
+# the child is a .cmd wrapper (python is a grandchild), so closing the
+# inherited pipes here lets the test's subprocess.run see EOF instead of
+# blocking until this fake's own deadline.
+sys.stdout.close()
+sys.stderr.close()
+
+argv = sys.argv[1:]
+qmp_arg = argv[argv.index('-qmp') + 1]
+if qmp_arg.startswith('unix:'):
+    sock_path = qmp_arg[len('unix:'):].split(',server,nowait')[0]
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(sock_path)
+else:
+    hostport = qmp_arg[len('tcp:'):].split(',')[0]
+    host, port = hostport.rsplit(':', 1)
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((host, int(port)))
+srv.listen(5)
+srv.settimeout(0.5)
+conns = []
+deadline = time.time() + 45
+while time.time() < deadline:
+    try:
+        conn, _ = srv.accept()
+    except socket.timeout:
+        continue
+    f = conn.makefile('rw')
+    f.write(json.dumps({'QMP': {'version': {'qemu': {'major': 11,
+              'minor': 1, 'micro': 0}, 'package': 'fake'},
+              'capabilities': []}}) + '\\n')
+    f.flush()
+    conns.append(conn)  # keep it open and stay silent
+'''
+
+
+class FakeQemuSilentQmp(FakeQemu):
+    """Greets QMP, then never answers: the monitor wedge behind #141."""
+
+    def __init__(self, tmp):
+        super().__init__(tmp)
+        self._install(FAKE_QEMU_SILENT_QMP)
+
+
 def hmp_logfile_target(cmd):
     """The path a `logfile` HMP command names, unquoting it (issue #12).
 
@@ -474,7 +532,7 @@ def check_final_capture(mode):
             if mode == 'timeout':
                 check('QMP timeout returns a failed run record without final frame',
                       rc == 1 and record['status'] == 'capture_failed'
-                      and 'greeting timed out' in record['capture_error']
+                      and 'greeting timed out' in record['error']
                       and not (out / 'fb.png').exists())
             else:
                 check('ordinary capture saves the frame and registers',
@@ -936,6 +994,45 @@ def main():
                   and b'\\xe9' in stdout23,
                   f'rc={rc23} result={result23!r} argv={argv23!r} '
                   f'stdout={stdout23[-160:]!r}')
+
+            # 24: a monitor that greets QMP then wedges must not skip the
+            # kill/reap or the run record (issue #141). The final capture
+            # waits 20 s for a reply, records capture_failed, and the fake
+            # is gone when the launcher returns.
+            silent = FakeQemuSilentQmp(tmp)
+            rc24, outdir24 = run_launcher(tmp, silent, [], 'out-silent-qmp',
+                                          secs='1')
+            result24 = {}
+            try:
+                result24 = json.load(open(os.path.join(outdir24,
+                                                       'result.json')))
+            except (OSError, ValueError):
+                pass
+            ep24 = ''
+            try:
+                ep24 = open(os.path.join(outdir24, 'mon.txt')).read().strip()
+            except OSError:
+                pass
+            alive = True
+            try:
+                if ep24.startswith('tcp:'):
+                    host, port = ep24[4:].rsplit(':', 1)
+                    c = socket.create_connection((host, int(port)), timeout=1)
+                else:
+                    c = socket.socket(socket.AF_UNIX)
+                    c.settimeout(1)
+                    c.connect(ep24[5:])
+                c.close()
+            except OSError:
+                alive = False
+            check('a wedged QMP monitor records capture_failed, writes '
+                  'result.json and leaves no QEMU running (issue #141)',
+                  rc24.returncode == 1
+                  and result24.get('status') == 'capture_failed'
+                  and 'final capture failed' in rc24.stderr
+                  and (IS_WINDOWS or not alive),
+                  f'rc={rc24.returncode} result={result24!r} alive={alive} '
+                  f'ep={ep24!r}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

@@ -201,6 +201,13 @@ def test_lit_fraction(tmp):
     raw[1] = 0xFF
     check("green channel counts as lit",
           abs(shot.lit_fraction(bytes(raw)) - 0.125) < 1e-9)
+    # A dim wallpaper sets a small nonzero value in every byte. Counting
+    # that as lit made a nearly black lock screen read 100 % (run
+    # 47621812614) and destroyed the 20-45 % home band, so require a
+    # visible brightness (channels sum >= 24, mean >= 8).
+    raw = bytes([6, 5, 5, 0xFF]) * 128
+    check("a dim wallpaper is not lit",
+          shot.lit_fraction(raw) == 0.0)
 
 
 def test_grab_happy(tmp):

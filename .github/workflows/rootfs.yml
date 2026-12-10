@@ -17,9 +17,13 @@ on:
         options: ['egl-headless', 'none', 'sdl', 'gtk']
         default: 'none'
       snap_every:
-        description: 'Framebuffer snapshot interval in seconds'
+        description: 'Framebuffer snapshot interval in seconds (0 disables the periodic savevm pauses)'
         type: string
         default: '120'
+      kernel_run:
+        description: 'xnu.yml run id whose xnu-kernel artifact to pin instead of the rolling kernel-latest release (empty = rolling). Use a run whose kernel already reached SpringBoard, e.g. 47606186103 (ee15db0: vnet + SweetHIDKeyboard + always-on).'
+        type: string
+        default: ''
       skip_smoke:
         description: 'Skip the 20-30 min QEMU smoke (fast image-only build/diagnostics)'
         type: boolean
@@ -63,7 +67,10 @@ jobs:
   rootfs:
     # mkiosroot.sh is a Linux flow (apfs-fuse + mkfs.hfsplus + loop mounts)
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # A 7200 s QEMU run plus the image build can pass 150 min; keep the job
+    # bound above the longest useful boot (#5: the lock-screen boot landed
+    # just after the old 4800 s deadline).
+    timeout-minutes: 210
     # The M0 gate job below resumes the snapshot this job saves; it reads
     # these outputs, never the env vars (env does not cross jobs).
     outputs:
@@ -501,10 +508,22 @@ jobs:
         if: ${{ inputs.qemu_vphone && !inputs.skip_smoke }}
         run: bash tools/check-qemu-display.sh '${{ inputs.display }}' "$QEMU_SYSTEM_AARCH64"
 
-      - name: Fetch the latest kernel from the rolling release
+      - name: Fetch the SWEET kernel (pinned run or rolling release)
         run: |
           mkdir -p kernel
-          gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
+          if [ -n "${{ inputs.kernel_run }}" ]; then
+            # Pin the exact kernel binary a known-good run booted instead of
+            # taking whatever kernel-latest rolled to (#5). A kernel-latest
+            # move mid-investigation makes every boot a different experiment.
+            rm -rf kernel-pin && mkdir -p kernel-pin
+            gh run download "${{ inputs.kernel_run }}" -n xnu-kernel -D kernel-pin
+            cp kernel-pin/kernel.development.sweet kernel/kernel.development.sweet
+            echo "pinned kernel from xnu.yml run ${{ inputs.kernel_run }}"
+          else
+            gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
+          fi
+          test -s kernel/kernel.development.sweet || { echo '::error::no kernel.development.sweet - check the kernel_run artifact'; exit 1; }
+          sha256sum kernel/kernel.development.sweet
           ls -la kernel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -726,9 +745,20 @@ jobs:
             # before `wait $QPID` ends the run. `|| true` so a failed
             # measurement never fails a boot that otherwise worked — the
             # gate skips missing metrics by design.
-            if [ -n "$MON" ]; then
-              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out tap-latency 172 875 || true
-              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out scroll-fps 562 1800 562 600 || true
+            #
+            # Only a run that reached a real home screen has anything worth
+            # measuring, and only then did the wait leave room before
+            # --secs. On a timeout run the old unconditional call sat in
+            # tap-latency's 1800 s wait, held the single-client QMP socket,
+            # and made qemu-sweet.py's own final dump time out - the run
+            # then lost its framebuffer, serial and ring evidence (run
+            # 48276328743). Gate on SNAPSHOT_TAKEN and bound the wait so
+            # the metrics budget ends before the launcher's --secs.
+            if [ -n "$MON" ] && [ "$SNAPSHOT_TAKEN" = "1" ]; then
+              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out --timeout 240 tap-latency 172 875 || true
+              python3 tools/sweet-metrics.py --mon "$MON" --outdir qemu-out --timeout 120 scroll-fps 562 1800 562 600 || true
+            elif [ -n "$MON" ]; then
+              echo "no home-band snapshot -- skipping live metrics so the final dump can run"
             fi
           fi
           # W8 rung 2, checklist item 5: probe the guest bridge while
@@ -1676,10 +1706,22 @@ jobs:
       # --fail-on-panic; the boot itself runs the payload.bin the image
       # job built, so a kernel-latest move mid-run cannot desync the
       # guest from its snapshot.
-      - name: Fetch the latest kernel from the rolling release
+      - name: Fetch the SWEET kernel (pinned run or rolling release)
         run: |
           mkdir -p kernel
-          gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
+          if [ -n "${{ inputs.kernel_run }}" ]; then
+            # Pin the exact kernel binary a known-good run booted instead of
+            # taking whatever kernel-latest rolled to (#5). A kernel-latest
+            # move mid-investigation makes every boot a different experiment.
+            rm -rf kernel-pin && mkdir -p kernel-pin
+            gh run download "${{ inputs.kernel_run }}" -n xnu-kernel -D kernel-pin
+            cp kernel-pin/kernel.development.sweet kernel/kernel.development.sweet
+            echo "pinned kernel from xnu.yml run ${{ inputs.kernel_run }}"
+          else
+            gh release download kernel-latest -D kernel --pattern 'kernel.development.sweet' --clobber
+          fi
+          test -s kernel/kernel.development.sweet || { echo '::error::no kernel.development.sweet - check the kernel_run artifact'; exit 1; }
+          sha256sum kernel/kernel.development.sweet
           ls -la kernel
         env:
           GH_TOKEN: ${{ github.token }}

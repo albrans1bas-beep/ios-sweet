@@ -443,6 +443,10 @@ def main():
           and 'guest never reached home -- skipping the app drive' in text
           and ('if [ "${{ inputs.net }}" = "virtio" ]'
                ' && [ "$SNAPSHOT_TAKEN" = "1" ]; then') in text)
+    check('a known-good kernel can be pinned by xnu run id (#5)',
+          'kernel_run' in text
+          and 'gh run download "${{ inputs.kernel_run }}" -n xnu-kernel' in text
+          and 'no kernel.development.sweet - check the kernel_run artifact' in text)
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

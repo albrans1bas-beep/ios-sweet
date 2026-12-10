@@ -581,9 +581,10 @@ def main():
           f'rc={r.returncode} gestures={gestures(tmp)} '
           f'snaps={snaps(snap_log)} elapsed={elapsed:.2f}s')
 
-    # 27-28. A black panel after the boot window is a sleeping display: the
+    # 27-29. A black panel after the boot window is a sleeping display: the
     # side button is pressed before the unlock swipe, because tap-to-wake
-    # does not wake this guest. A bright panel is never toggled.
+    # does not wake this guest. A bright panel is never toggled, and a press
+    # is spaced out (WAKE_EVERY) so it cannot bounce a waking panel off.
     # WAKE_AFTER is 0 here so the short fixture clock passes the gate.
     def gesture_kinds(tmp):
         path = os.path.join(tmp, 'gestures.txt')
@@ -608,6 +609,16 @@ def main():
     check('a bright panel does not press power',
           r.returncode == 0 and 'power' not in gesture_kinds(tmp),
           f'rc={r.returncode} gestures={gesture_kinds(tmp)}')
+    # A panel that stays black across several polls must not be pressed on
+    # every one: if the first press was waking an on-but-black panel, the
+    # next would turn it off again. WAKE_EVERY is the gap.
+    tmp = sandbox([0.5] * 20, '')
+    r, _ = run(tmp, '--deadline', '8', '--start', '0', '--poll', '1',
+               env_extra={'WAKE_AFTER': '0', 'WAKE_EVERY': '3600'})
+    kinds = gesture_kinds(tmp)
+    check('a black panel is not woken on every poll',
+          r.returncode == 3 and kinds.count('power') == 1,
+          f'rc={r.returncode} gestures={kinds}')
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')

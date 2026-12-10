@@ -1044,15 +1044,19 @@ def main():
                 print(f'snapshot failed: {e}', file=sys.stderr)
             next_snap += a.snap_every
     if p.poll() is None:
-        saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
-        saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
-                  for name, va, size in dumps]
+        # The final stop/dump is the only source of fb.png, regs.txt and
+        # the kernel ring. It must never decide whether QEMU gets reaped:
+        # a monitor that stops answering (a metrics client still holding
+        # the single-client endpoint, issue #144) used to raise here and
+        # skip both p.kill() and result.json, leaving a locked overlay
+        # for the next job (#141).
         try:
+            saves = [(FB_BASE, FB_STRIDE * FB_H, f'{out}/fb.raw')]
+            saves += [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
+                      for name, va, size in dumps]
             _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp, pmemsaves=saves)
-            with open(f'{out}/regs.txt', 'w') as f:
-                f.write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
-            with open(f'{out}/fb.raw', 'rb') as f:
-                raw = f.read()
+            open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
+            raw = open(f'{out}/fb.raw', 'rb').read()
             stride = fb_stride(out)
             write_png(f'{out}/fb.png', raw, stride)
             result = {'status': 'not_decoded', 'fb_stride': stride}
@@ -1060,19 +1064,25 @@ def main():
                 screen, unknown = decode_screen(raw, font, stride)
                 open(f'{out}/fb.txt', 'w').write(screen)
                 result = screen_result(screen, unknown)
-            os.unlink(f'{out}/fb.raw')
-        except (OSError, ValueError) as exc:
-            print(f'final capture failed: {exc}', file=sys.stderr)
-            result = {'status': 'capture_failed', 'capture_error': str(exc)}
+        except Exception as e:
+            print(f'final capture failed: {e}', file=sys.stderr)
+            result = {'status': 'capture_failed', 'error': str(e)}
         finally:
-            # A failed monitor handshake must still release the overlay.
-            p.kill()
+            if p.poll() is None:
+                p.kill()
             p.wait()
+            try:
+                os.unlink(f'{out}/fb.raw')
+            except OSError:
+                pass
     else:
         result = {'status': 'qemu_exited', 'qemu_returncode': p.returncode}
         print(f'qemu exited early: {p.returncode}', file=sys.stderr)
-    os.unlink(f'{out}/ram.bin')
+    for f in ('ram.bin',):
+        os.unlink(f'{out}/{f}')
     if hung:
+        # The stop/dump/decode above still ran, so fb.png + regs.txt exist
+        # for diagnosis; only the verdict changes.
         result['status'] = 'watchdog_hung'
         result['watchdog_idle_s'] = round(idle_s, 1)
     if settings is not None:
@@ -1091,7 +1101,7 @@ def main():
     result['log_rotations'] = log_rotations
     open(f'{out}/result.json', 'w').write(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result), file=sys.stderr)
-    if 'capture_error' not in result and result['status'] != 'qemu_exited':
+    if 'error' not in result and 'qemu_returncode' not in result:
         print(f'{out}/fb.png  {out}/regs.txt  {out}/qemu.log', file=sys.stderr)
     if hung:
         return 4
