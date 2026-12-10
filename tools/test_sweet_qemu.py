@@ -561,11 +561,82 @@ def check_final_capture(mode):
                       and not (out / 'fb.txt').exists() and (out / 'regs.txt').read_text() == 'register dump')
 
 
+def check_symbol_capture(ring_mode, total_mode):
+    mod = load_tool()
+    label = f'symbol capture ({ring_mode} ring, {total_mode} counter)'
+    current = {'sweet_log_ring': b'new log!'.ljust(64, b'\0'),
+               'sweet_log_total': struct.pack('<Q', 8)}
+    modes = dict(zip(current, (ring_mode, total_mode)))
+    base = 0x1000000000
+    symbols = {'_iso_font': base, '_sweet_log_ring': base + 128,
+               '_sweet_log_total': base + 256}
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp)
+        payload = out / 'payload.bin'
+        payload.write_bytes(fake_payload())
+        args = [TOOL, str(payload), tmp, '--secs', '0', '--panel', '8x8',
+                '--kernel', 'synthetic']
+        for name, data in current.items():
+            args += ['--dump-symbol', f'{name}:{len(data)}']
+            old = b'old log'.ljust(64, b'\0') if name == 'sweet_log_ring' else struct.pack('<Q', 7)
+            (out / f'{name}.bin').write_bytes(old)
+            (out / f'{name}-120s.bin').write_bytes(b'periodic')
+
+        def call(command, **kwargs):
+            if command != 'pmemsave':
+                return {'return': ''}
+            path = Path(kwargs['filename'])
+            if path.stem in current:
+                mode, data = modes[path.stem], current[path.stem]
+                if mode == 'rejected':
+                    # Even a full-sized file cannot override a QMP error.
+                    path.write_bytes(data)
+                    return {'error': {'desc': 'rejected symbol'}}
+                if mode != 'missing':
+                    path.write_bytes(data[:-1] if mode == 'short' else data)
+            else:
+                path.write_bytes(bytes(kwargs['size']))
+            return {'return': {}}
+
+        child = Mock()
+        child.poll.return_value = None
+        with patch.object(sys, 'argv', args), \
+                patch.object(mod, 'find_qemu', return_value='fake-qemu'), \
+                patch.object(mod.shutil, 'which', return_value=None), \
+                patch.object(mod, 'macho_symbols', return_value=symbols), \
+                patch.object(mod.subprocess, 'run', return_value=Mock(stdout='fake QEMU')), \
+                patch.object(mod.subprocess, 'Popen', return_value=child), \
+                patch.object(mod, 'qmp_session', return_value=(Mock(), call)):
+            rc = mod.main()
+        record = json.loads((out / 'result.json').read_text())
+        extracted = subprocess.run([sys.executable, os.path.join(HERE, 'sweetlog-extract.py'),
+                                    str(out / 'sweet_log_ring.bin'), str(out / 'sweet_log_total.bin')],
+                                   capture_output=True)
+        if ring_mode == total_mode == 'ok':
+            check(label, rc is None and record['status'] == 'blank_screen'
+                  and extracted.returncode == 0 and extracted.stdout == b'new log!'
+                  and all((out / f'{name}.bin').read_bytes() == data
+                          for name, data in current.items()))
+        else:
+            check(label, rc == 1 and record['status'] == 'capture_failed'
+                  and extracted.returncode == 2 and not extracted.stdout
+                  and all(not (out / f'{name}.bin').exists() for name in current))
+        check(f'{label}: independent evidence retained and child reaped',
+              (out / 'fb.png').is_file()
+              and all((out / f'{name}-120s.bin').read_bytes() == b'periodic' for name in current)
+              and [c[0] for c in child.method_calls][-2:] == ['kill', 'wait'])
+
+
 def main():
     mod = load_tool()
 
     for mode in ('success', 'rejected-reused', 'rejected-clean', 'timeout', 'exited'):
         check_final_capture(mode)
+
+    for modes in [('ok', 'ok'), ('rejected', 'ok'), ('ok', 'rejected'),
+                  ('rejected', 'rejected'), ('missing', 'ok'), ('ok', 'missing'),
+                  ('short', 'ok'), ('ok', 'short')]:
+        check_symbol_capture(*modes)
 
     # 1: the fixture itself is a payload build_image() accepts
     # (entry_pa is a physical address: entry_va + phys_base - virt_base)

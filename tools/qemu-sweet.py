@@ -53,7 +53,9 @@ rotation warns once and is not retried, and the run continues.
 """
 import argparse, importlib.util, json, os, platform, re, shlex, shutil, socket, struct, subprocess, sys, time, zlib
 
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 FB_BASE, FB_W, FB_H = 0x9c000000, 1125, 2436   # --panel may override
 FB_STRIDE = FB_W * 4
@@ -262,30 +264,48 @@ def send_key(sock_path, qcode, hold_ms=100):
     return True
 
 
-def qmp(sock_path, *cmds, pmemsaves=(), required_file=None):
-    """Run QEMU human-monitor commands over QMP (synchronous, unlike the echoing HMP socket).
-
-    POSIX: unix:... socket at sock_path. Windows has no AF_UNIX bridging in all
-    QEMU builds, so main() picks a free TCP port and stores ';<port>' in
-    sock_path; we then connect to 127.0.0.1:<port>."""
-    s, call = qmp_session(sock_path)
+def qmp_commands(call, cmds, pmemsaves, required=False):
     out = []
-    try:
-        for c in cmds:
-            r = call('human-monitor-command', **{'command-line': c})
-            if 'error' in r:
-                print(f'qmp {c!r}: {r["error"]}', file=sys.stderr)
-            out.append(r.get('return', ''))
-        for addr, size, filename in pmemsaves:	# native QMP: HMP's argument parser chokes on '-' in paths
-            r = call('pmemsave', val=addr, size=size, filename=filename)
-            if 'error' in r:
-                message = f'qmp pmemsave {filename}: {r["error"]}'
-                if filename == required_file:
-                    raise OSError(message)
-                print(message, file=sys.stderr)
-    finally:
-        s.close()
+    for c in cmds:
+        r = call('human-monitor-command', **{'command-line': c})
+        if 'error' in r:
+            print(f'qmp {c!r}: {r["error"]}', file=sys.stderr)
+        out.append(r.get('return', ''))
+    for addr, size, filename in pmemsaves:
+        # Native QMP avoids HMP's parsing of '-' in paths.
+        r = call('pmemsave', val=addr, size=size, filename=filename)
+        if 'error' in r:
+            message = f'qmp pmemsave {filename}: {r["error"]}'
+            if required:
+                raise OSError(message)
+            print(message, file=sys.stderr)
     return out
+
+
+def qmp(sock_path, *cmds, pmemsaves=()):
+    sock, call = qmp_session(sock_path)
+    with closing(sock):
+        return qmp_commands(call, cmds, pmemsaves)
+
+
+def capture_final_symbols(call, out, dumps, slide):
+    """Publish the requested set only after QMP and every byte count agree."""
+    with TemporaryDirectory(dir=out) as tmp:
+        saves = [(va + slide, size, str(Path(tmp) / f'{name}.bin'))
+                 for name, va, size in dumps]
+        qmp_commands(call, (), saves, required=True)
+        for _, size, filename in saves:
+            actual = os.path.getsize(filename)
+            if actual != size:
+                raise OSError(f'{filename}: expected {size} bytes, got {actual}')
+        try:
+            for _, _, filename in saves:
+                path = Path(filename)
+                path.replace(Path(out) / path.name)
+        except OSError:
+            for name, _, _ in dumps:
+                (Path(out) / f'{name}.bin').unlink(missing_ok=True)
+            raise
 
 
 def _print_safe(text):
@@ -729,7 +749,7 @@ def main():
         if len(fonts) != 1:
             ap.error('kernel must contain exactly one _iso_font symbol')
         font = payload_data(payload, fonts[0], 256 * 16)
-    dumps = []
+    named_dumps = {}
     for spec in a.dump_symbol:
         name, _, size = spec.rpartition(':')
         if not name or not size:
@@ -738,10 +758,23 @@ def main():
             name = '_' + name
         if name not in symbols:
             ap.error(f'symbol {spec!r} not in the kernel')
-        dumps.append((name.lstrip('_'), symbols[name], int(size, 0)))
+        basename = name.lstrip('_')
+        if not basename or '/' in basename or '\\' in basename or ':' in basename:
+            ap.error(f'unsafe dump filename for symbol {name!r}')
+        named_dumps[basename] = (basename, symbols[name], int(size, 0))
+    dumps = named_dumps.values()
     os.makedirs(a.outdir, exist_ok=True)
     out = os.path.abspath(a.outdir)
     q_out = out.replace('\\', '/')	# QEMU chardev paths: forward slashes on Windows
+
+    # Invalidate old final evidence before the guest can exit early. A single
+    # requested log member must not pair with its counterpart from an old run.
+    final_names = set(named_dumps)
+    log_pair = {'sweet_log_ring', 'sweet_log_total'}
+    if final_names & log_pair:
+        final_names.update(log_pair)
+    for name in final_names:
+        (Path(out) / f'{name}.bin').unlink(missing_ok=True)
 
     phys_base, img, ba_pa, entry_pa, virt_base = build_image(payload)
     open(f'{out}/ram.bin', 'wb').write(img)
@@ -1062,11 +1095,17 @@ def main():
             for name in ('fb.png', 'fb.txt', 'fb.raw'):
                 (Path(out) / name).unlink(missing_ok=True)
             framebuffer = f'{out}/fb.raw'
-            saves = [(va + phys_base - virt_base, size, f'{out}/{name}.bin')
-                     for name, va, size in dumps]
-            saves.append((FB_BASE, FB_STRIDE * FB_H, framebuffer))
-            _, regs, *extra = qmp(mon, 'stop', 'info registers', *a.hmp,
-                                  pmemsaves=saves, required_file=framebuffer)
+            sock, call = qmp_session(mon)
+            with closing(sock):
+                _, regs, *extra = qmp_commands(call, ('stop', 'info registers', *a.hmp), ())
+                symbol_error = None
+                if dumps:
+                    try:
+                        capture_final_symbols(call, out, dumps, phys_base - virt_base)
+                    except OSError as e:
+                        # The stopped guest can still supply independent frame evidence.
+                        symbol_error = e
+                qmp_commands(call, (), [(FB_BASE, FB_STRIDE * FB_H, framebuffer)], required=True)
             open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
             raw = Path(framebuffer).read_bytes()
             stride = fb_stride(out)
@@ -1076,6 +1115,8 @@ def main():
                 screen, unknown = decode_screen(raw, font, stride)
                 open(f'{out}/fb.txt', 'w').write(screen)
                 result = screen_result(screen, unknown)
+            if symbol_error is not None:
+                raise symbol_error
         except Exception as e:
             print(f'final capture failed: {e}', file=sys.stderr)
             result = {'status': 'capture_failed', 'error': str(e)}

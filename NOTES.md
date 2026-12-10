@@ -1,5 +1,14 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Final symbol capture (#151, offline checks, 2026-12-10)
+
+On the #141/#150 branch at `a8f1ff2`, a rejected symbol save still let the
+launcher report success. The #151 fixture reuses a directory containing an old
+kernel ring and byte counter. With the fix, rejecting either save, omitting a
+file or writing it short returns 1 and the extractor exits 2. A successful pair
+extracts only the new log. The fixture also checks the framebuffer, periodic
+symbol files and child cleanup.
+
 ### Final framebuffer capture (#141, #150; host checks, 2026-12-10)
 
 On the #141 candidate (`e17a702`), the #150 regression fixture reproduced
