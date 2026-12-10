@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+**Pre-tap framebuffer baseline (#149, extending `8e18a3e`).** Tap latency
+exits before sending input if the baseline capture fails. In the host replay,
+a rejected capture on a stationary framebuffer produced no touch events or
+metric. A valid baseline and a changed frame still recorded 10 ms from
+input. All 44 metrics checks passed. Live guest behavior remains unverified.
+
 **Live metric deadline and tap timing (#144, #145; base `9abeb5a`).**
 One monotonic deadline covers monitor setup, capture and gesture polling.
 In the host replay a 5 s baseline followed by a 10 ms response records 10 ms;

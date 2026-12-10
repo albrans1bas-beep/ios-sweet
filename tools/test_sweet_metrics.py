@@ -264,6 +264,7 @@ def main():
         check_stalled_monitor(action, coords, 'capture')
     check_stalled_monitor('watch', [], 'greeting')
     check_tap_timing()
+    check_tap_baseline()
     check_slow_scroll()
     check_scroll_release()
     check_scroll_captures()
@@ -386,6 +387,49 @@ def check_tap_timing():
                 ok = not timed_out and abs(value - expected_ms) < 0.001
             buttons = [events[-1]['data']['down'] for events in q.events]
             check('tap-latency: ' + label, ok and buttons == ([] if baseline >= 120 else [True, False]))
+
+
+def check_tap_baseline():
+    for reject_baseline in (True, False):
+        q = StubQmp(pattern=b'\x00', fail_pmemsave=reject_baseline)
+        now = 0.0
+        captures = 0
+        reply = q.cmd
+
+        def capture(execute, **args):
+            nonlocal now, captures
+            if execute == 'pmemsave':
+                now += 0.010
+                captures += 1
+                q.fail_pmemsave = reject_baseline and captures == 1
+                if not reject_baseline and q.events:
+                    q.pattern = b'\xff'
+            return reply(execute, **args)
+
+        with tempfile.TemporaryDirectory() as outdir, patch.object(M.time, 'monotonic', lambda: now), \
+                patch.object(q, 'cmd', capture):
+            frames = M.Frames(q, outdir, width=8, rows=8)
+            error = None
+            try:
+                M.cmd_tap(ns(outdir=outdir, x=1, y=2, panel_w=8, poll=0.08, timeout=120),
+                          q, frames)
+            except SystemExit as exc:
+                error = str(exc)
+            path = os.path.join(outdir, 'metrics.json')
+            value = None
+            if os.path.exists(path):
+                with open(path) as metrics:
+                    value = json.load(metrics)['tap_ms']['value']
+            buttons = [events[-1]['data']['down'] for events in q.events]
+            if reject_baseline:
+                check('tap-latency aborts without input or a metric after a rejected baseline',
+                      error == 'tap-latency could not capture a pre-tap frame'
+                      and not buttons and value is None and captures == 1,
+                      f'{error=}, {buttons=}, tap_ms={value}')
+            else:
+                check('tap-latency measures a changed frame from input after a valid baseline',
+                      error is None and buttons == [True, False] and captures == 2
+                      and value is not None and abs(value - 10) < 0.001)
 
 
 def check_scroll_captures():

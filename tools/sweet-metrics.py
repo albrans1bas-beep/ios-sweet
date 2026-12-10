@@ -244,6 +244,8 @@ def cmd_watch(a, q, fr):
 def cmd_tap(a, q, fr):
     before, _ = fr.grab()
     remaining(a.deadline)
+    if before is None:
+        sys.exit('tap-latency could not capture a pre-tap frame')
     # The baseline consumes deadline budget, but latency starts at input.
     input_time = time.monotonic()
     with gesture(q, (a.x, a.y), (a.x, a.y), a.panel_w):
