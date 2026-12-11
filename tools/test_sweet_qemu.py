@@ -501,10 +501,11 @@ def check_final_capture(mode):
         periodic = out / 'fb-120s.png'
         periodic.write_bytes(b'periodic evidence')
 
-        if mode in ('rejected-reused', 'success'):
+        if mode in ('exited', 'rejected-reused', 'success'):
             (out / 'fb.raw').write_bytes(bytes([0, 0, 255, 255]) * 64)
             (out / 'fb.png').write_bytes(b'old image')
             (out / 'fb.txt').write_text('old screen')
+            (out / 'regs.txt').write_text('old registers')
 
         def session(mon):
             if mode == 'timeout':
@@ -535,6 +536,10 @@ def check_final_capture(mode):
         check(f'{mode}: temporary RAM removed and periodic frame preserved',
               not (out / 'ram.bin').exists() and periodic.read_bytes() == b'periodic evidence')
         if mode == 'exited':
+            retained = [name for name in ('fb.raw', 'fb.png', 'fb.txt', 'regs.txt')
+                        if (out / name).exists()]
+            check('early exit clears previous final framebuffer and registers',
+                  not retained, f'retained={retained!r}')
             check('early exit retains return code and skips final capture',
                   rc == 1 and record['status'] == 'qemu_exited' and record['qemu_returncode'] == 7
                   and not monitor.called and not child.kill.called)

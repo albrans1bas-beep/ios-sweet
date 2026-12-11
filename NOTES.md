@@ -1,5 +1,11 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Early QEMU exit in a reused output directory (#150)
+
+On the host fixture, an immediate exit now leaves the periodic PNG intact and
+records `qemu_exited` with the child status. The launcher clears the previous
+final framebuffer (raw, PNG and decoded text) and register dump before launch.
+
 ### Final symbol capture (#151, offline checks, 2026-12-10)
 
 On the #141/#150 branch at `a8f1ff2`, a rejected symbol save still let the

@@ -767,8 +767,11 @@ def main():
     out = os.path.abspath(a.outdir)
     q_out = out.replace('\\', '/')	# QEMU chardev paths: forward slashes on Windows
 
-    # Invalidate old final evidence before the guest can exit early. A single
-    # requested log member must not pair with its counterpart from an old run.
+    # Invalidate final artifacts before launch, even if the guest exits before capture.
+    for name in ('fb.png', 'fb.txt', 'fb.raw', 'regs.txt'):
+        (Path(out) / name).unlink(missing_ok=True)
+
+    # A requested log member must not pair with its counterpart from an old run.
     final_names = set(named_dumps)
     log_pair = {'sweet_log_ring', 'sweet_log_total'}
     if final_names & log_pair:
@@ -1091,9 +1094,6 @@ def main():
         # skip both p.kill() and result.json, leaving a locked overlay
         # for the next job (#141).
         try:
-            # A reused output directory may still contain the previous final frame.
-            for name in ('fb.png', 'fb.txt', 'fb.raw'):
-                (Path(out) / name).unlink(missing_ok=True)
             framebuffer = f'{out}/fb.raw'
             sock, call = qmp_session(mon)
             with closing(sock):
