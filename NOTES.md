@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Final QMP pause verification (#152)
+
+Final capture now checks native `stop` and `query-status` on the capture
+connection before reading registers or memory. Offline, a rejected stop, a
+still-running guest and a missing running flag each produced `capture_failed`
+with no final dumps. The periodic evidence survived and the child was reaped.
+The paused control extracted exactly the current log. No live guest was run.
+
 ### Early QEMU exit in a reused output directory (#150)
 
 On the host fixture, an immediate exit now leaves the periodic PNG intact and

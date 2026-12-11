@@ -288,6 +288,16 @@ def qmp(sock_path, *cmds, pmemsaves=()):
         return qmp_commands(call, cmds, pmemsaves)
 
 
+def pause_for_final_capture(call):
+    reply = call('stop')
+    if reply.get('return') != {} or 'error' in reply:
+        raise OSError(f'QMP stop failed: {reply}')
+    reply = call('query-status')
+    status = reply.get('return')
+    if 'error' in reply or not isinstance(status, dict) or status.get('running') is not False:
+        raise OSError(f'QMP could not confirm a stopped guest: {reply}')
+
+
 def capture_final_symbols(call, out, dumps, slide):
     """Publish the requested set only after QMP and every byte count agree."""
     with TemporaryDirectory(dir=out) as tmp:
@@ -1097,7 +1107,8 @@ def main():
             framebuffer = f'{out}/fb.raw'
             sock, call = qmp_session(mon)
             with closing(sock):
-                _, regs, *extra = qmp_commands(call, ('stop', 'info registers', *a.hmp), ())
+                pause_for_final_capture(call)
+                regs, = qmp_commands(call, ('info registers',), ())
                 symbol_error = None
                 if dumps:
                     try:
@@ -1106,6 +1117,8 @@ def main():
                         # The stopped guest can still supply independent frame evidence.
                         symbol_error = e
                 qmp_commands(call, (), [(FB_BASE, FB_STRIDE * FB_H, framebuffer)], required=True)
+                # User-supplied HMP commands can resume the guest.
+                extra = qmp_commands(call, a.hmp, ())
             open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
             raw = Path(framebuffer).read_bytes()
             stride = fb_stride(out)
@@ -1134,9 +1147,8 @@ def main():
     for f in ('ram.bin',):
         os.unlink(f'{out}/{f}')
     if hung:
-        # The stop/dump/decode above still ran, so fb.png + regs.txt exist
-        # for diagnosis; only the verdict changes.
-        result['status'] = 'watchdog_hung'
+        if result['status'] != 'capture_failed':
+            result['status'] = 'watchdog_hung'
         result['watchdog_idle_s'] = round(idle_s, 1)
     if settings is not None:
         result['settings'] = {'file': a.settings, 'smp': a.smp,

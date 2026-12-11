@@ -320,6 +320,11 @@ while time.time() < deadline:
             continue
         if msg.get('execute') == 'qmp_capabilities':
             f.write(json.dumps({'return': {}}) + '\\n')
+        elif msg.get('execute') in ('stop', 'query-status'):
+            with open(cmds_log, 'a') as fh:
+                fh.write(msg['execute'] + '\\n')
+            value = {} if msg['execute'] == 'stop' else {'running': False, 'status': 'paused'}
+            f.write(json.dumps({'return': value}) + '\\n')
         elif msg.get('execute') == 'human-monitor-command':
             cmd = msg.get('arguments', {}).get('command-line', '')
             with open(cmds_log, 'a') as fh:
@@ -512,6 +517,10 @@ def check_final_capture(mode):
                 raise TimeoutError('monitor greeting timed out')
 
             def call(command, **args):
+                if command == 'stop':
+                    return {'return': {}}
+                if command == 'query-status':
+                    return {'return': {'running': False, 'status': 'paused'}}
                 if command == 'pmemsave':
                     if mode.startswith('rejected'):
                         return {'error': {'class': 'GenericError', 'desc': 'synthetic capture rejection'}}
@@ -566,9 +575,9 @@ def check_final_capture(mode):
                       and not (out / 'fb.txt').exists() and (out / 'regs.txt').read_text() == 'register dump')
 
 
-def check_symbol_capture(ring_mode, total_mode):
+def check_symbol_capture(ring_mode, total_mode, pause='paused'):
     mod = load_tool()
-    label = f'symbol capture ({ring_mode} ring, {total_mode} counter)'
+    label = f'symbol capture ({ring_mode} ring, {total_mode} counter, {pause})'
     current = {'sweet_log_ring': b'new log!'.ljust(64, b'\0'),
                'sweet_log_total': struct.pack('<Q', 8)}
     modes = dict(zip(current, (ring_mode, total_mode)))
@@ -587,7 +596,20 @@ def check_symbol_capture(ring_mode, total_mode):
             (out / f'{name}.bin').write_bytes(old)
             (out / f'{name}-120s.bin').write_bytes(b'periodic')
 
+        commands = []
+        periodic = out / 'fb-120s.png'
+        periodic.write_bytes(b'periodic frame')
+
         def call(command, **kwargs):
+            commands.append(command)
+            if command == 'stop':
+                if pause == 'rejected':
+                    return {'error': {'desc': 'stop rejected'}}
+                return {'return': {}}
+            if command == 'query-status':
+                if pause == 'unknown':
+                    return {'return': {}}
+                return {'return': {'running': pause == 'running', 'status': pause}}
             if command != 'pmemsave':
                 return {'return': ''}
             path = Path(kwargs['filename'])
@@ -617,7 +639,14 @@ def check_symbol_capture(ring_mode, total_mode):
         extracted = subprocess.run([sys.executable, os.path.join(HERE, 'sweetlog-extract.py'),
                                     str(out / 'sweet_log_ring.bin'), str(out / 'sweet_log_total.bin')],
                                    capture_output=True)
-        if ring_mode == total_mode == 'ok':
+        if pause != 'paused':
+            expected = ['stop'] if pause == 'rejected' else ['stop', 'query-status']
+            final_files = ['fb.png', 'regs.txt', 'fb.txt', 'fb.raw',
+                           'sweet_log_ring.bin', 'sweet_log_total.bin']
+            check(label, rc == 1 and record['status'] == 'capture_failed'
+                  and commands == expected and extracted.returncode == 2
+                  and all(not (out / name).exists() for name in final_files))
+        elif ring_mode == total_mode == 'ok':
             check(label, rc is None and record['status'] == 'blank_screen'
                   and extracted.returncode == 0 and extracted.stdout == b'new log!'
                   and all((out / f'{name}.bin').read_bytes() == data
@@ -627,7 +656,8 @@ def check_symbol_capture(ring_mode, total_mode):
                   and extracted.returncode == 2 and not extracted.stdout
                   and all(not (out / f'{name}.bin').exists() for name in current))
         check(f'{label}: independent evidence retained and child reaped',
-              (out / 'fb.png').is_file()
+              (out / 'fb.png').is_file() == (pause == 'paused')
+              and periodic.read_bytes() == b'periodic frame'
               and all((out / f'{name}-120s.bin').read_bytes() == b'periodic' for name in current)
               and [c[0] for c in child.method_calls][-2:] == ['kill', 'wait'])
 
@@ -637,6 +667,9 @@ def main():
 
     for mode in ('success', 'rejected-reused', 'rejected-clean', 'timeout', 'exited'):
         check_final_capture(mode)
+
+    for pause in ('rejected', 'running', 'unknown'):
+        check_symbol_capture('ok', 'ok', pause)
 
     for modes in [('ok', 'ok'), ('rejected', 'ok'), ('ok', 'rejected'),
                   ('rejected', 'rejected'), ('missing', 'ok'), ('ok', 'missing'),
@@ -917,7 +950,7 @@ def main():
                   r9.returncode == 0 and result9.get('log_rotations') == 1
                   and result9.get('log_max_mb') == 1
                   and rotated9_size > 1024 * 1024
-                  and len(cmds9) == 4
+                  and len(cmds9) == 5
                   and targets9[0] is not None
                   and os.path.dirname(targets9[0]) == outdir9
                   and os.path.basename(targets9[0]).startswith(
@@ -925,7 +958,7 @@ def main():
                   and targets9[1] == os.path.join(outdir9, 'qemu.log')
                   and cmds9[0] == 'logfile ' + _hmp_quote(targets9[0])
                   and cmds9[1] == 'logfile ' + _hmp_quote(targets9[1])
-                  and cmds9[2:] == ['stop', 'info registers'],
+                  and cmds9[2:] == ['stop', 'query-status', 'info registers'],
                   f'rc={r9.returncode} result9={result9!r} '
                   f'rotated9={rotated9_size} cmds={cmds9!r}')
 
