@@ -104,6 +104,11 @@ prefs; a live workstation boot reached the home screen (28.8%) but went
 black after ~2 min idle, and neither the power key nor a swipe woke it.
 That wake defect is the main remaining blocker for any visual CI proof.
 
+**Guest wake regression (#130).** With the fixture from `53c1418` reconciled
+on `9abeb5a`, all 34 host guest-wait checks passed, including wake cadence.
+Removing the darkness guard in a disposable copy made only the bright-panel
+check fail with a power press before tap and swipe.
+
 ### >>> UPDATE 2026-12-01 - kernel-side dead-port trace (0096) is producing data <<<
 
 Track A is un-paused with better instrumentation. Patch 0096
