@@ -202,6 +202,7 @@ probe_state() {
   # reading is not the home screen and must not be accepted (#5).
   "$PYTHON" tools/sweet-latency.py --mon "$MON" --probe 2>/dev/null \
     | awk '/^probe: panel/ {
+        sub(/\r$/, "")
         lit = ""; lock = 0;
         for (i = 1; i <= NF; i++) {
           if ($i == "lit") { lit = $(i + 1); gsub(/%/, "", lit) }

@@ -6,8 +6,8 @@ Run 47326410902 was green while the guest never drew: fb-120s was
 lines differed, so the old sha-diff derivation recorded
 boot_to_home=120.0 and the gate passed it (2280 -> 120, -94.7% PASS).
 These checks pin the fix: boot_to_home is the first snapshot whose
-lit fraction is inside the 20-45% home band, and a run with no
-in-band snapshot records no boot_to_home at all -- the gate skips a
+lit fraction is inside the 20-45% home band and whose lock flag is clear.
+A run without such a snapshot records no boot_to_home at all -- the gate skips a
 missing performance metric, so it can no longer pass on a black
 frame. Snapshots are also ordered by the seconds in their name, not
 lexicographically: fb-1200s sorts before fb-120s as a string, so the
@@ -32,12 +32,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
 import zlib
+
+from sweet_panel import png_panel_state
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOW = os.path.join(HERE, '..', '.github', 'workflows', 'rootfs.yml')
@@ -130,6 +133,9 @@ def write_frame(path, width, height, white_rows=(), white_spans=(),
 
 def run_block(tmpdir):
     """Run the shipped gate block in tmpdir; return (rc, output, metrics)."""
+    tools = os.path.join(tmpdir, 'tools')
+    os.makedirs(tools, exist_ok=True)
+    shutil.copyfile(os.path.join(HERE, 'sweet_panel.py'), os.path.join(tools, 'sweet_panel.py'))
     script = os.path.join(tmpdir, 'gate.py')
     with open(script, 'w', encoding='utf-8') as f:
         f.write(extract_gate_block())
@@ -154,20 +160,6 @@ def old_boot_to_home(tmpdir):
         if hashlib.sha256(open(s, 'rb').read()).hexdigest() != first:
             return float(re.search(r'fb-([0-9]+)s\.png', s).group(1))
     return None
-
-
-def load_decoder():
-    """png_lit_fraction from the shipped block, exec'd in an empty dir."""
-    tmp = tempfile.mkdtemp()
-    os.makedirs(os.path.join(tmp, 'qemu-out'), exist_ok=True)
-    ns = {}
-    cwd = os.getcwd()
-    try:
-        os.chdir(tmp)
-        exec(compile(extract_gate_block(), 'gate-block', 'exec'), ns)
-    finally:
-        os.chdir(cwd)
-    return ns['png_lit_fraction']
 
 
 def replay_47326410902(tmpdir):
@@ -202,7 +194,7 @@ def small_frames(tmpdir, spec):
 def main():
     block = extract_gate_block()
     check('the shipped block is the lit-band derivation, not the sha-diff',
-          'png_lit_fraction' in block and 'hashlib.sha256' not in block)
+          'png_panel_state' in block and 'hashlib.sha256' not in block)
 
     # Replay of run 47326410902.
     tmp = tempfile.mkdtemp()
@@ -212,7 +204,7 @@ def main():
           rc == 0 and metrics is not None and 'boot_to_home' not in metrics,
           f'rc={rc} metrics={metrics}')
     check('replay: the gate says the metric was not measured',
-          'boot_to_home not measured: no snapshot in the 20-45% home band' in out)
+          'boot_to_home not measured: no unlocked snapshot in the 20-45% home band' in out)
     order = [int(x) for x in re.findall(r'fb lit: qemu-out[/\\]fb-(\d+)s\.png', out)]
     check('replay: snapshots are read in chronological order, not lexicographic',
           order == [120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200],
@@ -249,6 +241,26 @@ def main():
           rc == 0 and metrics.get('boot_to_home', {}).get('value') == 120.0,
           f'rc={rc} metrics={metrics}')
 
+    for colour in (2, 6):  # RGB and RGBA launcher snapshots
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = small_frames(tmp, {})
+            with open(os.path.join(outdir, 'metrics.json'), 'w', encoding='utf-8') as f:
+                json.dump({'boot_to_home': {'value': 120, 'unit': 's'}}, f)
+            rows = range(150, 250)
+            write_frame(os.path.join(outdir, 'fb-120s.png'), 160, 400,
+                        white_rows=rows, white_spans=[(354, 60, 100)],
+                        filters={354: 1}, colour=colour)
+            rc, out, metrics = run_block(tmp)
+            check(f'locked in-band PNG (colour {colour}) leaves boot unmeasured',
+                  rc == 0 and metrics is not None and 'boot_to_home' not in metrics
+                  and '26.000% lock 1' in out, f'rc={rc} metrics={metrics}')
+            write_frame(os.path.join(outdir, 'fb-240s.png'), 160, 400,
+                        white_rows=rows, colour=colour)
+            rc, out, metrics = run_block(tmp)
+            check(f'home after a locked PNG (colour {colour}) sets the later time',
+                  rc == 0 and metrics.get('boot_to_home', {}).get('value') == 240,
+                  f'rc={rc} metrics={metrics}')
+
     # A 93% white flash is above the band and does not count.
     tmp = tempfile.mkdtemp()
     small_frames(tmp, {120: 0.0, 300: 0.93, 600: 0.30})
@@ -278,26 +290,25 @@ def main():
           f'rc={rc} metrics={metrics}')
 
     # The PNG decoder itself, against small fixtures.
-    lit = load_decoder()
     tmp = tempfile.mkdtemp()
     path = os.path.join(tmp, 'mixed.png')
     write_frame(path, 16, 8, white_rows={0, 1, 2, 3},
                 filters={0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 1, 6: 2, 7: 3})
-    check('decoder: mixed filter types 0-4 read the same frame',
-          lit(path, step=1) == 50.0, f'lit={lit(path, step=1)}')
+    _, lit = png_panel_state(path, step=1)
+    check('decoder: mixed filter types 0-4 read the same frame', lit == 50.0, f'lit={lit}')
     path = os.path.join(tmp, 'rgba-white.png')
     write_frame(path, 8, 8, white_rows=set(range(8)), colour=6)
-    check('decoder: RGBA white is lit regardless of alpha',
-          lit(path, step=1) == 100.0, f'lit={lit(path, step=1)}')
+    _, lit = png_panel_state(path, step=1)
+    check('decoder: RGBA white is lit regardless of alpha', lit == 100.0, f'lit={lit}')
     path = os.path.join(tmp, 'rgba-black.png')
     write_frame(path, 8, 8, white_rows=set(), colour=6)
-    check('decoder: RGBA black with opaque alpha is unlit',
-          lit(path, step=1) == 0.0, f'lit={lit(path, step=1)}')
+    _, lit = png_panel_state(path, step=1)
+    check('decoder: RGBA black with opaque alpha is unlit', lit == 0.0, f'lit={lit}')
     path = os.path.join(tmp, 'notpng.bin')
     with open(path, 'wb') as f:
         f.write(b'not a png')
     try:
-        lit(path, step=1)
+        png_panel_state(path, step=1)
         raised = False
     except ValueError:
         raised = True
@@ -311,7 +322,7 @@ def main():
     with open(path, 'wb') as f:
         f.write(grey)
     try:
-        lit(path, step=1)
+        png_panel_state(path, step=1)
         raised = False
     except ValueError:
         raised = True

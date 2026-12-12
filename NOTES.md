@@ -43,6 +43,11 @@ periodic stop/pmemsave pauses) and `net=virtio`. The 70-minute deadline was
 shorter than `47621812614`'s own boot, which reached the lock screen during
 the drive after the wait had already timed out.
 
+Host regression checks for #137 and #138 use a synthetic lock screen.
+The post-run gate skips the locked 120 s frame and records 240 s when the
+next capture shows home. The waiter rejects CRLF-terminated lock readings
+before and after the wake gesture and snapshots on the next home reading.
+
 **WSM (mxhm11cr/WSM) is not a shortcut for this target.** Its "iOS
 Simulator" is Apple's CoreSimulator running inside a macOS guest (Xcode,
 `xcrun simctl`), not an iOS device image: it cannot boot this arm64 rootfs
