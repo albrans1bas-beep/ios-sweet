@@ -3,20 +3,13 @@ import struct
 import zlib
 
 
-def lock_sample_y(height):
-    return int(height * 0.885)
+def lock_sample_rows(height):
+    # Sample just inside and outside the top and bottom of the Emergency pill.
+    return tuple(int(height * fraction) for fraction in (0.885, 0.882, 0.940, 0.943))
 
 
-def lock_screen_row(row, panel_w, channels):
-    """1 when the frame looks like the iOS lock screen.
-
-    The lock screen carries a narrow, centred, low-saturation "Emergency"
-    pill near the bottom; the home screen's dock is much wider (or absent
-    on a page without one). A guest stuck on the "iPhone Unavailable"
-    lockout screen matches this too, and that frame is exactly why a
-    20-45% lit band must never be accepted as the home screen by itself
-    (#5: the old SBDeviceLockBlocked=True pref put every CI boot there).
-    """
+def centred_run(row, panel_w, channels, outside=None):
+    """Find a narrow, centred, low-saturation run across the panel."""
     best_width = best_start = 0
     run_start = None
     for x in range(panel_w):
@@ -26,7 +19,10 @@ def lock_screen_row(row, panel_w, channels):
         b, g, r = row[o], row[o + 1], row[o + 2]
         bright = (r + g + b) // 3
         sat = max(r, g, b) - min(r, g, b)
-        hit = bright > 55 and sat < 25
+        # Compare across the edge when the translucent fill is too dim
+        # for the original absolute-brightness test.
+        threshold = 55 if outside is None else sum(outside[o:o + 3]) // 3 + 20
+        hit = bright > threshold and sat < 25
         if hit and run_start is None:
             run_start = x
         elif not hit and run_start is not None:
@@ -38,6 +34,17 @@ def lock_screen_row(row, panel_w, channels):
     centre = best_start + best_width / 2.0
     return 1 if (0.12 * panel_w <= best_width <= 0.5 * panel_w
                  and abs(centre - panel_w / 2.0) <= 0.12 * panel_w) else 0
+
+
+def lock_screen_rows(rows, panel_w, channels):
+    """Keep the bright-pill test; dim pills need contrast at both edges."""
+    top, above, bottom, below = rows
+    if centred_run(top, panel_w, channels):
+        return 1
+    if any(len(row) < panel_w * channels for row in rows):
+        return 0
+    return int(centred_run(top, panel_w, channels, above)
+               and centred_run(bottom, panel_w, channels, below))
 
 
 def png_panel_state(path, threshold=16, step=8):
@@ -69,8 +76,8 @@ def png_panel_state(path, threshold=16, step=8):
     stride = width * channels
     scan = zlib.decompress(idat)
     lit = total = 0
-    sample_y = lock_sample_y(height)
-    locked = False
+    sample_rows = lock_sample_rows(height)
+    samples = {}
     prev = bytearray(stride)
     for y in range(height):
         base = y * (stride + 1)
@@ -97,8 +104,8 @@ def png_panel_state(path, threshold=16, step=8):
                 row[i] = (row[i] + pr) & 0xff
         elif f != 0:
             raise ValueError(f'{path}: unknown PNG filter {f} on row {y}')
-        if y == sample_y:
-            locked = lock_screen_row(row, width, channels)
+        if y in sample_rows:
+            samples[y] = row
         if y % step == 0:
             for x in range(0, width, step):
                 o = x * channels
@@ -106,4 +113,5 @@ def png_panel_state(path, threshold=16, step=8):
                     lit += 1
                 total += 1
         prev = row
+    locked = lock_screen_rows([samples[y] for y in sample_rows], width, channels)
     return locked, 100.0 * lit / max(1, total)

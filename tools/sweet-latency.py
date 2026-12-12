@@ -25,7 +25,7 @@ import socket
 import sys
 import time
 
-from sweet_panel import lock_sample_y, lock_screen_row
+from sweet_panel import lock_sample_rows, lock_screen_rows
 
 AXIS_MAX = 32767
 FB_BASE = 0x9c000000
@@ -143,8 +143,8 @@ def signature(raw, panel_w, panel_h, stride):
 
 
 def lock_screen(raw, panel_w, panel_h, stride):
-    start = lock_sample_y(panel_h) * stride
-    return lock_screen_row(raw[start:start + panel_w * 4], panel_w, 4)
+    rows = [raw[y * stride:y * stride + panel_w * 4] for y in lock_sample_rows(panel_h)]
+    return lock_screen_rows(rows, panel_w, 4)
 
 
 def differs(a, b, lit_delta=1.0, blocks=4, block_delta=18):
