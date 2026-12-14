@@ -21,6 +21,13 @@ import argparse, datetime, importlib.util, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# The Windows embeddable Python runtime can omit the script directory
+# from sys.path. Load the installed sibling just as we load qemu-sweet.py.
+_brightness_spec = importlib.util.spec_from_file_location(
+    'sweet_brightness', os.path.join(HERE, 'sweet_brightness.py'))
+_brightness = importlib.util.module_from_spec(_brightness_spec)
+_brightness_spec.loader.exec_module(_brightness)
+
 
 def load_qemu_sweet():
     spec = importlib.util.spec_from_file_location('qemu_sweet', os.path.join(HERE, 'qemu-sweet.py'))
@@ -68,7 +75,7 @@ def lit_fraction(raw):
     lit = total = 0
     for i in range(0, len(raw) - 2, 64):
         total += 1
-        if raw[i] + raw[i + 1] + raw[i + 2] >= 24:
+        if _brightness.is_lit(raw[i + 2], raw[i + 1], raw[i]):
             lit += 1
     return lit / total if total else 0.0
 

@@ -41,12 +41,12 @@ def check(name, cond, extra=""):
 
 
 def load_shot(tmp):
-    """Stage sweet-shot.py + qemu-sweet.py in a temp dir and import the
+    """Stage sweet-shot.py and its dependencies in a temp dir and import the
     staged tool, so its HERE (where it loads qemu-sweet from) is the
     stage dir and the repo checkout is never touched."""
     stage = os.path.join(tmp, "stage")
     os.makedirs(stage)
-    for name in ("sweet-shot.py", "qemu-sweet.py"):
+    for name in ("sweet-shot.py", "qemu-sweet.py", "sweet_brightness.py"):
         shutil.copy(os.path.join(HERE, name), os.path.join(stage, name))
     spec = importlib.util.spec_from_file_location(
         "sweet_shot", os.path.join(stage, "sweet-shot.py"))
@@ -302,7 +302,7 @@ def test_grab_qmp_closed(tmp):
 
 
 def run_cli(stage, args, cwd):
-    return subprocess.run([sys.executable,
+    return subprocess.run([sys.executable, "-I", "-B",
                            os.path.join(stage, "sweet-shot.py")] + args,
                           encoding='utf-8', errors='replace', cwd=cwd, capture_output=True, text=True,
                           timeout=60)

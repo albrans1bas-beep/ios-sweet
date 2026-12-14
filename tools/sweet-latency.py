@@ -25,6 +25,7 @@ import socket
 import sys
 import time
 
+from sweet_brightness import is_lit
 from sweet_panel import lock_sample_rows, lock_screen_rows
 
 AXIS_MAX = 32767
@@ -135,7 +136,7 @@ def signature(raw, panel_w, panel_h, stride):
                     r, g, b = row[o], row[o + 1], row[o + 2]
                     acc += (r + g + b) // 3
                     n += 1
-                    if r + g + b >= 24:
+                    if is_lit(r, g, b):
                         lit += 1
                     total += 1
             grid.append(acc // max(1, n))

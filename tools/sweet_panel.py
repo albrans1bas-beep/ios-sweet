@@ -2,6 +2,11 @@
 import struct
 import zlib
 
+if __package__:
+    from .sweet_brightness import is_lit
+else:
+    from sweet_brightness import is_lit
+
 
 def lock_sample_rows(height):
     # Sample just inside and outside the top and bottom of the Emergency pill.
@@ -47,9 +52,9 @@ def lock_screen_rows(rows, panel_w, channels):
                and centred_run(bottom, panel_w, channels, below))
 
 
-def png_panel_state(path, threshold=16, step=8):
+def png_panel_state(path, step=8):
     """Return the lock flag and the lit fraction (the share of
-    sampled pixels with any channel above threshold). Stdlib
+    sampled pixels meeting the live RGB cutoff). Stdlib
     only. The launcher writes 8-bit RGB(A) with filter 0
     per row (tools/qemu-sweet.py write_png); every PNG
     filter type is unfiltered here so a differently
@@ -109,7 +114,7 @@ def png_panel_state(path, threshold=16, step=8):
         if y % step == 0:
             for x in range(0, width, step):
                 o = x * channels
-                if row[o] > threshold or row[o + 1] > threshold or row[o + 2] > threshold:
+                if is_lit(row[o], row[o + 1], row[o + 2]):
                     lit += 1
                 total += 1
         prev = row

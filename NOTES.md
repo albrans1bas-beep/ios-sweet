@@ -1,5 +1,14 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-14 — boot readiness (#137, #138, #140, #147)
+
+Combined `6ebe474` with the RGB sum rule and screenshot packaging from
+`6831f32`. Linux replay omitted dim red, measured dim neutral at 120 s,
+and skipped a dim lock at 120 s for the edgeless stripe at 240 s.
+Boot metric (50), guest wait (35), latency (33), screenshot (41) and
+packaging (51) checks passed. Three additional installer checks skipped
+without ISCC. Live guest verification is pending.
+
 ### #140 — dim lock-screen replay
 
 On the #137/#138 classifier base (`b431b4f`), run 47621812614's

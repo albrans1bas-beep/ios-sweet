@@ -23,10 +23,9 @@
 ; packaging/staging/ before running iscc. Nothing here is fetched from
 ; the network at install time except the pinned QEMU offer (§5):
 ;   staging/SweetRunner.exe      the WinUI 3 window (build output)
-;   staging/tools/*.py           the 10 shipping tools, copied from
-;                                tools/ — the exact set in
-;                                docs/PYTHON-SHIPPING.md §2 (106 KiB,
-;                                stdlib only). The window shells out to
+;   staging/tools/*.py           shipping tools and their local module,
+;                                copied from tools/ as listed in
+;                                docs/PYTHON-SHIPPING.md §2. The window shells out to
 ;                                them; it never re-implements them.
 ;   staging/LICENSES/*.txt       the six files docs/LICENSING.md §3
 ;                                requires: GPLv2.txt, BSD-0-dynarmic.txt,
@@ -96,6 +95,7 @@ Source: "staging\tools\sweet-settings.py"; DestDir: "{app}\tools"; Flags: ignore
 Source: "staging\tools\sweet-input.py"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "staging\tools\sweet-keys.py"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "staging\tools\sweet-shot.py"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "staging\tools\sweet_brightness.py"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "staging\tools\sweet-runner.py"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "staging\tools\sweet-log-bundle.py"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "staging\tools\sweet-reset.py"; DestDir: "{app}\tools"; Flags: ignoreversion

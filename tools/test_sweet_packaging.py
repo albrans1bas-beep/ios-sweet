@@ -8,7 +8,7 @@ the way test_sweet_mgprobe.py
 pins a tool that only builds on the macOS runner: the per-user install
 (no admin, nothing under Program Files), the install layout from
 docs/PACKAGING.md §4 (program dir + the five data dirs that uninstall
-must keep), the ten shipping tools from docs/PYTHON-SHIPPING.md §2,
+must keep), the shipping Python files from docs/PYTHON-SHIPPING.md §2,
 the six LICENSES/ files from docs/LICENSING.md §3, the 20 GB disk budget, the QEMU prerequisite check (same check
 qemu-sweet.py does, pinned installer + SHA-512 from windows-smoke.yml,
 and the version check that keeps a QEMU 10.x binary from counting as
@@ -28,7 +28,7 @@ Checks:
  6. AppVersion is a dotted x.y.z (the tag without its leading v);
  7. OutputBaseFilename is SweetRunner-{#AppVersion}-setup;
  8. [Files] installs SweetRunner.exe;
- 9. [Files] installs exactly the ten shipping tools from
+ 9. [Files] installs exactly the shipping Python files from
     docs/PYTHON-SHIPPING.md §2;
  10. each shipping tool exists in tools/;
  11. [Files] installs exactly the six LICENSES/ files;
@@ -159,7 +159,7 @@ SHIPPING_TOOLS = [
     'qemu-sweet.py', 'sweetctl.py', 'sweet-rollback.py',
     'sweet-settings.py', 'sweet-input.py', 'sweet-keys.py',
     'sweet-shot.py', 'sweet-runner.py', 'sweet-log-bundle.py',
-    'sweet-reset.py',
+    'sweet-reset.py', 'sweet_brightness.py',
 ]
 
 # The licence texts (docs/LICENSING.md §3): the five files plus the
@@ -567,7 +567,7 @@ def find_iscc():
 def stage_installer(tmp):
     """Copy the script + its inputs into tmp, returning (script, error).
 
-    The real build stages the window, the ten tools, the embeddable
+    The real build stages the window, the tools, the embeddable
     runtime and the six licence texts. A test host has neither the
     WinUI 3 window nor the runtime, so the two binaries get a real
     file as a stand-in — the compile only checks that each Source:
@@ -724,13 +724,13 @@ def main():
     check('SweetRunner.exe is installed',
           re.search(r'Source: "staging\\SweetRunner\.exe"', files) is not None)
     shipped = re.findall(r'Source: "staging\\tools\\([A-Za-z0-9_.-]+\.py)"', files)
-    check('exactly the ten shipping tools are installed',
+    check('exactly the shipping Python files are installed',
           sorted(shipped) == sorted(SHIPPING_TOOLS),
           f'{len(shipped)} listed')
     missing = [t for t in SHIPPING_TOOLS
                if not os.path.isfile(os.path.join(HERE, t))]
     check('every shipping tool exists in tools/', not missing,
-          ', '.join(missing) if missing else 'all 10 present')
+          ', '.join(missing) if missing else 'all present')
     licensed = re.findall(r'Source: "staging\\LICENSES\\([A-Za-z0-9_.-]+\.txt)"', files)
     check('exactly the six LICENSES files are installed',
           sorted(licensed) == sorted(LICENSE_FILES),

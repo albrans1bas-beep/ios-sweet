@@ -29,6 +29,7 @@ Run: python tools/test_sweet_boot_to_home.py
 Exit status is 0 when every check passes.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -93,17 +94,21 @@ def apply_filter(f, raw, prev, channels):
 
 
 def write_frame(path, width, height, white_rows=(), white_spans=(),
-                colour=2, filters=None, span_level=255):
+                colour=2, filters=None, foreground=(255, 255, 255),
+                background=(0, 0, 0), span_level=255):
     """A launcher-format fb PNG: 8-bit RGB(A), one filter byte per row.
 
-    white_rows are fully white; white_spans are (y, x0, x1) white runs
-    on an otherwise black row. filters maps a row to a PNG filter type
-    (0 when absent). Pixel bytes are built with multiplication, not
-    per-pixel loops, so a full 1125x2436 frame is cheap.
+    white_rows use foreground and white_spans use span_level. Remaining
+    pixels use the background colour. filters maps a row to a PNG filter
+    type (0 when absent). Row repetition keeps full panel fixtures cheap.
     """
     channels = 3 if colour == 2 else 4
-    black = bytes(width * channels)
-    white = b'\xff' * (width * channels)
+    alpha = b'\xff' if colour == 6 else b''
+    base_pixel = bytes(background) + alpha
+    lit_pixel = bytes(foreground) + alpha
+    base_row = base_pixel * width
+    lit_row = lit_pixel * width
+    span_pixel = bytes([span_level]) * 3 + alpha
     spans = {}
     for y, x0, x1 in white_spans:
         spans.setdefault(y, []).append((x0, x1))
@@ -111,14 +116,14 @@ def write_frame(path, width, height, white_rows=(), white_spans=(),
     prev = bytes(width * channels)
     for y in range(height):
         if y in white_rows:
-            raw = white
+            raw = lit_row
         elif y in spans:
-            row = bytearray(black)
+            row = bytearray(base_row)
             for x0, x1 in spans[y]:
-                row[x0 * channels:x1 * channels] = bytes([span_level]) * ((x1 - x0) * channels)
+                row[x0 * channels:x1 * channels] = span_pixel * (x1 - x0)
             raw = bytes(row)
         else:
-            raw = black
+            raw = base_row
         f = (filters or {}).get(y, 0)
         rows.append(bytes([f]) + apply_filter(f, raw, prev, channels))
         prev = raw
@@ -135,7 +140,8 @@ def run_block(tmpdir):
     """Run the shipped gate block in tmpdir; return (rc, output, metrics)."""
     tools = os.path.join(tmpdir, 'tools')
     os.makedirs(tools, exist_ok=True)
-    shutil.copyfile(os.path.join(HERE, 'sweet_panel.py'), os.path.join(tools, 'sweet_panel.py'))
+    for helper in ('sweet_panel.py', 'sweet_brightness.py'):
+        shutil.copyfile(os.path.join(HERE, helper), os.path.join(tools, helper))
     script = os.path.join(tmpdir, 'gate.py')
     with open(script, 'w', encoding='utf-8') as f:
         f.write(extract_gate_block())
@@ -191,10 +197,58 @@ def small_frames(tmpdir, spec):
     return outdir
 
 
+def test_shared_brightness():
+    tools = []
+    for name in ('sweet-latency', 'sweet-shot'):
+        path = os.path.join(HERE, name + '.py')
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tools.append(module)
+    latency, shot = tools
+    width, height = 1125, 2436
+    band_start, band_end = 600, 1320
+    cases = (
+        ('dim red', (20, 0, 0), (0, 0, 0), False),
+        ('dim neutral', (12, 12, 12), (6, 5, 5), True),
+        ('exact cutoff', (8, 8, 8), (8, 8, 7), True),
+        ('bright', (255, 255, 255), (0, 0, 0), True),
+        ('black', (0, 0, 0), (0, 0, 0), False),
+    )
+    for name, foreground, background, in_band in cases:
+        fg = (bytes(reversed(foreground)) + b'\xff') * width
+        bg = (bytes(reversed(background)) + b'\xff') * width
+        raw = bg * band_start + fg * (band_end - band_start) + bg * (height - band_end)
+        _, live_pct = latency.signature(raw, width, height, width * 4)
+        shot_pct = shot.lit_fraction(raw) * 100
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = os.path.join(tmp, 'qemu-out')
+            os.makedirs(outdir)
+            write_frame(os.path.join(outdir, 'fb-0120s.png'), width, height,
+                        white_rows=range(band_start, band_end),
+                        foreground=foreground, background=background)
+            if name == 'dim neutral':
+                write_frame(os.path.join(outdir, 'fb-0240s.png'), width, height,
+                            white_rows=range(band_start, band_end))
+            rc, out, metrics = run_block(tmp)
+        match = re.search(r'fb lit: qemu-out[/\\]fb-0120s\.png ([0-9.]+)%', out)
+        png_pct = float(match[1]) if match else None
+        expected_boot = {'value': 120.0, 'unit': 's'} if in_band else None
+        percentages = (live_pct, shot_pct, png_pct)
+        low, high = (20.0, 45.0) if in_band else (0.0, 0.0)
+        check(f'same frame ({name}): probe, shot and PNG agree on brightness',
+              rc == 0 and all(p is not None and low <= p <= high for p in percentages)
+              and latency.lock_screen(raw, width, height, width * 4) == 0
+              and metrics is not None and metrics.get('boot_to_home') == expected_boot,
+              f'lit% (probe, shot, PNG)={percentages}, metrics={metrics}')
+
+
 def main():
     block = extract_gate_block()
     check('the shipped block is the lit-band derivation, not the sha-diff',
           'png_panel_state' in block and 'hashlib.sha256' not in block)
+
+    test_shared_brightness()
 
     # Replay of run 47326410902.
     tmp = tempfile.mkdtemp()
@@ -268,10 +322,12 @@ def main():
         for seconds, last_row in ((120, 376), (240, 399)):
             spans = [(y, 60, 100) for y in range(354, last_row + 1)]
             write_frame(os.path.join(outdir, f'fb-{seconds}s.png'), 160, 400,
-                        white_rows=range(150, 250), white_spans=spans, span_level=46)
+                        white_rows=range(150, 250), foreground=(8, 8, 8),
+                        white_spans=spans, span_level=46)
         rc, out, metrics = run_block(tmp)
         check('dim lock is skipped and the later home control is measured',
-              rc == 0 and metrics.get('boot_to_home', {}).get('value') == 240,
+              rc == 0 and '27.500% lock 1' in out and '28.500% lock 0' in out
+              and metrics.get('boot_to_home', {}).get('value') == 240,
               f'rc={rc} out={out}')
 
     # A 93% white flash is above the band and does not count.
