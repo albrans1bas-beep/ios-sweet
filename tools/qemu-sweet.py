@@ -1103,22 +1103,28 @@ def main():
         # the single-client endpoint, issue #144) used to raise here and
         # skip both p.kill() and result.json, leaving a locked overlay
         # for the next job (#141).
+        framebuffer = f'{out}/fb.raw'
         try:
-            framebuffer = f'{out}/fb.raw'
-            sock, call = qmp_session(mon)
-            with closing(sock):
-                pause_for_final_capture(call)
-                regs, = qmp_commands(call, ('info registers',), ())
-                symbol_error = None
-                if dumps:
-                    try:
-                        capture_final_symbols(call, out, dumps, phys_base - virt_base)
-                    except OSError as e:
-                        # The stopped guest can still supply independent frame evidence.
-                        symbol_error = e
-                qmp_commands(call, (), [(FB_BASE, FB_STRIDE * FB_H, framebuffer)], required=True)
-                # User-supplied HMP commands can resume the guest.
-                extra = qmp_commands(call, a.hmp, ())
+            try:
+                sock, call = qmp_session(mon)
+                with closing(sock):
+                    pause_for_final_capture(call)
+                    regs, = qmp_commands(call, ('info registers',), ())
+                    symbol_error = None
+                    if dumps:
+                        try:
+                            capture_final_symbols(call, out, dumps, phys_base - virt_base)
+                        except OSError as e:
+                            # The stopped guest can still supply independent frame evidence.
+                            symbol_error = e
+                    qmp_commands(call, (), [(FB_BASE, FB_STRIDE * FB_H, framebuffer)], required=True)
+                    # User-supplied HMP commands can resume the guest.
+                    extra = qmp_commands(call, a.hmp, ())
+            finally:
+                # Release the overlay before reading or rendering the saved frame.
+                if p.poll() is None:
+                    p.kill()
+                p.wait()
             open(f'{out}/regs.txt', 'w').write(regs + ''.join(f'\n(qemu) {c}\n{r}' for c, r in zip(a.hmp, extra)))
             raw = Path(framebuffer).read_bytes()
             stride = fb_stride(out)
@@ -1134,11 +1140,8 @@ def main():
             print(f'final capture failed: {e}', file=sys.stderr)
             result = {'status': 'capture_failed', 'error': str(e)}
         finally:
-            if p.poll() is None:
-                p.kill()
-            p.wait()
             try:
-                os.unlink(f'{out}/fb.raw')
+                os.unlink(framebuffer)
             except OSError:
                 pass
     else:

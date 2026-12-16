@@ -512,6 +512,8 @@ def check_final_capture(mode):
             (out / 'fb.txt').write_text('old screen')
             (out / 'regs.txt').write_text('old registers')
 
+        sock = Mock()
+
         def session(mon):
             if mode == 'timeout':
                 raise TimeoutError('monitor greeting timed out')
@@ -528,16 +530,31 @@ def check_final_capture(mode):
                     return {'return': {}}
                 return {'return': 'register dump' if args['command-line'] == 'info registers' else ''}
 
-            return Mock(), call
+            return sock, call
 
         child = Mock()
         child.returncode = 7 if mode == 'exited' else None
         child.poll.return_value = child.returncode
+        processing = []
+        read_bytes = Path.read_bytes
+        write_png = mod.write_png
+
+        def read_frame(path):
+            if path == out / 'fb.raw':
+                processing.append(('read', sock.close.called, child.wait.called))
+            return read_bytes(path)
+
+        def encode_frame(*args):
+            processing.append(('encode', sock.close.called, child.wait.called))
+            return write_png(*args)
+
         args = [TOOL, str(payload), tmp, '--secs', '0', '--panel', '8x8']
         with patch.object(sys, 'argv', args), \
                 patch.object(mod, 'find_qemu', return_value='fake-qemu'), \
                 patch.object(mod.subprocess, 'run', return_value=Mock(stdout='fake QEMU')), \
                 patch.object(mod.subprocess, 'Popen', return_value=child), \
+                patch.object(Path, 'read_bytes', read_frame), \
+                patch.object(mod, 'write_png', encode_frame), \
                 patch.object(mod, 'qmp_session', side_effect=session) as monitor:
             rc = mod.main()
 
@@ -567,6 +584,9 @@ def check_final_capture(mode):
                 check(f'{mode}: no final framebuffer artifacts survive',
                       all(not (out / name).exists() for name in ('fb.raw', 'fb.png', 'fb.txt')))
             else:
+                check('final monitor closed and child reaped before reading or encoding the frame',
+                      processing == [('read', True, True), ('encode', True, True)],
+                      f'observed={processing!r}')
                 expected = out / 'expected-black.png'
                 mod.write_png(expected, bytes(8 * 8 * 4))
                 check('ordinary capture saves the fresh frame and registers',

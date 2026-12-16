@@ -1,5 +1,15 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### Final capture shutdown order (#153)
+
+The launcher now reaps QEMU after the final QMP session closes, before
+reading or rendering the framebuffer. The new order check failed on
+b3be645 and passed with the fix. An offline replay with a real sleeping
+child could acquire a simulated overlay lock before the framebuffer read
+and PNG encode. Host checks passed for the launcher (68), metrics (28),
+QEMU settings (41), and log extraction (26). Live guest and qcow2 behavior
+were not tested.
+
 ### Final QMP pause verification (#152)
 
 Final capture now checks native `stop` and `query-status` on the capture
