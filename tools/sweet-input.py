@@ -39,6 +39,8 @@ import argparse, importlib.util, math, os, re, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AXIS_MAX = 0x7fff
+# Only an explicit QMP rejection lets sweet-wait-guest.sh retry power early.
+POWER_REJECTED = 42
 
 # The working gesture, measured (see the table in the docstring). The
 # Home gesture only fires from the very bottom edge, slow and stepped.
@@ -167,7 +169,11 @@ class Touch:
         r = self.sess[1]('send-key', keys=[{'type': 'qcode', 'data': qcode}],
                          **{'hold-time': 100})
         if 'error' in r:
-            sys.exit(f'send-key {qcode}: {r["error"]}')
+            message = f'send-key {qcode}: {r["error"]}'
+            if qcode == 'power':
+                print(message, file=sys.stderr)
+                sys.exit(POWER_REJECTED)
+            sys.exit(message)
 
 
 def main():

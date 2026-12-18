@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+### 2026-12-18 - Guest wake retry (#154)
+
+On the branch based on `9abeb5a`, the offline QMP fixture rejected power at
+0 s, saw a retry at 62 s and recorded the home snapshot at 64 s. Acceptance
+and lost replies each produced one press in 250 s on a dark panel. Linux
+checks passed (guest wait 37, input 35, boot-to-home 40, hygiene 25).
+Live guest behavior remains unverified.
+
 ### >>> UPDATE 2026-12-07 - the "black panel" was the iPhone Unavailable lock screen <<<
 
 **Root cause of the missing home screen / Safari drive (#5):** every CI boot

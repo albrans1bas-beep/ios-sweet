@@ -221,8 +221,7 @@ wake_power() {
   # Tap-to-wake does not wake this guest, the side button does. Press it
   # only on a near-black reading after the boot window, so an awake screen
   # is never turned off by the wake attempt. If it was on-but-black, the
-  # press turns it off; the next poll presses it back on, so at most one
-  # cycle is lost.
+  # press turns it off; the next eligible poll presses it back on.
   #
   # WAKE_EVERY spaces the presses out: a poll is 60 s on the virtio path,
   # and a press that needs a moment to paint must not be followed by
@@ -233,8 +232,14 @@ wake_power() {
   if [ $(( $(elapsed) - LAST_WAKE_AT )) -lt "$WAKE_EVERY" ]; then
     return 0
   fi
-  LAST_WAKE_AT=$(elapsed)
-  "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" key power >/dev/null 2>&1 || true
+  local attempted_at rc=0
+  attempted_at=$(elapsed)
+  "$PYTHON" tools/sweet-input.py --mon "$MON" --outdir "$OUTDIR" key power >/dev/null 2>&1 || rc=$?
+  # Only POWER_REJECTED from sweet-input.py confirms the press failed.
+  # A lost reply can still mean the toggle reached the guest.
+  if [ "$rc" -ne 42 ]; then
+    LAST_WAKE_AT=$attempted_at
+  fi
   sleep_capped 2
 }
 

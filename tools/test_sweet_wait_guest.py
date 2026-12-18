@@ -183,9 +183,9 @@ def sandbox(values, snap_log, slow=False, slow_tap=False):
     return tmp
 
 
-def run(tmp, *args, snap=True, env_extra=None):
+def run(tmp, *args, snap=True, env_extra=None, script=SCRIPT):
     snap_log = os.path.join(tmp, 'snapped.txt')
-    cmd = [BASH, str(SCRIPT), '--mon', 'tcp:127.0.0.1:1', '--outdir', tmp,
+    cmd = [BASH, str(script), '--mon', 'tcp:127.0.0.1:1', '--outdir', tmp,
            '--settle', '0', '--poll', '0'] + list(args)
     if snap:
         # The snapshot command appends to a file so we can count invocations.
@@ -291,6 +291,53 @@ def date_calls(tmp):
         return 0
     with open(path, encoding='utf-8') as f:
         return int(f.read().strip() or 0)
+
+
+def check_wake_retry(first_result, expected_times):
+    # Exercise the real key CLI against a fake QMP session. Only a second
+    # press lights the panel, so premature toggles also fail the controls.
+    tmp = pathlib.Path(sandbox([0.2] * 10, ''))
+    tools = tmp / 'tools'
+    shutil.copyfile(HERE / 'sweet-input.py', tools / 'key-cli.py')
+    (tools / 'sweet-input.py').write_text('''import runpy, sys
+if sys.argv[-2:] == ["key", "power"]:
+    runpy.run_path("tools/key-cli.py", run_name="__main__")
+''', encoding='utf-8')
+    (tools / 'qemu-sweet.py').write_text('''import os
+from pathlib import Path
+
+def qmp_session(ep):
+    def call(command, **args):
+        assert command == "send-key"
+        log = Path("presses")
+        first = not log.exists()
+        with log.open("a") as f:
+            print(os.environ["SECONDS_ELAPSED"], file=f)
+        if not first:
+            Path("values.txt").write_text("30")
+        else:
+            if os.environ["FIRST_RESULT"] == "rejected":
+                return {"error": {"class": "GenericError", "desc": "rejected"}}
+            if os.environ["FIRST_RESULT"] == "timeout":
+                raise TimeoutError("lost reply")
+        return {"return": {}}
+    return None, call
+''', encoding='utf-8')
+    launcher = tmp / 'clock.sh'
+    with launcher.open('w', encoding='utf-8', newline='\n') as f:
+        f.write('export SECONDS_ELAPSED=0\n'
+                'date() { echo "$SECONDS_ELAPSED"; }\n'
+                'sleep() { SECONDS_ELAPSED=$((SECONDS_ELAPSED + $1)); }\n'
+                '. ' + _sh_quote(SCRIPT) + ' "$@"\n')
+    r, log = run(tmp, '--start', '0', '--deadline', '250', '--poll', '60',
+                 script=launcher, env_extra={'WAKE_AFTER': '0', 'WAKE_EVERY': '300',
+                                             'FIRST_RESULT': first_result})
+    presses = (tmp / 'presses').read_text().splitlines()
+    retry = first_result == 'rejected'
+    check(f'power cooldown after {first_result}',
+          presses == expected_times and r.returncode == (0 if retry else 3)
+          and snaps(log) == int(retry) and (not retry or 'at=64s' in r.stdout),
+          f'rc={r.returncode} presses={presses} {r.stdout} {r.stderr}')
 
 
 def main():
@@ -619,6 +666,10 @@ def main():
     check('a black panel is not woken on every poll',
           r.returncode == 3 and kinds.count('power') == 1,
           f'rc={r.returncode} gestures={kinds}')
+
+    check_wake_retry('rejected', ['0', '62'])
+    check_wake_retry('accepted', ['0'])
+    check_wake_retry('timeout', ['0'])
 
     ok = sum(1 for _, p in results if p)
     print(f'\n{ok}/{len(results)} checks passed')
