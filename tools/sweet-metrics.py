@@ -105,18 +105,25 @@ class Frames:
         if 'error' in r:
             return None, 0.0
         try:
-            data = open(self.path, 'rb').read()
+            with open(self.path, 'rb') as frame:
+                data = frame.read(size)
         except OSError:
             return None, 0.0
         n = lit = 0
         acc = 0
-        step = self.stride
-        for off in range(0, len(data) - 4, step * 4):
-            v = (data[off] * 299 + data[off + 1] * 587 + data[off + 2] * 114) // 1000
-            acc = (acc * 31 + v) & 0xffffffff
-            n += 1
-            if v > 24:
-                lit += 1
+        # Sample at most 20 rows by 32 columns, even with a wide panel.
+        row_step = max(1, (self.rows + 19) // 20)
+        col_step = max(1, (self.width + 31) // 32)
+        for y in range(0, self.rows, row_step):
+            for x in range(0, self.width, col_step):
+                off = y * self.stride + x * 4
+                if off + 4 > len(data):
+                    break
+                v = (data[off] * 299 + data[off + 1] * 587 + data[off + 2] * 114) // 1000
+                acc = (acc * 31 + v) & 0xffffffff
+                n += 1
+                if v > 24:
+                    lit += 1
         return acc, (100.0 * lit / n if n else 0.0)
 
 

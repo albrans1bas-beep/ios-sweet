@@ -150,6 +150,13 @@ meson still resolves 3.9.1. Fix that one step and the binary builds.
 
 ## Agent handoff / active work (2026-10-15, latest)
 
+### 2026-12-19 - scroll sampling (#155)
+
+On 9abeb5a the fixed-left-edge replay produced no metric. Sampling up to
+20 rows by 32 columns measured 12.50 fps at 80 ms intervals. Linux host
+checks passed (29/29 metrics, 28/28 launcher, 45/45 metrics with be59c29
+in isolation). Live guest verification is pending.
+
 ### >>> UPDATE 2026-11-30 (later) - container pre-creation did not fix it; Track A paused <<<
 
 Run 46319834890 (skip_probe=true + the gestalt SystemGroup container

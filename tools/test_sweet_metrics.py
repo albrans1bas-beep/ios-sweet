@@ -28,6 +28,7 @@ passes on Windows.
 Run: python tools/test_sweet_metrics.py
 """
 import argparse
+from unittest import mock
 import importlib.util
 import json
 import os
@@ -71,6 +72,40 @@ class StubQmp:
             self.events.append(args['events'])
             return {'return': {}}
         return {'return': {}}
+
+
+def check_fixed_edge_scroll():
+    # Replay the smoke swipe with the real sampler and a stationary left edge.
+    black = bytes(1125 * 80 * 4)
+    moving = (bytes(4) + b'\xff' * (1124 * 4)) * 80
+    now = 0.0
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    class SwipeQmp(StubQmp):
+        def cmd(self, execute, **args):
+            if execute != 'pmemsave':
+                return super().cmd(execute, **args)
+            with open(args['filename'], 'wb') as frame:
+                frame.write(black if len(self.events) % 2 else moving)
+            return {'return': {}}
+
+    with tempfile.TemporaryDirectory() as outdir, mock.patch.multiple(
+            M.time, time=lambda: now, monotonic=lambda: now, sleep=advance):
+        q = SwipeQmp()
+        args = ns(outdir=outdir, timeout=120, poll=0.08, panel_w=1125,
+                  x0=562, y0=1800, x1=562, y1=600)
+        try:
+            M.cmd_scroll(args, q, M.Frames(q, outdir))
+        except SystemExit as exc:
+            check('scroll detects changes beyond the left edge', False, str(exc))
+            return
+        with open(os.path.join(outdir, 'metrics.json')) as metrics:
+            fps = json.load(metrics)['scroll_fps']['value']
+        check('scroll detects changes beyond the left edge', abs(fps - 12.5) < 0.001,
+              f'fps={fps}')
 
 
 class ScriptedFrames:
@@ -196,6 +231,7 @@ def main():
     broken = M.Frames(StubQmp(fail_pmemsave=True), outdir, width=4, rows=80)
     check('a failed pmemsave returns no frame instead of a stale one',
           broken.grab() == (None, 0.0))
+    check_fixed_edge_scroll()
 
     # 13-14: save() merges and survives a corrupt metrics.json
     outdir = tempfile.mkdtemp()
